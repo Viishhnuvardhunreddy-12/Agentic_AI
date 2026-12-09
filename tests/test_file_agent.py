@@ -22,17 +22,26 @@ def files_router(_messages):
 
 
 class ScriptedCaller:
-    """Returns a fixed AIMessage (with tool calls) and counts how often it was called."""
+    """Plays back model turns. Each positional arg is one turn: a list of (tool, args) pairs.
+    `content` is the text of the first turn. After the script ends, the model says DONE."""
 
-    def __init__(self, *tool_calls, content=""):
-        self.msg = AIMessage(content=content, tool_calls=[
-            {"name": n, "args": a, "id": f"c{i}"} for i, (n, a) in enumerate(tool_calls)
-        ])
+    def __init__(self, *turns, content=""):
+        if turns and isinstance(turns[0], tuple):  # shorthand: tool calls of a single turn
+            turns = (list(turns),)
+        self.turns = [
+            AIMessage(content=content if i == 0 else "", tool_calls=[
+                {"name": n, "args": a, "id": f"c{i}_{j}"} for j, (n, a) in enumerate(turn)
+            ]) for i, turn in enumerate(turns)
+        ] or [AIMessage(content=content)]
         self.calls = 0
+        self.seen: list[list] = []
 
-    def __call__(self, _messages):
+    def __call__(self, messages):
+        self.seen.append(list(messages))
         self.calls += 1
-        return self.msg
+        if self.calls <= len(self.turns):
+            return self.turns[self.calls - 1]
+        return AIMessage("DONE")
 
 
 @pytest.fixture
@@ -99,7 +108,8 @@ def test_safe_workspace_change_runs_without_approval(home):
 def test_read_only_tool_answers_directly(home):
     graph, _ = make(home, ScriptedCaller(("search_files", {"folder": "Downloads", "pattern": "pdf"})))
     result = ask(graph, "find pdfs")
-    assert "__interrupt__" not in result and "a.pdf" in result["messages"][-1].content
+    reply = result["messages"][-1].content
+    assert "__interrupt__" not in result and "a.pdf" in reply and "DONE" not in reply
 
 
 def test_denied_path_is_reported_and_audited(home):
@@ -135,3 +145,40 @@ def test_pending_approval_survives_restart(home, tmp_path):
         graph.invoke(Command(resume={"approved": True}), CFG)
     assert not (home / "Downloads" / "a.pdf").exists()
     assert caller.calls == 1
+
+
+def test_look_then_act_in_two_rounds(home):
+    """'Move all PDFs to Reports': search first, then move what was found."""
+    caller = ScriptedCaller(
+        [("search_files", {"folder": "Downloads", "pattern": "pdf"})],
+        [("move_path", {"source": "Downloads/a.pdf", "destination": "Reports"})],
+    )
+    graph, _ = make(home, caller)
+    result = ask(graph, "move all pdfs in downloads to Reports")
+    assert caller.calls == 2
+    tool_msgs = [m for m in caller.seen[1] if m.type == "tool"]
+    assert tool_msgs and "a.pdf" in tool_msgs[0].content      # model saw the search result
+    assert "__interrupt__" in result and "Reports" in result["__interrupt__"][0].value["summary"]
+    graph.invoke(Command(resume={"approved": True}), CFG)
+    assert (home / "assistant_workspace" / "Reports" / "a.pdf").exists()
+
+
+def test_loop_is_bounded_and_dedupes_repeats(home):
+    class Repeater(ScriptedCaller):
+        def __call__(self, messages):
+            self.calls += 1
+            return AIMessage("", tool_calls=[{"name": "list_folder", "args": {"path": "Downloads"},
+                                              "id": f"x{self.calls}"}])
+
+    caller = Repeater()
+    graph, tools = make(home, caller)
+    result = ask(graph, "list downloads")
+    assert caller.calls == 3                                     # max_rounds
+    assert result["messages"][-1].content.count("a.pdf") == 1    # shown once
+    assert sum(e["event"] == "tool_call" for e in tools.audit.tail(50)) == 1
+
+
+def test_model_refusal_text_is_passed_on(home):
+    graph, _ = make(home, ScriptedCaller(content="I can't access system folders like /etc."))
+    result = ask(graph, "show /etc")
+    assert "can't access" in result["messages"][-1].content

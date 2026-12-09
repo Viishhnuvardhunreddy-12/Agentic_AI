@@ -236,7 +236,7 @@ stateDiagram-v2
 |---|---|---|---|---|
 | `supervisor` | `nodes.py → build_nodes()` | `messages` (last 4 Human/AI) | `intent`, `route_reason` | yes (router) |
 | `chat` | `nodes.py` | `messages` (last 20) | `messages` (+1 AIMessage) | yes (chat model) |
-| `file_plan` | `agents/file_agent.py` | `messages` (last 4) | `file_plan` and/or `messages` | yes (1 tool-calling call) |
+| `file_plan` | `agents/file_agent.py` | `messages` (last 4) | `file_plan` and/or `messages` | yes (tool loop, 1–3 calls) |
 | `file_approval` | `agents/file_agent.py` | `file_plan` | `file_approved` (+ message if rejected) | no (waits for you) |
 | `file_execute` | `agents/file_agent.py` | `file_plan` | `messages` (+ result), clears `file_plan` | no |
 | `research` | `nodes.py` (stub) | – | `messages` (+1 placeholder) | no |
@@ -604,7 +604,7 @@ Agentic_AI/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         Stage 3: real router on 23 prompts
 │   └── file_agent_eval.py     Stage 4: real file-tool choices in a throwaway sandbox
-├── tests/                     60 unit tests, fake models, no Ollama needed
+├── tests/                     63 unit tests, fake models, no Ollama needed
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
 ├── README.md                  quick start and status
@@ -648,9 +648,9 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_config.py` | Defaults point only to localhost; environment variables override settings |
 | `test_permissions.py` | `..` traversal, absolute paths outside roots, `/etc`, `~/.ssh`, hidden folders inside roots and **symlink escapes** are all blocked; home folder or `/` can't be a root; root names like "Downloads" map correctly |
 | `test_file_tools.py` | Case-insensitive search; duplicate detection; organize plan renames clashes and skips partial downloads; planning changes nothing; the executor **never overwrites**, even if a file appears after planning; roots can't be moved; a folder can't be moved into itself; rename rejects `../` names; trash is recoverable; the plan-size limit works |
-| `test_file_agent.py` | Inside the real graph: organize **pauses for approval** and executes only after yes; **resuming doesn't call the model again**; rejection changes nothing and is audited; safe workspace changes skip approval; denied paths and **unknown tools (e.g. a shell)** are refused; misroutes ask you to rephrase; **a pending approval survives an app restart** |
+| `test_file_agent.py` | Inside the real graph: organize **pauses for approval** and executes only after yes; **resuming doesn't call the model again**; rejection changes nothing and is audited; safe workspace changes skip approval; denied paths and **unknown tools (e.g. a shell)** are refused; **look-then-act** in two rounds; the loop is bounded at 3 and doesn't run a repeated call twice; misroutes ask you to rephrase; **a pending approval survives an app restart** |
 
-Live checks against the real model: `python -m benchmarks.router_eval` (23 prompts, target ≥ 21; laptop: 22/23) and `python -m benchmarks.file_agent_eval` (10 file requests in a throwaway sandbox, target ≥ 9).
+Live checks against the real model: `python -m benchmarks.router_eval` (23 prompts, target ≥ 21; laptop: 22/23) and `python -m benchmarks.file_agent_eval` (11 file requests in a throwaway sandbox, target ≥ 10; first laptop run 8/10, which led to the look-then-act loop).
 
 ## A15. File agent
 
@@ -671,8 +671,12 @@ sequenceDiagram
     participant E as file_execute node
     participant L as audit.jsonl
 
-    P->>M: FILE_AGENT_PROMPT + last 4 messages
-    M-->>P: tool call, e.g. organize_by_type(folder="Downloads")
+    loop at most 3 rounds, stops at the first plan
+        P->>M: FILE_AGENT_PROMPT + last 4 messages (+ earlier tool results)
+        M-->>P: tool call(s), e.g. search_files(Downloads, pdf), or DONE
+        Note over P,M: read results go back to the model as data,<br/>so it can look first and then act
+    end
+    M-->>P: e.g. move_path(Downloads/report.pdf, Reports)
     P->>L: tool_call
     P->>T: dispatch by name (unknown name → refused)
     T->>G: resolve("Downloads") → ~/Downloads (checks below)
@@ -707,6 +711,12 @@ sequenceDiagram
 | `rename_path(path, new_name)` | plan | A plain name only (no `/`, `..`); refused if the name exists |
 | `organize_by_type(folder)` | plan | Loose files only, sorted into Images, PDFs, Documents, Spreadsheets, Presentations, Archives, Audio, Video, Code, Installers, Other; partial downloads skipped |
 | `trash_path(path)` | plan | Moves to `~/assistant_workspace/.trash/<timestamp>_<name>`; nothing is deleted |
+
+**Look, then act.** "Find all PDFs in Downloads and move them to Reports" takes 2 rounds:
+`search_files` runs and its result goes back to the model, then the model calls `move_path` for
+each file it found. The loop ends at the first plan, or after 3 rounds. A repeated identical
+call isn't run twice. Read results are shown to you exactly as the tool produced them, never
+rewritten by the model.
 
 There is **no shell tool and no real delete**. If the model asks for any other tool name, the
 request is refused and audited.

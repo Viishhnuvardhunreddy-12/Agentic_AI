@@ -105,3 +105,23 @@ def test_chat_history_is_trimmed(router):
 def test_route_decision_rejects_unknown_intent():
     with pytest.raises(ValueError):
         RouteDecision(reason="x", intent="delete_everything")
+
+
+def test_router_format_separates_last_message_and_drops_stubs():
+    from app.graph.nodes import STUB_REPLIES, format_for_router
+
+    text = format_for_router([
+        HumanMessage("Organize my Downloads folder"),
+        AIMessage(STUB_REPLIES["files"]),
+        HumanMessage("what is mu neam"),
+    ])
+    assert STUB_REPLIES["files"] not in text
+    assert text.endswith("LAST USER MESSAGE (classify this):\nwhat is mu neam")
+    assert "Earlier conversation (context only):\nUser: Organize my Downloads folder" in text
+
+
+def test_router_format_single_message_has_no_context_block():
+    from app.graph.nodes import format_for_router
+
+    text = format_for_router([HumanMessage("hello")])
+    assert text == "LAST USER MESSAGE (classify this):\nhello"

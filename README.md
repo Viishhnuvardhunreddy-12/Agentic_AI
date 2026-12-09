@@ -36,7 +36,7 @@ python -m app.main --debug      # chat in the terminal; --debug shows routing
 Chat commands: `/new`, `/threads`, `/help`, `/quit`. Conversations are saved in
 `data/checkpoints.sqlite` and resume automatically (`--thread NAME` picks one).
 
-To check the real router against Ollama on 21 prompts:
+To check the real router against Ollama on 23 prompts:
 
 ```bash
 python -m benchmarks.router_eval

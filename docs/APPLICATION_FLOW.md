@@ -291,7 +291,8 @@ class AssistantState(TypedDict, total=False):
 flowchart TD
     A["state.messages<br/>(entire conversation)"] --> B["filter: Human + AI only"]
     B --> C["take last 4<br/>(router_context_messages)"]
-    C --> D["format as plain text:<br/>User: …<br/>Assistant: …<br/>User: …"]
+    C --> C2["drop placeholder (stub) replies<br/>so they don't bias routing"]
+    C2 --> D["format as text:<br/>Earlier conversation (context only):<br/>User: … / Assistant: …<br/><br/>LAST USER MESSAGE (classify this):<br/>…"]
     D --> E["prompt = [SystemMessage(ROUTER_PROMPT),<br/>HumanMessage(formatted text)]"]
     E --> F["ChatOllama(temp 0, think false)<br/>.with_structured_output(RouteDecision, method='json_schema')"]
     F -->|"POST /api/chat with 'format' = JSON schema"| O[(Ollama)]
@@ -310,14 +311,16 @@ flowchart TD
 | `reason` comes **before** `intent` | The model writes a short justification first, then commits. This scored 5/5, versus 2/5 without it. |
 | Only the **last 4 messages** | Enough context for follow-ups ("now put that in a PDF") while keeping the call fast |
 | Formatted as **one text block** | The model reads it as a transcript to classify, not as a conversation to continue |
-| Classifies only the **last** user message | Stated in the prompt, so old topics don't pull the routing off course |
+| The **last user message is set apart** from the context | Earlier messages are labelled "context only". Without this, an unclear message like "what is mu neam" copied the intent of the previous file request. |
+| **Placeholder replies are dropped** from the context | "I understood this as a file task" pushed the router to repeat `files` |
+| Context is used **only for references back** | "put that in a PDF" uses the earlier messages; a new or misspelled question is judged on its own |
 
 **The 5 intents** (from `ROUTER_PROMPT`):
 
 | Intent | Meaning | Example |
 |---|---|---|
 | `chat` | Small talk or general knowledge. No tools. | "Tell me a joke" |
-| `files` | Act on files and folders on this computer | "Organize my Downloads" |
+| `files` | Act on existing files and folders on this computer, or create empty folders. No web involved. | "Organize my Downloads" |
 | `research` | Needs current information from the web | "Latest NVIDIA news" |
 | `document` | Create, read or summarize PDF/DOCX/MD/TXT/XLSX from content you provided | "Make a DOCX of this text" |
 | `multi_step` | Two or more of the above, in sequence | "Research laptops and write a PDF" |
@@ -367,7 +370,7 @@ laptop.** The real request bodies, captured during testing:
   },
   "messages": [
     {"role": "system", "content": "You route requests for a personal assistant. Pick exactly one intent: …"},
-    {"role": "user",   "content": "User: Hi, my name is Vishnu\nAssistant: Nice to meet you…\nUser: Organize my Downloads folder"}
+    {"role": "user",   "content": "Earlier conversation (context only):\nUser: Hi, my name is Vishnu\nAssistant: Nice to meet you…\n\nLAST USER MESSAGE (classify this):\nOrganize my Downloads folder"}
   ]
 }
 ```
@@ -567,8 +570,8 @@ Agentic_AI/
 │       └── checkpointer.py    sqlite_checkpointer() context manager; list_threads()
 ├── benchmarks/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
-│   └── router_eval.py         Stage 3: real router on 21 prompts
-├── tests/                     17 unit tests, fake models, no Ollama needed
+│   └── router_eval.py         Stage 3: real router on 23 prompts
+├── tests/                     19 unit tests, fake models, no Ollama needed
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
 ├── README.md                  quick start and status
@@ -602,11 +605,11 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 
 | Test file | What it proves |
 |---|---|
-| `test_graph.py` | Each of the 5 intents reaches the right node; an unknown intent or a router crash falls back to chat; a chat-model crash gives a friendly message; messages build up within a thread; threads are kept separate; the router sees only the last N messages; chat history is trimmed; invalid intents are rejected by the schema |
+| `test_graph.py` | Each of the 5 intents reaches the right node; an unknown intent or a router crash falls back to chat; a chat-model crash gives a friendly message; messages build up within a thread; threads are kept separate; the router sees only the last N messages; chat history is trimmed; invalid intents are rejected by the schema; the router input sets the last message apart and drops placeholder replies |
 | `test_memory.py` | A conversation **survives a restart** (new connection, same file); `list_threads()` returns the most recent first |
 | `test_config.py` | Defaults point only to localhost; environment variables override settings |
 
-Live checks against the real model: `python -m benchmarks.router_eval` (21 prompts, target ≥ 19).
+Live checks against the real model: `python -m benchmarks.router_eval` (23 prompts, including regression cases from real use, target ≥ 21). First laptop run: 20/21 before the router fix.
 
 ---
 

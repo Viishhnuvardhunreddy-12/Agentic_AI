@@ -36,12 +36,28 @@ STUB_REPLIES: dict[str, str] = {
 }
 
 
-def _format_for_router(messages: Sequence[AnyMessage]) -> str:
-    lines = []
-    for m in messages:
-        role = "User" if isinstance(m, HumanMessage) else "Assistant"
-        lines.append(f"{role}: {m.content}")
-    return "\n".join(lines)
+_STUB_TEXTS = frozenset(STUB_REPLIES.values())
+
+
+def format_for_router(messages: Sequence[AnyMessage]) -> str:
+    """Render recent messages for the router, with the last user message set apart.
+
+    Placeholder (stub) replies are dropped: they only say "I understood this as a file
+    task" and would bias the router toward repeating the previous intent.
+    """
+    msgs = [m for m in messages if not (isinstance(m, AIMessage) and m.content in _STUB_TEXTS)]
+    last_idx = max((i for i, m in enumerate(msgs) if isinstance(m, HumanMessage)), default=None)
+    if last_idx is None:
+        return ""
+    context = [
+        f"{'User' if isinstance(m, HumanMessage) else 'Assistant'}: {m.content}"
+        for m in msgs[:last_idx]
+    ]
+    parts = []
+    if context:
+        parts.append("Earlier conversation (context only):\n" + "\n".join(context))
+    parts.append(f"LAST USER MESSAGE (classify this):\n{msgs[last_idx].content}")
+    return "\n\n".join(parts)
 
 
 def make_llm_router(llm: BaseChatModel) -> Router:
@@ -51,7 +67,7 @@ def make_llm_router(llm: BaseChatModel) -> Router:
     def route(messages: Sequence[AnyMessage]) -> RouteDecision:
         prompt = [
             SystemMessage(ROUTER_PROMPT),
-            HumanMessage(_format_for_router(messages)),
+            HumanMessage(format_for_router(messages)),
         ]
         result = structured.invoke(prompt)
         if isinstance(result, dict):  # some versions return a dict

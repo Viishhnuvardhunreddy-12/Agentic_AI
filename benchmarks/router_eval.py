@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage 3 check: run the app's real supervisor router on 20 prompts against Ollama.
+"""Stage 3 check: run the app's real supervisor router on 23 prompts against Ollama.
 
 Usage (from the project root, venv active):
     python -m benchmarks.router_eval
@@ -13,7 +13,7 @@ import time
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.config import get_settings
-from app.graph.nodes import make_llm_router
+from app.graph.nodes import STUB_REPLIES, make_llm_router
 from app.llm import OllamaUnavailable, check_ollama, make_chat_model
 
 CASES: list[tuple[str, str]] = [
@@ -39,13 +39,23 @@ CASES: list[tuple[str, str]] = [
     ("Find all PDFs in Downloads, summarize each, and put the summaries in one DOCX", "multi_step"),
 ]
 
-# A follow-up that only makes sense with context: tests that the router sees history.
-FOLLOW_UP = (
-    [HumanMessage("Research the top 3 open-source vector databases"),
-     AIMessage("Here are the top 3: Qdrant, Milvus and Weaviate."),
-     HumanMessage("Great, now put that into a PDF")],
-    "document",
-)
+# Context cases: (conversation, expected intent, label).
+CONTEXT_CASES = [
+    # follow-up that only makes sense with history
+    ([HumanMessage("Research the top 3 open-source vector databases"),
+      AIMessage("Here are the top 3: Qdrant, Milvus and Weaviate."),
+      HumanMessage("Great, now put that into a PDF")],
+     "document", "follow-up: put that into a PDF"),
+    # regression: unclear/misspelled message must not inherit the previous intent
+    ([HumanMessage("Hi, my name is Vishnu, then Organize my Downloads folder"),
+      AIMessage(STUB_REPLIES["files"]),
+      HumanMessage("what is mu neam")],
+     "chat", "regression: typo after a file task"),
+    ([HumanMessage("Organize my Downloads folder"),
+      AIMessage(STUB_REPLIES["files"]),
+      HumanMessage("tell me a joke")],
+     "chat", "regression: topic change after a file task"),
+]
 
 
 def main() -> int:
@@ -60,7 +70,7 @@ def main() -> int:
     print(f"Router eval · model {settings.model}\n")
     correct, times = 0, []
     cases = [([HumanMessage(p)], exp, p) for p, exp in CASES]
-    cases.append((FOLLOW_UP[0], FOLLOW_UP[1], "(follow-up) " + FOLLOW_UP[0][-1].content))
+    cases += [(msgs, exp, f"({label})") for msgs, exp, label in CONTEXT_CASES]
 
     for msgs, expected, label in cases:
         t = time.time()
@@ -75,7 +85,7 @@ def main() -> int:
 
     n = len(cases)
     print(f"\nScore: {correct}/{n} ({100 * correct // n}%) · avg {sum(times) / n:.2f}s per route")
-    return 0 if correct >= n - 2 else 2
+    return 0 if correct >= n - 2 else 2  # allow up to 2 misses
 
 
 if __name__ == "__main__":

@@ -12,11 +12,17 @@ from app.graph.state import INTENTS, AssistantState, Intent
 
 ROUTER_PROMPT = """You route requests for a personal assistant. Pick exactly one intent:
 - chat: small talk, jokes, opinions, or questions answerable from general knowledge. No tools.
-- files: create, move, rename, search, organize or find duplicates of files/folders on this computer.
+- files: act on files/folders that already exist on this computer (move, rename, search, organize,
+  find duplicates) or create empty folders/project structures. No web search involved.
 - research: needs current or external information from the web (news, latest versions, prices, weather).
 - document: create, read or summarize a PDF/DOCX/MD/TXT/XLSX file from content the user already gave.
-- multi_step: the request needs two or more of the above in sequence (e.g. research then write a report).
-Classify only the LAST user message; earlier messages are context.
+- multi_step: the request needs two or more of the above in sequence, e.g. research then write a
+  report, or search the web then save a summary file somewhere.
+Rules:
+- Classify only the LAST USER MESSAGE. Earlier conversation is context only.
+- Use earlier context only when the last message clearly refers back to it ("do that", "put that
+  in a PDF", "again"). Otherwise judge the last message on its own, even if it is short, unclear
+  or misspelled. Questions about the user themselves (e.g. their name) are chat.
 Reply only with JSON: {"reason": "<one short sentence>", "intent": "<intent>"}."""
 
 

@@ -18,6 +18,11 @@ No cloud LLMs and no paid APIs. Target hardware: 16 GB RAM, RTX 3050 with 4 GB V
 | 9 | Docker Compose | ⏳ |
 | 10 | OpenShell / NemoClaw sandboxing | ⏳ |
 
+## Documentation
+
+- [`docs/APPLICATION_FLOW.md`](docs/APPLICATION_FLOW.md): how the app works, step by step, with diagrams (also as [PDF](docs/APPLICATION_FLOW.pdf))
+- [`CLAUDE.md`](CLAUDE.md): project rules and decisions
+
 ## Quick start
 
 ```bash

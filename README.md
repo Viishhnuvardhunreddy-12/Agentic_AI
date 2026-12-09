@@ -8,8 +8,8 @@ No cloud LLMs and no paid APIs. Target hardware: 16 GB RAM, RTX 3050 with 4 GB V
 | Stage | Description | Status |
 |---|---|---|
 | 1 | Environment inspection | ✅ done |
-| 2 | Ollama install and model benchmark | 🔄 in progress |
-| 3 | LangGraph core (supervisor, memory) | ⏳ |
+| 2 | Ollama install and model benchmark | ✅ done: `qwen3:4b-instruct-2507-q4_K_M` |
+| 3 | LangGraph core (supervisor, memory) | 🔄 next |
 | 4 | File tools and security layer | ⏳ |
 | 5 | Document read/write (PDF, DOCX, MD, XLSX) | ⏳ |
 | 6 | SearXNG web research | ⏳ |
@@ -17,6 +17,16 @@ No cloud LLMs and no paid APIs. Target hardware: 16 GB RAM, RTX 3050 with 4 GB V
 | 8 | Web UI (FastAPI) | ⏳ |
 | 9 | Docker Compose | ⏳ |
 | 10 | OpenShell / NemoClaw sandboxing | ⏳ |
+
+## Stage 2 results (RTX 3050 4 GB, 16 GB RAM)
+
+| Model | Tool pick | Tool+args | Router | tok/s | Latency | Output tokens/call | GPU% |
+|---|---|---|---|---|---|---|---|
+| `qwen3:4b` (thinking build) | 100% | 100% | 100% | 35.2 | 11.6 s | 398 | 86% |
+| **`qwen3:4b-instruct-2507-q4_K_M`** | **100%** | **100%** | **100%** | **34.7** | **1.0 s** | **29** | 86% |
+
+**Chosen default:** `qwen3:4b-instruct-2507-q4_K_M`. It is equally accurate and about 11× faster per call,
+because the `qwen3:4b` tag reasons internally even with `think: false`.
 
 ## Stage 2: model benchmark
 

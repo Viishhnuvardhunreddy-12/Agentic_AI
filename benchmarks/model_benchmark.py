@@ -121,14 +121,23 @@ CASES = [
 ]
 
 # Structured output test: the supervisor/router will rely on this.
+# "reason" comes first so the model reasons briefly *before* committing to an intent
+# (Ollama's JSON grammar emits keys in schema order).
 ROUTER_SCHEMA = {
     "type": "object",
     "properties": {
+        "reason": {"type": "string", "description": "One short sentence."},
         "intent": {"type": "string", "enum": ["chat", "files", "research", "document", "multi_step"]},
-        "reason": {"type": "string"},
     },
-    "required": ["intent", "reason"],
+    "required": ["reason", "intent"],
 }
+ROUTER_PROMPT = """You route requests for a personal assistant. Pick exactly one intent:
+- chat: small talk, jokes, opinions, or questions answerable from general knowledge. No tools.
+- files: create, move, rename, search, organize or find duplicates of files/folders on this computer.
+- research: needs current or external information from the web (news, latest versions, prices, weather).
+- document: create, read or summarize a PDF/DOCX/MD/TXT/XLSX file from content the user already gave.
+- multi_step: the request needs two or more of the above in sequence (e.g. research then write a report).
+Reply only with JSON: {"reason": "<one short sentence>", "intent": "<intent>"}."""
 ROUTER_CASES = [
     ("Organize my Downloads folder", "files"),
     ("Research the best budget laptops of 2026 and write a PDF report", "multi_step"),
@@ -254,7 +263,7 @@ def benchmark_model(model: str, think: bool) -> dict:
     mem = loaded_model_info(model)
     vram_after = gpu_memory_used_mib()
 
-    tool_results, speeds, latencies = [], [], []
+    tool_results, speeds, latencies, out_tokens, thinking_chars = [], [], [], [], []
     for case in CASES:
         msgs = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": case["prompt"]}]
         t = time.time()
@@ -269,14 +278,17 @@ def benchmark_model(model: str, think: bool) -> dict:
         tool_results.append(r)
         if (tps := tokens_per_second(resp)):
             speeds.append(tps)
+        out_tokens.append(resp.get("eval_count") or 0)
+        thinking_chars.append(len(resp.get("message", {}).get("thinking") or ""))
+        r["output_tokens"] = out_tokens[-1]
         mark = "PASS" if r["tool_ok"] and r["args_ok"] else ("ARGS" if r["tool_ok"] else "FAIL")
-        print(f"  {case['id']:<20} {mark:<5} called={r['called']}")
+        print(f"  {case['id']:<20} {mark:<5} tokens={r['output_tokens']:<5} called={r['called']}")
 
     router_ok = 0
     router_results = []
     for prompt, expected in ROUTER_CASES:
         msgs = [
-            {"role": "system", "content": "Classify the user's request. Reply only with JSON."},
+            {"role": "system", "content": ROUTER_PROMPT},
             {"role": "user", "content": prompt},
         ]
         try:
@@ -304,6 +316,8 @@ def benchmark_model(model: str, think: bool) -> dict:
         "router_acc": round(router_ok / len(ROUTER_CASES), 2),
         "avg_tokens_per_s": round(sum(speeds) / len(speeds), 1) if speeds else None,
         "avg_latency_s": round(sum(latencies) / len(latencies), 1) if latencies else None,
+        "avg_output_tokens": round(sum(out_tokens) / len(out_tokens)) if out_tokens else None,
+        "thinking_detected": any(thinking_chars) or "<think>" in warm.get("message", {}).get("content", ""),
         "warmup_reply": warm.get("message", {}).get("content", "")[:40],
         "tool_results": tool_results,
         "router_results": router_results,
@@ -315,13 +329,20 @@ def benchmark_model(model: str, think: bool) -> dict:
 def print_table(results: list[dict]) -> None:
     cols = [
         ("model", 22), ("tool_choice_acc", 11), ("tool_full_acc", 11), ("router_acc", 10),
-        ("avg_tokens_per_s", 9), ("avg_latency_s", 9), ("gpu_percent", 6), ("ollama_size_mb", 8),
+        ("avg_tokens_per_s", 9), ("avg_latency_s", 9), ("avg_output_tokens", 8),
+        ("thinking_detected", 9), ("gpu_percent", 6), ("ollama_size_mb", 8),
     ]
-    heads = ["model", "tool pick", "tool+args", "router", "tok/s", "latency", "GPU%", "size MB"]
+    heads = ["model", "tool pick", "tool+args", "router", "tok/s", "latency", "out tok",
+             "thinking", "GPU%", "size MB"]
     print("\n" + " ".join(h.ljust(w) for h, (_, w) in zip(heads, cols)))
     print("-" * sum(w + 1 for _, w in cols))
     for r in results:
         print(" ".join(str(r.get(k)).ljust(w) for k, w in cols))
+    for r in results:
+        if r.get("avg_output_tokens") and r["avg_output_tokens"] > 150:
+            print(f"\nNOTE: {r['model']} averaged {r['avg_output_tokens']} output tokens per tool call "
+                  "(~30-60 expected). It is probably still reasoning internally; try an "
+                  "instruct / non-thinking variant.")
 
 
 def main() -> int:

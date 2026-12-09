@@ -1,0 +1,19 @@
+"""The state that flows through the LangGraph graph and is saved by the checkpointer."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal, TypedDict
+
+from langchain_core.messages import AnyMessage
+from langgraph.graph.message import add_messages
+
+Intent = Literal["chat", "files", "research", "document", "multi_step"]
+INTENTS: tuple[Intent, ...] = ("chat", "files", "research", "document", "multi_step")
+
+
+class AssistantState(TypedDict, total=False):
+    # Full conversation. `add_messages` appends new messages instead of replacing the list.
+    messages: Annotated[list[AnyMessage], add_messages]
+    # Router decision for the current turn.
+    intent: Intent
+    route_reason: str

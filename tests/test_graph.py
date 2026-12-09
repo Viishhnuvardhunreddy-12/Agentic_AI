@@ -1,0 +1,107 @@
+"""Graph routing and node behaviour, using fake models."""
+
+from __future__ import annotations
+
+import pytest
+from langchain_core.language_models.fake_chat_models import FakeListChatModel
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+
+from app.graph.nodes import STUB_REPLIES
+from app.graph.routing import RouteDecision, route_after_supervisor
+from app.graph.workflow import build_graph
+
+
+def run(graph, text: str, thread: str = "t1") -> dict:
+    return graph.invoke({"messages": [HumanMessage(text)]}, {"configurable": {"thread_id": thread}})
+
+
+@pytest.mark.parametrize(
+    ("text", "intent"),
+    [
+        ("hello there", "chat"),
+        ("organize my downloads folder", "files"),
+        ("latest news on GPUs", "research"),
+        ("make a pdf of this", "document"),
+        ("search the latest laptops and write a pdf", "multi_step"),
+    ],
+)
+def test_routes_to_expected_node(chat_model, router, text, intent):
+    graph = build_graph(chat_model, router, InMemorySaver())
+    result = run(graph, text)
+    assert result["intent"] == intent
+    reply = result["messages"][-1]
+    assert isinstance(reply, AIMessage)
+    if intent == "chat":
+        assert reply.content == "reply 1"
+    else:
+        assert reply.content == STUB_REPLIES[intent]
+
+
+def test_route_edge_defaults_to_chat_for_unknown_intent():
+    assert route_after_supervisor({"intent": "hack_the_planet"}) == "chat"
+    assert route_after_supervisor({}) == "chat"
+
+
+def test_router_failure_falls_back_to_chat(chat_model):
+    def broken_router(_messages):
+        raise ValueError("invalid JSON from model")
+
+    graph = build_graph(chat_model, broken_router, InMemorySaver())
+    result = run(graph, "organize my files")
+    assert result["intent"] == "chat"
+    assert "router error" in result["route_reason"]
+    assert result["messages"][-1].content == "reply 1"
+
+
+def test_chat_model_failure_gives_friendly_message(router):
+    class Boom(FakeListChatModel):
+        def _call(self, *a, **k):
+            raise ConnectionError("ollama down")
+
+    graph = build_graph(Boom(responses=["x"]), router, InMemorySaver())
+    result = run(graph, "hi")
+    assert "Ollama" in result["messages"][-1].content
+
+
+def test_conversation_accumulates_within_thread(chat_model, router):
+    graph = build_graph(chat_model, router, InMemorySaver())
+    run(graph, "hi")
+    result = run(graph, "how are you")
+    assert [type(m).__name__ for m in result["messages"]] == [
+        "HumanMessage", "AIMessage", "HumanMessage", "AIMessage",
+    ]
+
+
+def test_threads_are_isolated(chat_model, router):
+    graph = build_graph(chat_model, router, InMemorySaver())
+    run(graph, "hi", thread="a")
+    result = run(graph, "hello", thread="b")
+    assert len(result["messages"]) == 2
+
+
+def test_router_sees_only_recent_context(chat_model, router):
+    graph = build_graph(chat_model, router, InMemorySaver(), router_context_messages=3)
+    for i in range(4):
+        run(graph, f"message {i}")
+    assert len(router.calls[-1]) == 3
+    assert router.calls[-1][-1].content == "message 3"
+
+
+def test_chat_history_is_trimmed(router):
+    seen: list[int] = []
+
+    class Spy(FakeListChatModel):
+        def _call(self, messages, *a, **k):
+            seen.append(len(messages))
+            return "ok"
+
+    graph = build_graph(Spy(responses=["ok"]), router, InMemorySaver(), max_history_messages=4)
+    for i in range(5):
+        run(graph, f"hi {i}")
+    assert seen[-1] == 1 + 4  # system prompt + trimmed history
+
+
+def test_route_decision_rejects_unknown_intent():
+    with pytest.raises(ValueError):
+        RouteDecision(reason="x", intent="delete_everything")

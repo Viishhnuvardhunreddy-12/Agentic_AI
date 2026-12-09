@@ -110,7 +110,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 |---|---|---|
 | 1 | Environment inspection | done |
 | 2 | Ollama and model benchmark | done |
-| 3 | LangGraph core: state, supervisor, SQLite memory, CLI | next |
+| 3 | LangGraph core: state, supervisor, SQLite memory, CLI | built, validating |
 | 4 | File tools and security layer (permissions, approvals, audit) | |
 | 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | |
 | 6 | SearXNG (Docker) and research subgraph | |

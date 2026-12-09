@@ -9,3 +9,4 @@ generated_documents/
 logs/
 *.sqlite
 *.db
+data/

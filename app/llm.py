@@ -1,0 +1,44 @@
+"""Local model access through Ollama. No cloud providers are used anywhere."""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+
+from langchain_ollama import ChatOllama
+
+from app.config import Settings
+
+
+class OllamaUnavailable(RuntimeError):
+    pass
+
+
+def check_ollama(settings: Settings) -> None:
+    """Fail early with a helpful message if Ollama is down or the model isn't pulled."""
+    url = settings.ollama_base_url.rstrip("/") + "/api/tags"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as resp:
+            models = {m["name"] for m in json.loads(resp.read()).get("models", [])}
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise OllamaUnavailable(
+            f"Cannot reach Ollama at {settings.ollama_base_url} ({exc}).\n"
+            "Start it with: sudo systemctl start ollama"
+        ) from exc
+    if settings.model not in models and f"{settings.model}:latest" not in models:
+        raise OllamaUnavailable(
+            f"Model '{settings.model}' is not pulled.\nRun: ollama pull {settings.model}"
+        )
+
+
+def make_chat_model(settings: Settings, *, temperature: float | None = None) -> ChatOllama:
+    return ChatOllama(
+        model=settings.model,
+        base_url=settings.ollama_base_url,
+        temperature=settings.temperature if temperature is None else temperature,
+        num_ctx=settings.num_ctx,
+        keep_alive=settings.keep_alive,
+        reasoning=False,  # never use hidden "thinking" in the tool/route loop
+        client_kwargs={"timeout": settings.request_timeout_s},
+    )

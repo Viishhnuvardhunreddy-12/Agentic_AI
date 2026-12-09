@@ -173,7 +173,7 @@ def test_loop_is_bounded_and_dedupes_repeats(home):
     caller = Repeater()
     graph, tools = make(home, caller)
     result = ask(graph, "list downloads")
-    assert caller.calls == 3                                     # max_rounds
+    assert caller.calls == 4                                     # max_rounds
     assert result["messages"][-1].content.count("a.pdf") == 1    # shown once
     assert sum(e["event"] == "tool_call" for e in tools.audit.tail(50)) == 1
 
@@ -182,3 +182,29 @@ def test_model_refusal_text_is_passed_on(home):
     graph, _ = make(home, ScriptedCaller(content="I can't access system folders like /etc."))
     result = ask(graph, "show /etc")
     assert "can't access" in result["messages"][-1].content
+
+
+def test_create_folder_round_does_not_stop_the_moves(home):
+    """Real laptop failure: search -> create Reports -> (loop used to stop here) -> moves."""
+    (home / "Downloads" / "c.pdf").write_text("z")
+    caller = ScriptedCaller(
+        [("search_files", {"folder": "Downloads", "pattern": "pdf"})],
+        [("create_folders", {"base_path": "Downloads/Reports"})],
+        [("move_path", {"source": "Downloads/a.pdf", "destination": "Downloads/Reports"}),
+         ("move_path", {"source": "Downloads/c.pdf", "destination": "Downloads/Reports"})],
+    )
+    graph, _ = make(home, caller)
+    result = ask(graph, "find pdfs in downloads and move them to Reports")
+    assert caller.calls == 3
+    summary = result["__interrupt__"][0].value["summary"]
+    assert summary.count("create folder") == 1          # duplicate mkdirs merged
+    assert summary.count("move:") == 2
+    graph.invoke(Command(resume={"approved": True}), CFG)
+    assert sorted(p.name for p in (home / "Downloads" / "Reports").iterdir()) == ["a.pdf", "c.pdf"]
+
+
+def test_done_with_nothing_done_explains_allowed_folders(home):
+    graph, _ = make(home, ScriptedCaller(content="DONE"))
+    result = ask(graph, "show me /etc")
+    reply = result["messages"][-1].content
+    assert "can only work with files in" in reply and "Downloads" in reply

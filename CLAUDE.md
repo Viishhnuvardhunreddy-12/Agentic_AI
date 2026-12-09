@@ -91,8 +91,8 @@ before `intent`, so the model reasons briefly before it commits to an answer.
 - Roots: `~/assistant_workspace` (own folder) plus `~/Downloads` and `~/Documents`
   (`ASSISTANT_EXTRA_ROOTS`). The whole home folder or `/` is refused as a root.
 - `PathGuard.resolve()` is the only way a path from the model becomes a real path.
-- The file agent is three nodes: `file_plan` (all model calls: a tool loop of at most 3 rounds,
-  read results fed back, stops at the first plan) → `file_approval`
+- The file agent is three nodes: `file_plan` (all model calls: a tool loop of at most 4 rounds,
+  read results fed back, stops once a move/rename/organize/trash is planned or the model says DONE) → `file_approval`
   (`interrupt()`, no model call) → `file_execute`. Never put a model call in the approval or
   execute nodes: on resume LangGraph re-runs the interrupted node from the start.
 - Reply style: plain text, no emojis (replies will be spoken in Stage 7).

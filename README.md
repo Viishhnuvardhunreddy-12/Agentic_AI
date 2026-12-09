@@ -9,8 +9,8 @@ No cloud LLMs and no paid APIs. Target hardware: 16 GB RAM, RTX 3050 with 4 GB V
 |---|---|---|
 | 1 | Environment inspection | ✅ done |
 | 2 | Ollama install and model benchmark | ✅ done: `qwen3:4b-instruct-2507-q4_K_M` |
-| 3 | LangGraph core (supervisor, memory) | 🧪 built, validating on laptop |
-| 4 | File tools and security layer | ⏳ |
+| 3 | LangGraph core (supervisor, memory) | ✅ done: router 22/23 on laptop |
+| 4 | File tools and security layer | 🔄 next |
 | 5 | Document read/write (PDF, DOCX, MD, XLSX) | ⏳ |
 | 6 | SearXNG web research | ⏳ |
 | 7 | Voice (faster-whisper and Piper) | ⏳ |

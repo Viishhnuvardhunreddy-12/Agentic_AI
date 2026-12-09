@@ -78,7 +78,11 @@ State: SQLite checkpointer (threads). Long-term memory: SQLite store.
 
 Prefer deterministic nodes and LangGraph subgraphs over adding more independent LLM agents.
 
-Router intents (the benchmark prompt is the reference definition):
+Router: 22/23 on `benchmarks/router_eval.py` (known miss: "Make an Excel sheet…" → files).
+Don't over-tune the prompt for single cases; specialist subgraphs must re-check that a request
+belongs to them and hand back ("please rephrase") rather than act on a misroute.
+
+Router intents (`app/graph/routing.py` holds the reference prompt):
 `chat`, `files`, `research`, `document`, `multi_step`. The JSON schema puts `reason`
 before `intent`, so the model reasons briefly before it commits to an answer.
 
@@ -110,8 +114,8 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 |---|---|---|
 | 1 | Environment inspection | done |
 | 2 | Ollama and model benchmark | done |
-| 3 | LangGraph core: state, supervisor, SQLite memory, CLI | built, validating |
-| 4 | File tools and security layer (permissions, approvals, audit) | |
+| 3 | LangGraph core: state, supervisor, SQLite memory, CLI | done (router eval 22/23) |
+| 4 | File tools and security layer (permissions, approvals, audit) | next |
 | 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | |
 | 6 | SearXNG (Docker) and research subgraph | |
 | 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | |

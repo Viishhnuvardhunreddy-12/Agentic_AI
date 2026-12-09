@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+benchmarks/results/
+workspace/
+generated_documents/
+logs/
+*.sqlite
+*.db

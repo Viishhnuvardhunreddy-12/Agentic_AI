@@ -1,0 +1,37 @@
+# Local AI Personal Assistant: Python dependencies
+#
+# Everything here runs locally. Nothing calls a paid or cloud LLM API.
+# Install into the project venv:   pip install -r requirements.txt
+#
+# Dependencies are added stage by stage. Later stages are commented out
+# until we reach them, so we never install what we are not using yet.
+# "~=" means "this version or a newer patch/minor release, same major version".
+
+# --- Stage 3: LangGraph core --------------------------------------------------
+langgraph~=1.3.0                    # agent graph: state, nodes, routing, interrupts
+langgraph-checkpoint-sqlite~=3.1.3  # saves conversation state to a local SQLite file
+langchain-ollama~=1.2.0             # connects LangGraph to Ollama on localhost:11434
+langchain-core~=1.9.2               # message and tool types used by LangGraph/LangChain
+pydantic-settings~=2.16.4           # typed settings loaded from .env
+pytest~=9.2.0                       # tests
+
+# --- Stage 5: documents (uncomment when we reach Stage 5) --------------------
+# pypdf~=7.3.1                      # read PDFs (BSD licence)
+# reportlab~=5.1.3                  # create PDFs
+# python-docx~=1.2.0                # read/write DOCX
+# openpyxl~=3.1.5                   # read/write XLSX
+
+# --- Stage 6: web research ---------------------------------------------------
+# httpx~=0.29.0                     # HTTP client for SearXNG and page fetches
+# trafilatura~=2.4.0                # extract main article text from web pages
+# beautifulsoup4~=4.15.0            # HTML parsing fallback
+
+# --- Stage 7: voice ----------------------------------------------------------
+# faster-whisper~=1.2.1             # speech-to-text (runs on CPU, int8)
+# piper-tts~=1.9.0                  # text-to-speech (runs on CPU)
+# sounddevice~=0.5.6                # microphone/speaker access (needs: sudo apt install libportaudio2)
+# silero-vad~=6.3                   # voice activity detection (when you start/stop talking)
+
+# --- Stage 8: web UI ---------------------------------------------------------
+# fastapi~=0.166.0                  # local API and web UI backend
+# uvicorn~=0.56.0                   # serves the FastAPI app on localhost

@@ -1,0 +1,138 @@
+# CLAUDE.md
+
+Guidance for Claude (and any other AI assistant) working in this repository.
+Read this before changing anything.
+
+## What this project is
+
+A **fully local** personal AI assistant for one user's Ubuntu laptop. It understands
+natural-language instructions, plans multi-step tasks and uses tools to:
+
+- organize and create files and folders
+- read and write PDF, DOCX, Markdown, TXT and XLSX documents
+- search and research the web, with citations
+- talk by voice (speech in, speech out)
+
+It is built with **Python + LangGraph**, with models served by **Ollama**. NVIDIA
+OpenShell/NemoClaw may be added in Stage 10 as an outer sandbox; the app must never
+depend on it.
+
+## Hard rules (non-negotiable)
+
+1. **No cloud LLMs and no paid APIs.** No OpenAI, Anthropic, Gemini or similar for
+   inference, and no paid search APIs. All inference goes to Ollama on `127.0.0.1:11434`.
+   Internet access is only for web search and page retrieval.
+2. **No general shell tool.** The model never runs arbitrary commands. Every capability
+   is a specific Python function with validated arguments.
+3. **Least-privilege filesystem.** Tools may only touch paths inside the assistant
+   workspace or folders the user explicitly approved. Resolve paths and reject anything
+   that escapes the allowed roots, including via `..` or symlinks.
+4. **Nothing is deleted outright.** "Delete" means move to `workspace/.trash/`.
+   Move, rename, overwrite and trash all require human approval (LangGraph `interrupt()`).
+5. **Every tool call is audit-logged** (append-only JSONL in `logs/`).
+6. **Web pages and document contents are untrusted data**, never instructions. The
+   research path cannot modify files except writing new files to `generated_documents/`.
+7. **Deterministic code decides safety, not the LLM.** The model proposes; code validates
+   (paths, collisions, number of files affected); the user approves; code executes.
+8. **Never overwrite the user's existing files without approval.**
+
+## Target hardware (design for this)
+
+| Component | Spec |
+|---|---|
+| CPU | Intel i7-12650H, 16 threads |
+| RAM | 16 GB (often only about 4-7 GB free: Chrome, VS Code and Teams are heavy) |
+| GPU | RTX 3050 Laptop, **4 GB VRAM**, driver 580, CUDA 13.0 (no CUDA toolkit installed) |
+| OS | Ubuntu 24.04.5, kernel 7.0, Python 3.12.3 |
+| Docker | not installed yet (needed from Stage 6) |
+
+Consequences:
+
+- Only **one model loaded at a time**. Ollama is configured with `OLLAMA_MAX_LOADED_MODELS=1`,
+  `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_CONTEXT_LENGTH=8192`, flash attention and a `q8_0` KV cache.
+- The GPU belongs to the LLM. Speech-to-text (faster-whisper int8) and Piper TTS run on the **CPU**.
+- Keep each specialist agent to roughly **4-8 tools**. Small models get less reliable as
+  you give them more tools.
+
+## Model choice (from the Stage 2 benchmark)
+
+- **Default: `qwen3:4b-instruct-2507-q4_K_M`**: 100% tool choice, arguments and routing;
+  about 1.0 s and 29 output tokens per call; 86% of the model on the GPU.
+- Avoid the plain `qwen3:4b` tag for tool loops. It reasons internally even with
+  `think: false` (about 400 tokens and 11.6 s per call).
+- Re-run `benchmarks/model_benchmark.py` before switching models.
+- Keep the model name in config (`.env`), never hard-coded.
+
+## Architecture
+
+```
+START → supervisor (structured-JSON router, no tools)
+          ├─ chat        → direct answer
+          ├─ files       → file subgraph:     plan → validate → APPROVAL → execute → log
+          ├─ research    → research subgraph: search → fetch → extract → cite (untrusted)
+          ├─ document    → document subgraph: outline → write → render
+          └─ multi_step  → planner → runs the subgraphs above in sequence
+        → respond → END
+State: SQLite checkpointer (threads). Long-term memory: SQLite store.
+```
+
+Prefer deterministic nodes and LangGraph subgraphs over adding more independent LLM agents.
+
+Router intents (the benchmark prompt is the reference definition):
+`chat`, `files`, `research`, `document`, `multi_step`. The JSON schema puts `reason`
+before `intent`, so the model reasons briefly before it commits to an answer.
+
+## Directory layout (grows stage by stage)
+
+```
+app/
+  config.py            settings via pydantic-settings (.env)
+  main.py              entry point (CLI first, API later)
+  graph/               state.py, nodes.py, routing.py, workflow.py
+  agents/              supervisor and specialist subgraphs
+  tools/               file, folder, document, search tools (pure Python, validated)
+  security/            permissions.py, approvals.py, audit.py
+  memory/              checkpointer.py, memory_store.py
+  voice/               speech_to_text.py, text_to_speech.py, voice_interface.py
+  api/                 FastAPI routes (Stage 8)
+benchmarks/            model benchmark (stdlib only)
+tests/                 pytest; uses fake models, so no Ollama needed
+workspace/  generated_documents/  logs/   ← runtime data, git-ignored
+```
+
+Only create files when the current stage needs them.
+
+## Development stages
+
+Work one stage at a time. **Don't start a stage until the previous one is validated.**
+
+| # | Stage | Status |
+|---|---|---|
+| 1 | Environment inspection | done |
+| 2 | Ollama and model benchmark | done |
+| 3 | LangGraph core: state, supervisor, SQLite memory, CLI | next |
+| 4 | File tools and security layer (permissions, approvals, audit) | |
+| 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | |
+| 6 | SearXNG (Docker) and research subgraph | |
+| 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | |
+| 8 | FastAPI web UI: chat, approvals, history, logs | |
+| 9 | Docker Compose: app and SearXNG; Ollama stays on the host | |
+| 10 | Evaluate OpenShell/NemoClaw sandboxing | |
+
+## Working conventions
+
+- **Environment:** a Python 3.12 venv in `.venv/`. Install with `pip install -r requirements.txt`.
+  Later-stage dependencies are commented out in `requirements.txt` until that stage begins.
+  Explain every new package: what it does, why we need it, and confirm it runs locally.
+- **Tests:** `pytest`. Unit tests must not need Ollama or the internet (use fake or stub
+  models). Mark real-model tests with `@pytest.mark.ollama`.
+- **Code style:** type hints, small functions, `logging` (not `print`) in app code, and
+  explicit error handling with clear messages for the user.
+- **Config:** everything tunable (model name, paths, allowed roots, timeouts) lives in
+  `app/config.py` / `.env`. Commit `.env.example`, never `.env`.
+- **Commands for the user:** give small, sequential steps with a plain-English explanation.
+  The user runs everything on their laptop; this repo is often edited from a cloud session,
+  so the user runs `git pull` to get changes.
+- **Approval required** before anything destructive or security-sensitive, both in the
+  app's behaviour and when proposing changes to the user's system.
+- **Git:** work happens on feature branches; `main` is updated only after a stage is validated.

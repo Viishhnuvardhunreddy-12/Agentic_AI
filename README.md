@@ -10,7 +10,7 @@ No cloud LLMs and no paid APIs. Target hardware: 16 GB RAM, RTX 3050 with 4 GB V
 | 1 | Environment inspection | ✅ done |
 | 2 | Ollama install and model benchmark | ✅ done: `qwen3:4b-instruct-2507-q4_K_M` |
 | 3 | LangGraph core (supervisor, memory) | ✅ done: router 22/23 on laptop |
-| 4 | File tools and security layer | 🔄 next |
+| 4 | File tools and security layer | 🧪 built, validating on laptop |
 | 5 | Document read/write (PDF, DOCX, MD, XLSX) | ⏳ |
 | 6 | SearXNG web research | ⏳ |
 | 7 | Voice (faster-whisper and Piper) | ⏳ |
@@ -33,13 +33,19 @@ pytest                          # unit tests (no Ollama needed)
 python -m app.main --debug      # chat in the terminal; --debug shows routing
 ```
 
-Chat commands: `/new`, `/threads`, `/help`, `/quit`. Conversations are saved in
+Chat commands: `/new`, `/threads`, `/folders`, `/audit`, `/help`, `/quit`. Conversations are saved in
 `data/checkpoints.sqlite` and resume automatically (`--thread NAME` picks one).
 
 To check the real router against Ollama on 23 prompts:
 
 ```bash
 python -m benchmarks.router_eval
+```
+
+To check the real file agent in a throwaway sandbox (nothing is executed):
+
+```bash
+python -m benchmarks.file_agent_eval
 ```
 
 ## Stage 2 results (RTX 3050 4 GB, 16 GB RAM)

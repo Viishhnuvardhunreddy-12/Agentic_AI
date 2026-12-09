@@ -16,18 +16,25 @@ import sys
 import uuid
 
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.types import Command
 
+from app.agents.file_agent import FileAgent, make_llm_tool_caller
 from app.config import Settings, get_settings
 from app.graph.nodes import make_llm_router
 from app.graph.workflow import build_graph
 from app.llm import OllamaUnavailable, check_ollama, make_chat_model
 from app.memory.checkpointer import list_threads, sqlite_checkpointer
+from app.security.audit import AuditLog
+from app.security.permissions import PathGuard
+from app.tools.file_tools import FileTools
 
 log = logging.getLogger("app")
 
 HELP = """Commands:
   /new       start a new conversation
   /threads   list saved conversations
+  /folders   show which folders the assistant may access
+  /audit     show the last 10 file operations
   /help      show this help
   /quit      exit (conversation is saved)"""
 
@@ -60,6 +67,55 @@ def print_history(graph, config: dict) -> None:
         print(f"  {who}: {text[:100]}{'…' if len(text) > 100 else ''}")
 
 
+def build_file_agent(settings: Settings) -> FileAgent:
+    guard = PathGuard(settings.workspace_dir, settings.extra_roots)
+    tools = FileTools(
+        guard,
+        AuditLog(settings.audit_log),
+        max_entries=settings.max_listing_entries,
+        max_operations=settings.max_plan_operations,
+        max_hash_bytes=settings.max_hash_bytes,
+    )
+    caller = make_llm_tool_caller(make_chat_model(settings, temperature=0.0))
+    return FileAgent(tools, caller, context_messages=settings.router_context_messages)
+
+
+def pending_interrupts(graph, config: dict) -> list:
+    snapshot = graph.get_state(config)
+    return [i for task in (snapshot.tasks or ()) for i in task.interrupts]
+
+
+def ask_approval(payload: dict) -> bool:
+    print("\n" + "-" * 60)
+    print("APPROVAL NEEDED")
+    print(payload.get("summary", ""))
+    print("-" * 60)
+    while True:
+        try:
+            answer = input("Approve these changes? [y/N] ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("\n(no answer: treated as No)")
+            return False
+        if answer in ("y", "yes"):
+            return True
+        if answer in ("", "n", "no"):
+            return False
+        print("Please answer y or n.")
+
+
+def run_turn(graph, payload, config: dict, debug: bool) -> None:
+    """Invoke the graph and keep resolving approval pauses until the turn is finished."""
+    result = graph.invoke(payload, config)
+    while result.get("__interrupt__"):
+        approved = ask_approval(result["__interrupt__"][0].value)
+        result = graph.invoke(Command(resume={"approved": approved}), config)
+    if debug and isinstance(payload, dict):
+        print(f"  [route: {result.get('intent')} | {result.get('route_reason')}]")
+    reply = result["messages"][-1]
+    if isinstance(reply, AIMessage):
+        print(f"assistant> {reply.content}")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Local AI personal assistant (text chat)")
     ap.add_argument("--thread", help="conversation id to use or continue")
@@ -78,12 +134,18 @@ def main(argv: list[str] | None = None) -> int:
 
     chat_model = make_chat_model(settings)
     router = make_llm_router(make_chat_model(settings, temperature=settings.router_temperature))
+    try:
+        file_agent = build_file_agent(settings)
+    except ValueError as exc:  # e.g. a dangerous root in .env
+        print(f"❌ File access settings rejected: {exc}")
+        return 1
 
     with sqlite_checkpointer(settings.checkpoint_db) as checkpointer:
         graph = build_graph(
             chat_model,
             router,
             checkpointer,
+            file_agent=file_agent,
             max_history_messages=settings.max_history_messages,
             router_context_messages=settings.router_context_messages,
         )
@@ -100,6 +162,16 @@ def main(argv: list[str] | None = None) -> int:
         print("   Type /help for commands.\n")
         config = {"configurable": {"thread_id": thread_id}}
         print_history(graph, config)
+
+        # A plan may have been waiting for approval when the app last closed.
+        pending = pending_interrupts(graph, config)
+        if pending:
+            print("\n  (a file plan from last time is still waiting for your answer)")
+            try:
+                run_turn(graph, Command(resume={"approved": ask_approval(pending[0].value)}), config, False)
+            except Exception as exc:
+                log.exception("Resuming pending plan failed")
+                print(f"⚠️ Could not resume the pending plan: {exc}")
 
         while True:
             try:
@@ -124,19 +196,22 @@ def main(argv: list[str] | None = None) -> int:
                 for t in list_threads(settings.checkpoint_db) or ["(none yet)"]:
                     print(f"  {'*' if t == thread_id else ' '} {t}")
                 continue
+            if text == "/folders":
+                for root in file_agent.guard.roots:
+                    print(f"  {root.path}")
+                print("  (hidden folders such as .ssh and .config are always blocked)")
+                continue
+            if text == "/audit":
+                for e in file_agent.audit.tail(10) or [{"event": "(no file activity yet)"}]:
+                    detail = e.get("tool") or e.get("op") or e.get("title") or ""
+                    print(f"  {e.get('ts', '')} {e['event']:<14} {detail} {e.get('dst', '')}")
+                continue
 
             try:
-                result = graph.invoke({"messages": [HumanMessage(text)]}, config)
+                run_turn(graph, {"messages": [HumanMessage(text)]}, config, args.debug)
             except Exception as exc:  # last-resort guard so the CLI never crashes
                 log.exception("Graph run failed")
                 print(f"⚠️ Something went wrong: {exc}")
-                continue
-
-            if args.debug:
-                print(f"  [route: {result.get('intent')} | {result.get('route_reason')}]")
-            reply = result["messages"][-1]
-            if isinstance(reply, AIMessage):
-                print(f"assistant> {reply.content}")
 
 
 if __name__ == "__main__":

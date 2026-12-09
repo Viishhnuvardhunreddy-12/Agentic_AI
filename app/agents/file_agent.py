@@ -1,0 +1,267 @@
+"""File-management agent: three graph nodes.
+
+    file_plan ──(changes need approval)──> file_approval ──(yes)──> file_execute ─> END
+        │                                       └──(no)──> END
+        ├──(only safe changes in workspace)──> file_execute
+        └──(read-only or nothing to do)──> END
+
+* file_plan: ONE model call chooses tools + arguments. Read-only tools run now; change
+  tools only produce a Plan. All paths go through PathGuard.
+* file_approval: pauses the graph with LangGraph `interrupt()` and waits for the user.
+  It contains no model call, so resuming can never change the plan you approved.
+* file_execute: runs exactly the approved plan, audit-logging every operation.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.types import interrupt
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.security.permissions import PermissionDenied
+from app.tools.file_tools import FileTools, Plan, describe_plan, needs_approval
+
+log = logging.getLogger(__name__)
+
+NOT_A_FILE_TASK = "NOT_A_FILE_TASK"
+
+FILE_AGENT_PROMPT = f"""You manage files and folders on the user's computer by calling tools.
+Paths: "Downloads" and "Documents" mean the user's folders of those names (e.g. "Downloads/report.pdf").
+Any other relative path is inside the assistant workspace (e.g. "projects/demo").
+Rules:
+- Call the tool(s) needed for the LAST user message. Use only file names the user gave or that
+  appear in earlier tool results. Never invent files.
+- "Delete" or "remove" means trash_path. Nothing is permanently deleted.
+- Changes are shown to the user for approval before anything happens, so just call the tool.
+- If the request is not about files/folders (writing a document with content, web search,
+  chat), reply with exactly {NOT_A_FILE_TASK} and nothing else.
+- If you need information you don't have (which folder?), ask one short question instead."""
+
+
+# --------------------------------------------------------------------------- tool schemas
+# The model only sees these schemas. Execution is done by our own dispatcher below.
+
+
+class list_folder(BaseModel):  # noqa: N801  (tool names are snake_case on purpose)
+    """List the files and subfolders inside a folder."""
+
+    model_config = ConfigDict(title="list_folder")
+    path: str = Field(description='Folder, e.g. "Downloads" or "projects"')
+
+
+class search_files(BaseModel):  # noqa: N801
+    """Find files by name or extension inside a folder (searches subfolders too)."""
+
+    model_config = ConfigDict(title="search_files")
+    folder: str = Field(description='Folder to search, e.g. "Documents"')
+    pattern: str = Field(description='Extension like "pdf", a glob like "*.jpg", or part of a name')
+
+
+class find_duplicates(BaseModel):  # noqa: N801
+    """Find identical duplicate files inside a folder (compares file contents)."""
+
+    model_config = ConfigDict(title="find_duplicates")
+    folder: str
+
+
+class create_folders(BaseModel):  # noqa: N801
+    """Create a folder, optionally with subfolders and empty starter files (e.g. a project layout)."""
+
+    model_config = ConfigDict(title="create_folders")
+    base_path: str = Field(description='Folder to create, e.g. "projects/my_app"')
+    subfolders: list[str] = Field(default_factory=list, description='e.g. ["src", "tests"]')
+    empty_files: list[str] = Field(default_factory=list, description='e.g. ["README.md", "src/__init__.py"]')
+
+
+class move_path(BaseModel):  # noqa: N801
+    """Move a file or folder into another folder (or to a new path)."""
+
+    model_config = ConfigDict(title="move_path")
+    source: str
+    destination: str = Field(description="Destination folder or full new path")
+
+
+class rename_path(BaseModel):  # noqa: N801
+    """Rename a file or folder in place."""
+
+    model_config = ConfigDict(title="rename_path")
+    path: str
+    new_name: str = Field(description="New name only, no folders")
+
+
+class organize_by_type(BaseModel):  # noqa: N801
+    """Sort the loose files in a folder into subfolders by type (Images, PDFs, Documents, ...)."""
+
+    model_config = ConfigDict(title="organize_by_type")
+    folder: str
+
+
+class trash_path(BaseModel):  # noqa: N801
+    """Delete a file or folder by moving it to the assistant's trash (recoverable)."""
+
+    model_config = ConfigDict(title="trash_path")
+    path: str
+
+
+FILE_TOOL_SCHEMAS: list[type[BaseModel]] = [
+    list_folder, search_files, find_duplicates, create_folders,
+    move_path, rename_path, organize_by_type, trash_path,
+]
+
+READ_TOOLS = {"list_folder", "search_files", "find_duplicates"}
+
+# A ToolCaller takes the conversation and returns an AIMessage that may contain tool_calls.
+ToolCaller = Callable[[Sequence[AnyMessage]], AIMessage]
+
+
+def make_llm_tool_caller(llm: BaseChatModel) -> ToolCaller:
+    bound = llm.bind_tools(FILE_TOOL_SCHEMAS)
+
+    def call(messages: Sequence[AnyMessage]) -> AIMessage:
+        return bound.invoke(list(messages))
+
+    return call
+
+
+# --------------------------------------------------------------------------- agent
+
+
+class FileAgent:
+    def __init__(self, tools: FileTools, tool_caller: ToolCaller, *, context_messages: int = 4) -> None:
+        self.tools = tools
+        self.guard = tools.guard
+        self.audit = tools.audit
+        self.call_model = tool_caller
+        self.context_messages = context_messages
+
+    # ---------------------------------------------------------------- dispatch
+    def _dispatch(self, name: str, args: dict[str, Any]) -> str | Plan:
+        t = self.tools
+        if name == "list_folder":
+            return t.list_folder(args["path"])
+        if name == "search_files":
+            return t.search_files(args["folder"], args.get("pattern", "*"))
+        if name == "find_duplicates":
+            return t.find_duplicates(args["folder"])
+        if name == "create_folders":
+            return t.plan_create_folders(args["base_path"], args.get("subfolders"), args.get("empty_files"))
+        if name == "move_path":
+            return t.plan_move(args["source"], args["destination"])
+        if name == "rename_path":
+            return t.plan_rename(args["path"], args["new_name"])
+        if name == "organize_by_type":
+            return t.plan_organize_by_type(args["folder"])
+        if name == "trash_path":
+            return t.plan_trash(args["path"])
+        raise PermissionDenied(f"Unknown tool '{name}'.")
+
+    # ---------------------------------------------------------------- nodes
+    def plan_node(self, state: dict, config: RunnableConfig) -> dict[str, Any]:
+        thread = config.get("configurable", {}).get("thread_id", "")
+        recent = [m for m in state["messages"] if isinstance(m, (HumanMessage, AIMessage))]
+        prompt = [SystemMessage(FILE_AGENT_PROMPT), *recent[-self.context_messages:]]
+        try:
+            response = self.call_model(prompt)
+        except Exception as exc:
+            log.error("File agent model call failed: %s", exc)
+            return self._reply("I couldn't reach the local model to plan that. Is Ollama running?")
+
+        calls = response.tool_calls or []
+        if not calls:
+            text = str(response.content).strip()
+            if NOT_A_FILE_TASK in text or not text:
+                return self._reply(
+                    "That doesn't look like a file or folder task I can do. Could you rephrase it? "
+                    "(Document writing and web research arrive in later stages.)"
+                )
+            return self._reply(text)  # usually a clarifying question
+
+        outputs: list[str] = []
+        merged = Plan(title="")
+        titles: list[str] = []
+        for call in calls:
+            name, args = call["name"], call.get("args") or {}
+            self.audit.record("tool_call", thread_id=thread, tool=name, args=args)
+            try:
+                result = self._dispatch(name, args)
+            except (PermissionDenied, KeyError, TypeError) as exc:
+                msg = f"Missing argument {exc}" if isinstance(exc, KeyError) else str(exc)
+                self.audit.record("denied", thread_id=thread, tool=name, args=args, reason=msg)
+                outputs.append(f"Can't do {name}: {msg}")
+                continue
+            except OSError as exc:
+                self.audit.record("failed", thread_id=thread, tool=name, args=args, error=str(exc))
+                outputs.append(f"{name} failed: {exc}")
+                continue
+            if isinstance(result, str):
+                outputs.append(result)
+            else:
+                titles.append(result.title)
+                merged.operations += result.operations
+                merged.notes += result.notes
+
+        merged.title = "; ".join(titles)
+        update: dict[str, Any] = {"file_plan": None}
+        if merged.operations:
+            try:
+                self.tools.check_plan_size(merged)
+            except PermissionDenied as exc:
+                outputs.append(str(exc))
+                merged.operations = []
+        if merged.operations:
+            approval = needs_approval(merged, self.guard)
+            update["file_plan"] = {**merged.to_dict(), "needs_approval": approval}
+            self.audit.record("plan_proposed", thread_id=thread, title=merged.title,
+                              operations=len(merged.operations), needs_approval=approval)
+        elif titles:
+            outputs.append("\n".join([*titles, *merged.notes]))
+        if outputs:
+            update["messages"] = [AIMessage("\n\n".join(outputs))]
+        return update
+
+    def approval_node(self, state: dict, config: RunnableConfig) -> dict[str, Any]:
+        thread = config.get("configurable", {}).get("thread_id", "")
+        plan = Plan.from_dict(state["file_plan"])
+        decision = interrupt({
+            "type": "file_plan_approval",
+            "summary": describe_plan(plan, self.guard),
+            "operations": len(plan.operations),
+        })
+        approved = decision is True or (isinstance(decision, dict) and decision.get("approved") is True) \
+            or (isinstance(decision, str) and decision.strip().lower() in ("y", "yes", "approve"))
+        self.audit.record("approved" if approved else "rejected", thread_id=thread, title=plan.title)
+        if approved:
+            return {"file_approved": True}
+        return {"file_approved": False, "file_plan": None,
+                "messages": [AIMessage("Cancelled. Nothing was changed.")]}
+
+    def execute_node(self, state: dict, config: RunnableConfig) -> dict[str, Any]:
+        thread = config.get("configurable", {}).get("thread_id", "")
+        plan = Plan.from_dict(state["file_plan"])
+        ok, problems = self.tools.execute_plan(plan, thread_id=thread)
+        text = f"Done: {plan.title}. {ok} of {len(plan.operations)} operation(s) completed."
+        if problems:
+            text += "\nProblems:\n" + "\n".join(f"  - {p}" for p in problems[:20])
+        return {"file_plan": None, "file_approved": False, "messages": [AIMessage(text)]}
+
+    @staticmethod
+    def _reply(text: str) -> dict[str, Any]:
+        return {"file_plan": None, "messages": [AIMessage(text)]}
+
+    # ---------------------------------------------------------------- edges
+    @staticmethod
+    def after_plan(state: dict) -> str:
+        plan = state.get("file_plan")
+        if not plan:
+            return "end"
+        return "approve" if plan.get("needs_approval", True) else "execute"
+
+    @staticmethod
+    def after_approval(state: dict) -> str:
+        return "execute" if state.get("file_approved") else "end"

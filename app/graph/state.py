@@ -17,3 +17,6 @@ class AssistantState(TypedDict, total=False):
     # Router decision for the current turn.
     intent: Intent
     route_reason: str
+    # File agent (Stage 4): the pending plan (serialisable dict) and the user's decision.
+    file_plan: dict | None
+    file_approved: bool

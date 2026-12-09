@@ -3,9 +3,9 @@
 This document explains **exactly what happens inside the application**: which component does
 what, where each message travels, what is stored where, and what happens when something fails.
 
-- **Part A** describes what is **built and running today** (Stage 3). Everything in Part A matches
+- **Part A** describes what is **built and running today** (Stages 3–4). Everything in Part A matches
   the code in `app/`.
-- **Part B** describes what is **planned** (Stages 4–10). It is marked 🔮 so you can tell it
+- **Part B** describes what is **planned** (Stages 5–10). It is marked 🔮 so you can tell it
   apart from what exists.
 
 > **Viewing the diagrams:** they are written in Mermaid. GitHub renders them automatically.
@@ -16,7 +16,7 @@ what, where each message travels, what is stored where, and what happens when so
 
 ## Contents
 
-- **Part A: What exists today (Stage 3)**
+- **Part A: What exists today (Stages 3–4)**
   - [A1. The big picture](#a1-the-big-picture)
   - [A2. Startup: what happens when you run `python -m app.main`](#a2-startup)
   - [A3. One message, end to end (sequence diagram)](#a3-one-message-end-to-end)
@@ -31,9 +31,10 @@ what, where each message travels, what is stored where, and what happens when so
   - [A12. Configuration: where every setting comes from](#a12-configuration)
   - [A13. File-by-file reference](#a13-file-by-file-reference)
   - [A14. Tests: what is verified and how](#a14-tests)
-- **Part B: What is planned (🔮 Stages 4–10)**
+  - [A15. File agent (Stage 4): tools, permissions, approval, audit](#a15-file-agent)
+- **Part B: What is planned (🔮 Stages 5–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
-  - [B2. File agent flow with approval](#b2-file-agent-flow-with-approval)
+  - [B2. File agent flow with approval (now built, see A15)](#b2-file-agent-flow-with-approval)
   - [B3. Research flow and prompt-injection defence](#b3-research-flow)
   - [B4. Document flow](#b4-document-flow)
   - [B5. Multi-step flow](#b5-multi-step-flow)
@@ -45,7 +46,7 @@ what, where each message travels, what is stored where, and what happens when so
 
 ---
 
-# Part A: What exists today (Stage 3)
+# Part A: What exists today (Stages 3–4)
 
 ## A1. The big picture
 
@@ -165,13 +166,15 @@ sequenceDiagram
     CP->>DB: INSERT
 
     G->>G: route_after_supervisor(state) → "files"
-    G->>N: run files node (stub in Stage 3)
+    G->>N: run the chosen node
     alt intent == chat
         N->>C: [System: CHAT_SYSTEM_PROMPT, last 20 messages]
         C->>O: POST /api/chat {think:false, temp 0.2, num_ctx 8192}
         O-->>C: answer text
         C-->>N: AIMessage(answer)
-    else files / research / document / multi_step
+    else files
+        N->>N: file agent: plan, approval pause, execute (see A15)
+    else research / document / multi_step
         N->>N: fixed placeholder AIMessage ("not built yet")
     end
     N-->>G: {"messages":[AIMessage]}
@@ -203,12 +206,17 @@ state.
 stateDiagram-v2
     [*] --> supervisor: START
     supervisor --> chat: intent = chat
-    supervisor --> files: intent = files
+    supervisor --> file_plan: intent = files
     supervisor --> research: intent = research
     supervisor --> document: intent = document
     supervisor --> multi_step: intent = multi_step
     chat --> [*]: END
-    files --> [*]: END
+    file_plan --> file_approval: changes need approval
+    file_plan --> file_execute: safe changes in workspace
+    file_plan --> [*]: read-only answer or nothing to do
+    file_approval --> file_execute: you approved
+    file_approval --> [*]: you rejected
+    file_execute --> [*]: END
     research --> [*]: END
     document --> [*]: END
     multi_step --> [*]: END
@@ -217,9 +225,10 @@ stateDiagram-v2
         1 LLM call, JSON only, no tools.
         Error or unknown intent → chat
     end note
-    note right of files
-        Stage 3: placeholder reply.
-        Stage 4: real file subgraph.
+    note right of file_approval
+        interrupt(): graph pauses, state saved.
+        No model call, so resuming
+        can never change the plan.
     end note
 ```
 
@@ -227,7 +236,9 @@ stateDiagram-v2
 |---|---|---|---|---|
 | `supervisor` | `nodes.py → build_nodes()` | `messages` (last 4 Human/AI) | `intent`, `route_reason` | yes (router) |
 | `chat` | `nodes.py` | `messages` (last 20) | `messages` (+1 AIMessage) | yes (chat model) |
-| `files` | `nodes.py` (stub) | – | `messages` (+1 placeholder) | no |
+| `file_plan` | `agents/file_agent.py` | `messages` (last 4) | `file_plan` and/or `messages` | yes (1 tool-calling call) |
+| `file_approval` | `agents/file_agent.py` | `file_plan` | `file_approved` (+ message if rejected) | no (waits for you) |
+| `file_execute` | `agents/file_agent.py` | `file_plan` | `messages` (+ result), clears `file_plan` | no |
 | `research` | `nodes.py` (stub) | – | `messages` (+1 placeholder) | no |
 | `document` | `nodes.py` (stub) | – | `messages` (+1 placeholder) | no |
 | `multi_step` | `nodes.py` (stub) | – | `messages` (+1 placeholder) | no |
@@ -250,6 +261,8 @@ class AssistantState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]  # whole conversation
     intent: Literal["chat","files","research","document","multi_step"]
     route_reason: str
+    file_plan: dict | None    # Stage 4: pending plan of file operations
+    file_approved: bool       # Stage 4: your answer at the approval pause
 ```
 
 **How updates merge:**
@@ -259,6 +272,7 @@ class AssistantState(TypedDict, total=False):
 | `messages` | `add_messages` → **append** | A node returns `{"messages":[new]}` and it is added to the end. History is never overwritten. |
 | `intent` | default → **replace** | Every turn, the supervisor overwrites the previous turn's intent |
 | `route_reason` | default → **replace** | Same as `intent` |
+| `file_plan`, `file_approved` | default → **replace** | Set by the file agent; cleared after execution or rejection |
 
 **Example: the state after two turns** (what is saved in SQLite):
 
@@ -442,6 +456,9 @@ flowchart TB
 |---|---|---|---|---|
 | Conversation state | `data/checkpoints.sqlite` | `SqliteSaver` | After **every graph step** (4× per message) | SQLite; values serialized with msgpack |
 | App log | `logs/assistant.log` | Python `logging` | Each route decision, warnings, errors | Text lines |
+| File audit log | `logs/audit.jsonl` | `AuditLog` | Every file tool call, plan, decision and operation | JSON Lines |
+| Assistant workspace | `~/assistant_workspace/` | `FileTools` | When you ask it to create things | Normal files |
+| Trash | `~/assistant_workspace/.trash/` | `plan_trash` + executor | When you approve a "delete" | `<timestamp>_<name>` |
 | Settings | `.env` | You | Manually | `KEY=value` |
 | Model weights | `/usr/share/ollama/.ollama/models` | `ollama pull` | Once per model | GGUF blobs |
 | Benchmark results | `benchmarks/results/` | benchmark scripts | When you run them | JSON |
@@ -521,6 +538,9 @@ Once real tools exist, a broken router can never accidentally trigger file opera
 | any text | `graph.invoke` | ✅ | Normal message flow (A3) |
 | `/new` | `main.py` | ❌ | New `thread_id`. The old conversation stays saved. |
 | `/threads` | `list_threads()` | ❌ | Lists saved conversations, with `*` on the current one |
+| `/folders` | `main.py` | ❌ | Shows which folders the assistant may access |
+| `/audit` | `AuditLog.tail()` | ❌ | Shows the last 10 file events |
+| `y` / `n` at an approval prompt | `ask_approval()` | ✅ resume | Resumes the paused graph with your decision. Empty answer, Ctrl+C or Ctrl+D = **No**. |
 | `/help` | `main.py` | ❌ | Shows the commands |
 | `/quit`, `/exit`, Ctrl+C, Ctrl+D | `main.py` | ❌ | Exits. Everything is already saved. |
 
@@ -549,6 +569,11 @@ Once real tools exist, a broken router can never accidentally trigger file opera
 | `ASSISTANT_MAX_HISTORY_MESSAGES` | 20 | chat node | How much history the model sees |
 | `ASSISTANT_ROUTER_CONTEXT_MESSAGES` | 4 | supervisor | How much history the router sees |
 | `ASSISTANT_LOG_LEVEL` | `INFO` | `main.py` | Log detail (`DEBUG` for more) |
+| `ASSISTANT_WORKSPACE_DIR` | `~/assistant_workspace` | `PathGuard` | The assistant's own folder; relative paths resolve here |
+| `ASSISTANT_EXTRA_ROOTS` | `["~/Downloads", "~/Documents"]` (JSON) | `PathGuard` | Other folders it may read and, with approval, change. Your whole home folder or `/` is refused. |
+| `ASSISTANT_MAX_PLAN_OPERATIONS` | 500 | `FileTools` | Refuse plans that would touch more items |
+| `ASSISTANT_MAX_LISTING_ENTRIES` | 200 | `FileTools` | Cap on items shown by list/search |
+| `ASSISTANT_MAX_HASH_BYTES` | 500 MB | `find_duplicates` | Larger files are skipped when comparing |
 | `data_dir`, `logs_dir` | `./data`, `./logs` | storage | Where runtime files go |
 
 ---
@@ -561,6 +586,13 @@ Agentic_AI/
 │   ├── config.py              Settings class; reads .env; data/log paths
 │   ├── llm.py                 check_ollama() health check; make_chat_model() → ChatOllama
 │   ├── main.py                CLI: args, logging, startup checks, chat loop, /commands
+│   ├── agents/
+│   │   └── file_agent.py      tool schemas, FILE_AGENT_PROMPT, FileAgent (plan/approval/execute nodes)
+│   ├── tools/
+│   │   └── file_tools.py      FileTools: read tools, planners, Plan/Operation, execute_plan()
+│   ├── security/
+│   │   ├── permissions.py     PathGuard: allowed roots, symlink/../hidden checks
+│   │   └── audit.py           AuditLog: append-only logs/audit.jsonl
 │   ├── graph/
 │   │   ├── state.py           AssistantState, Intent, INTENTS
 │   │   ├── routing.py         ROUTER_PROMPT, RouteDecision schema, route_after_supervisor()
@@ -570,8 +602,9 @@ Agentic_AI/
 │       └── checkpointer.py    sqlite_checkpointer() context manager; list_threads()
 ├── benchmarks/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
-│   └── router_eval.py         Stage 3: real router on 23 prompts
-├── tests/                     19 unit tests, fake models, no Ollama needed
+│   ├── router_eval.py         Stage 3: real router on 23 prompts
+│   └── file_agent_eval.py     Stage 4: real file-tool choices in a throwaway sandbox
+├── tests/                     60 unit tests, fake models, no Ollama needed
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
 ├── README.md                  quick start and status
@@ -589,6 +622,11 @@ flowchart LR
     main --> nodes_r["nodes.make_llm_router"]
     main --> wf["workflow.build_graph"]
     main --> ckpt["checkpointer.py"]
+    main --> fa["agents/file_agent.py"]
+    fa --> ft["tools/file_tools.py"]
+    ft --> perm["security/permissions.py"]
+    ft --> aud["security/audit.py"]
+    wf --> fa
     wf --> nodes["nodes.build_nodes"]
     wf --> routing["routing.route_after_supervisor"]
     wf --> state["state.py"]
@@ -608,12 +646,134 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_graph.py` | Each of the 5 intents reaches the right node; an unknown intent or a router crash falls back to chat; a chat-model crash gives a friendly message; messages build up within a thread; threads are kept separate; the router sees only the last N messages; chat history is trimmed; invalid intents are rejected by the schema; the router input sets the last message apart and drops placeholder replies |
 | `test_memory.py` | A conversation **survives a restart** (new connection, same file); `list_threads()` returns the most recent first |
 | `test_config.py` | Defaults point only to localhost; environment variables override settings |
+| `test_permissions.py` | `..` traversal, absolute paths outside roots, `/etc`, `~/.ssh`, hidden folders inside roots and **symlink escapes** are all blocked; home folder or `/` can't be a root; root names like "Downloads" map correctly |
+| `test_file_tools.py` | Case-insensitive search; duplicate detection; organize plan renames clashes and skips partial downloads; planning changes nothing; the executor **never overwrites**, even if a file appears after planning; roots can't be moved; a folder can't be moved into itself; rename rejects `../` names; trash is recoverable; the plan-size limit works |
+| `test_file_agent.py` | Inside the real graph: organize **pauses for approval** and executes only after yes; **resuming doesn't call the model again**; rejection changes nothing and is audited; safe workspace changes skip approval; denied paths and **unknown tools (e.g. a shell)** are refused; misroutes ask you to rephrase; **a pending approval survives an app restart** |
 
-Live checks against the real model: `python -m benchmarks.router_eval` (23 prompts, including regression cases from real use, target ≥ 21). First laptop run: 20/21 before the router fix.
+Live checks against the real model: `python -m benchmarks.router_eval` (23 prompts, target ≥ 21; laptop: 22/23) and `python -m benchmarks.file_agent_eval` (10 file requests in a throwaway sandbox, target ≥ 9).
+
+## A15. File agent
+
+The file agent handles every message the router labels `files`. It follows the project's core
+safety rule: **the model proposes, code checks, you approve, code executes.**
+
+### Flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor You
+    participant P as file_plan node
+    participant M as model + 8 tool schemas
+    participant T as FileTools
+    participant G as PathGuard
+    participant A as file_approval node
+    participant E as file_execute node
+    participant L as audit.jsonl
+
+    P->>M: FILE_AGENT_PROMPT + last 4 messages
+    M-->>P: tool call, e.g. organize_by_type(folder="Downloads")
+    P->>L: tool_call
+    P->>T: dispatch by name (unknown name → refused)
+    T->>G: resolve("Downloads") → ~/Downloads (checks below)
+    alt read-only tool (list, search, duplicates)
+        T-->>P: text result
+        P-->>You: answer (no approval needed)
+    else change tool
+        T-->>P: Plan (nothing changed on disk yet)
+        P->>L: plan_proposed
+        P->>A: state.file_plan = plan
+        A-->>You: APPROVAL NEEDED + full list of operations
+        Note over A: interrupt(): graph paused, state saved in SQLite.<br/>Closing the app here is fine, you're asked again at next start.
+        You->>A: y / n
+        A->>L: approved / rejected
+        A->>E: (if approved)
+        E->>G: re-check every path
+        E->>E: run operations, never overwrite
+        E->>L: executed / failed (one line per operation)
+        E-->>You: "Done: … 8 of 8 operation(s) completed."
+    end
+```
+
+### The 8 tools the model can choose from
+
+| Tool | Kind | What code does with it |
+|---|---|---|
+| `list_folder(path)` | read | Lists entries (hidden ones skipped), capped at 200 |
+| `search_files(folder, pattern)` | read | Searches subfolders; `pdf` → `*.pdf`, case-insensitive; never follows symlinks |
+| `find_duplicates(folder)` | read | Groups by size, then compares SHA-256 of the content |
+| `create_folders(base_path, subfolders, empty_files)` | plan | `mkdir` / create empty file (never over an existing one) |
+| `move_path(source, destination)` | plan | Moving into a folder keeps the name; clashes become `name (1).ext` |
+| `rename_path(path, new_name)` | plan | A plain name only (no `/`, `..`); refused if the name exists |
+| `organize_by_type(folder)` | plan | Loose files only, sorted into Images, PDFs, Documents, Spreadsheets, Presentations, Archives, Audio, Video, Code, Installers, Other; partial downloads skipped |
+| `trash_path(path)` | plan | Moves to `~/assistant_workspace/.trash/<timestamp>_<name>`; nothing is deleted |
+
+There is **no shell tool and no real delete**. If the model asks for any other tool name, the
+request is refused and audited.
+
+### Path rules (`PathGuard`)
+
+```mermaid
+flowchart TD
+    R["path from the model, e.g. 'Downloads/a.pdf', '../x', '/etc'"] --> X{"absolute or ~ ?"}
+    X -->|yes| C[use as given]
+    X -->|"no, first part is a root name<br/>(Downloads / Documents)"| RN[map to that root]
+    X -->|no, anything else| W[place inside ~/assistant_workspace]
+    C & RN & W --> RES["resolve(): follow symlinks, remove '..'"]
+    RES --> IN{inside an allowed root?}
+    IN -->|no| D1["❌ outside the allowed folders"]
+    IN -->|yes| H{"any hidden part<br/>(.ssh, .config, .trash…)?"}
+    H -->|yes| D2["❌ hidden or system path"]
+    H -->|no| OK["✅ safe absolute path"]
+```
+
+Allowed roots (from your Stage 4 choice): `~/assistant_workspace`, `~/Downloads`, `~/Documents`.
+Change them in `.env` (`ASSISTANT_EXTRA_ROOTS`). Allowing your whole home folder or `/` is refused.
+
+### When approval is needed
+
+| Plan contains | Approval |
+|---|---|
+| Any **move**, **rename** or **trash** | Always |
+| Creating folders or files **outside** the workspace (e.g. in Downloads) | Always |
+| Only creating folders or files **inside** `~/assistant_workspace` | Not needed (nothing can be lost) |
+| Read-only tools | Not needed |
+| More than 500 operations | Refused: narrow the request |
+
+### Execution safety (`execute_plan`)
+
+- Every path is **checked again** at execution time, because something may have changed since the plan was made.
+- A move whose destination now exists is **skipped**, not overwritten (`FileExistsError` is reported).
+- Empty files are created with mode `"x"`, which fails if the file exists.
+- Each operation succeeds or fails on its own, and the result lists any problems.
+
+### Audit log: `logs/audit.jsonl`
+
+One JSON object per line, only ever appended to:
+
+```json
+{"ts": "2026-12-09T11:26:15+00:00", "event": "tool_call", "thread_id": "chat-1039fb11", "tool": "organize_by_type", "args": {"folder": "Downloads"}}
+{"ts": "2026-12-09T11:26:15+00:00", "event": "plan_proposed", "thread_id": "chat-1039fb11", "title": "Organize ~/Downloads by file type", "operations": 8, "needs_approval": true}
+{"ts": "2026-12-09T11:26:20+00:00", "event": "approved", "thread_id": "chat-1039fb11", "title": "Organize ~/Downloads by file type"}
+{"ts": "2026-12-09T11:26:20+00:00", "event": "executed", "thread_id": "chat-1039fb11", "op": "move", "src": "/home/…/Downloads/a.pdf", "dst": "/home/…/Downloads/PDFs/a.pdf"}
+```
+
+Events: `tool_call`, `denied`, `plan_proposed`, `approved`, `rejected`, `executed`, `failed`.
+See the most recent ones with `/audit` in the chat, or:
+
+```bash
+tail -n 20 logs/audit.jsonl
+```
+
+### Misroutes
+
+If the router sends a non-file request here (known case: "Make an Excel sheet…"), the file
+prompt tells the model to answer `NOT_A_FILE_TASK`, and you get "Could you rephrase it?" instead
+of any action.
 
 ---
 
-# Part B: What is planned (🔮 Stages 4–10)
+# Part B: What is planned (🔮 Stages 5–10)
 
 > Nothing in Part B exists yet. It shows where each future piece plugs into the Part A flow,
 > so the code doesn't need to be rewritten later.
@@ -665,7 +825,7 @@ flowchart TB
 
 ## B2. File agent flow with approval
 
-The model **proposes**, code **validates**, you **approve**, and code **executes**.
+✅ **Built in Stage 4.** See [A15](#a15-file-agent) for the real flow. The original plan is kept here for reference:
 
 ```mermaid
 sequenceDiagram
@@ -788,9 +948,9 @@ flowchart TB
 |---|---|---|
 | Conversations and paused approvals | `data/checkpoints.sqlite` | 3 ✅ |
 | App log | `logs/assistant.log` | 3 ✅ |
-| Audit log of every tool call | `logs/audit.jsonl` | 4 🔮 |
-| Assistant's own work area | `workspace/` | 4 🔮 |
-| "Deleted" files | `workspace/.trash/` | 4 🔮 |
+| Audit log of every tool call | `logs/audit.jsonl` | 4 ✅ |
+| Assistant's own work area | `~/assistant_workspace/` | 4 ✅ |
+| "Deleted" files | `~/assistant_workspace/.trash/` | 4 ✅ |
 | Generated PDFs, DOCX and other files | `generated_documents/` | 5 🔮 |
 | Long-term memory (facts about you) | `data/memory.sqlite` | 4–5 🔮 |
 | SearXNG config | `docker/searxng/` | 6 🔮 |

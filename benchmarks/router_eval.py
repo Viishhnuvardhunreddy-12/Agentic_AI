@@ -13,7 +13,7 @@ import time
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.config import get_settings
-from app.graph.nodes import STUB_REPLIES, make_llm_router
+from app.graph.nodes import make_llm_router
 from app.llm import OllamaUnavailable, check_ollama, make_chat_model
 
 CASES: list[tuple[str, str]] = [
@@ -39,6 +39,8 @@ CASES: list[tuple[str, str]] = [
     ("Find all PDFs in Downloads, summarize each, and put the summaries in one DOCX", "multi_step"),
 ]
 
+FILE_DONE = "Done: Organize ~/Downloads by file type. 12 of 12 operation(s) completed."
+
 # Context cases: (conversation, expected intent, label).
 CONTEXT_CASES = [
     # follow-up that only makes sense with history
@@ -48,11 +50,11 @@ CONTEXT_CASES = [
      "document", "follow-up: put that into a PDF"),
     # regression: unclear/misspelled message must not inherit the previous intent
     ([HumanMessage("Hi, my name is Vishnu, then Organize my Downloads folder"),
-      AIMessage(STUB_REPLIES["files"]),
+      AIMessage(FILE_DONE),
       HumanMessage("what is mu neam")],
      "chat", "regression: typo after a file task"),
     ([HumanMessage("Organize my Downloads folder"),
-      AIMessage(STUB_REPLIES["files"]),
+      AIMessage(FILE_DONE),
       HumanMessage("tell me a joke")],
      "chat", "regression: topic change after a file task"),
 ]

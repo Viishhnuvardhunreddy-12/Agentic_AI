@@ -23,16 +23,18 @@ Router = Callable[[Sequence[AnyMessage]], RouteDecision]
 
 CHAT_SYSTEM_PROMPT = (
     "You are a helpful personal assistant running fully locally on the user's laptop. "
-    "Be concise and friendly. If you do not know something current (news, prices, latest "
-    "versions), say so instead of guessing; web research will be available later."
+    "Be concise and friendly. Write plain conversational text: no emojis, no decorative "
+    "symbols, and avoid markdown formatting unless the user asks for a list or code, because "
+    "your replies may be read aloud. If you do not know something current (news, prices, "
+    "latest versions), say so instead of guessing; web research will be available later."
 )
 
 # Placeholder replies until each capability is built in its stage.
 STUB_REPLIES: dict[str, str] = {
-    "files": "📁 File management isn't built yet (Stage 4). I understood this as a file task.",
-    "research": "🔎 Web research isn't built yet (Stage 6). I understood this as a research task.",
-    "document": "📄 Document tools aren't built yet (Stage 5). I understood this as a document task.",
-    "multi_step": "🧩 Multi-step workflows arrive once files, documents and research exist.",
+    "files": "File tools are not configured in this run.",
+    "research": "Web research isn't built yet (Stage 6). I understood this as a research task.",
+    "document": "Document tools aren't built yet (Stage 5). I understood this as a document task.",
+    "multi_step": "Multi-step workflows arrive once files, documents and research exist.",
 }
 
 

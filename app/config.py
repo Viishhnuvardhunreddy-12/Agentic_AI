@@ -40,6 +40,16 @@ class Settings(BaseSettings):
     data_dir: Path = PROJECT_ROOT / "data"
     logs_dir: Path = PROJECT_ROOT / "logs"
 
+    # --- Filesystem access (Stage 4) ---
+    # The assistant's own folder. Relative paths from the model resolve here.
+    workspace_dir: Path = Path.home() / "assistant_workspace"
+    # Extra folders the assistant may read and (with approval) change.
+    # In .env use JSON: ASSISTANT_EXTRA_ROOTS='["~/Downloads", "~/Documents"]'
+    extra_roots: list[Path] = [Path.home() / "Downloads", Path.home() / "Documents"]
+    max_plan_operations: int = Field(500, ge=1, description="refuse plans that touch more files")
+    max_listing_entries: int = Field(200, ge=10, description="cap on items shown by read tools")
+    max_hash_bytes: int = Field(500 * 2**20, ge=1, description="skip larger files when hashing")
+
     # --- Logging ---
     log_level: str = "INFO"
 
@@ -47,9 +57,19 @@ class Settings(BaseSettings):
     def checkpoint_db(self) -> Path:
         return self.data_dir / "checkpoints.sqlite"
 
+    @property
+    def audit_log(self) -> Path:
+        return self.logs_dir / "audit.jsonl"
+
+    @property
+    def trash_dir(self) -> Path:
+        return self.workspace_dir.expanduser() / ".trash"
+
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
+        self.workspace_dir.expanduser().mkdir(parents=True, exist_ok=True)
+        self.trash_dir.mkdir(parents=True, exist_ok=True)
 
 
 @lru_cache

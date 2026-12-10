@@ -1,0 +1,37 @@
+# SearXNG: a private, self-hosted metasearch engine for the assistant's web research (Stage 6).
+#
+# Start:  cd deploy/searxng && sudo docker compose up -d
+# Stop:   cd deploy/searxng && sudo docker compose down
+#
+# Security choices:
+# - Published on 127.0.0.1 only: your laptop can reach it, other devices on your network can't.
+# - The secret key comes from deploy/searxng/.env (git-ignored), never from a committed file.
+# - All Linux capabilities dropped except the three the image needs to switch to its own
+#   unprivileged user; no-new-privileges blocks privilege escalation inside the container.
+# - Logs are size-capped so they can't fill the disk.
+services:
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    container_name: assistant-searxng
+    restart: unless-stopped          # starts again after a reboot until you run "down"
+    ports:
+      - "127.0.0.1:8888:8080"
+    env_file: .env                   # SEARXNG_SECRET=... (create it once, see README)
+    environment:
+      - SEARXNG_BASE_URL=http://127.0.0.1:8888/
+    volumes:
+      - ./config:/etc/searxng:rw
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"

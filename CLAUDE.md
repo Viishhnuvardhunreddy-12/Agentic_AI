@@ -45,7 +45,7 @@ depend on it.
 | RAM | 16 GB (often only about 4-7 GB free: Chrome, VS Code and Teams are heavy) |
 | GPU | RTX 3050 Laptop, **4 GB VRAM**, driver 580, CUDA 13.0 (no CUDA toolkit installed) |
 | OS | Ubuntu 24.04.5, kernel 7.0, Python 3.12.3 |
-| Docker | not installed yet (needed from Stage 6) |
+| Docker | 29.1.3 + Compose 2.40.3 (Ubuntu `docker.io`), used with `sudo`; user is NOT in the docker group |
 
 Consequences:
 
@@ -175,7 +175,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 3 | LangGraph core: state, supervisor, SQLite memory, CLI | done (router eval 22/23) |
 | 4 | File tools and security layer (permissions, approvals, audit) | done (file agent eval 12/12) |
 | 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | done (document eval 11/11, 8/9) |
-| 6 | SearXNG (Docker) and research subgraph | |
+| 6 | SearXNG (Docker) and research subgraph | in progress (SearXNG in `deploy/searxng/`, 127.0.0.1:8888) |
 | 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | |
 | 8 | FastAPI web UI: chat, approvals, history, logs | |
 | 9 | Docker Compose: app and SearXNG; Ollama stays on the host | |

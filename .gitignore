@@ -10,3 +10,8 @@ logs/
 *.sqlite
 *.db
 data/
+
+# SearXNG secret key and files the container writes
+deploy/searxng/.env
+deploy/searxng/config/*
+!deploy/searxng/config/settings.yml

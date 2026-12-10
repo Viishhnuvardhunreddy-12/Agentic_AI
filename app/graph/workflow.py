@@ -4,9 +4,10 @@
                         ├─ files → file_plan ─┬─ file_approval ─┬─ file_execute ─┤
                         │                     │  (interrupt)    └────────────────┤
                         │                     ├─ file_execute (safe, workspace) ─┤
+                        │                     ├─ document (not a file task) ─────┤
                         │                     └──────────────────────────────────┤
-                        ├─ research    (stub)                                    ├─→ END
-                        ├─ document    (stub)                                    │
+                        ├─ document  (read / write documents) ───────────────────├─→ END
+                        ├─ research    (stub)                                    │
                         └─ multi_step  (stub) ───────────────────────────────────┘
 """
 
@@ -24,6 +25,7 @@ from app.graph.routing import route_after_supervisor
 from app.graph.state import INTENTS, AssistantState
 
 if TYPE_CHECKING:
+    from app.agents.document_agent import DocumentAgent
     from app.agents.file_agent import FileAgent
 
 
@@ -33,6 +35,7 @@ def build_graph(
     checkpointer: BaseCheckpointSaver | None = None,
     *,
     file_agent: "FileAgent | None" = None,
+    document_agent: "DocumentAgent | None" = None,
     max_history_messages: int = 20,
     router_context_messages: int = 4,
 ) -> CompiledStateGraph:
@@ -47,6 +50,8 @@ def build_graph(
     for name, fn in nodes.items():
         if name == "files" and file_agent is not None:
             continue  # replaced by the real file agent below
+        if name == "document" and document_agent is not None:
+            fn = document_agent.node
         graph.add_node(name, fn)
 
     destinations = {intent: intent for intent in INTENTS}
@@ -57,7 +62,10 @@ def build_graph(
         destinations["files"] = "file_plan"
         graph.add_conditional_edges(
             "file_plan", file_agent.after_plan,
-            {"approve": "file_approval", "execute": "file_execute", "end": END},
+            # "handoff": the file agent found the request isn't a file task (only set when a
+            # document agent is wired in, see main.build_file_agent)
+            {"approve": "file_approval", "execute": "file_execute", "end": END,
+             "handoff": "document"},
         )
         graph.add_conditional_edges(
             "file_approval", file_agent.after_approval, {"execute": "file_execute", "end": END}

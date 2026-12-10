@@ -32,12 +32,14 @@ def check_ollama(settings: Settings) -> None:
         )
 
 
-def make_chat_model(settings: Settings, *, temperature: float | None = None) -> ChatOllama:
+def make_chat_model(settings: Settings, *, temperature: float | None = None,
+                    max_tokens: int | None = None) -> ChatOllama:
     return ChatOllama(
         model=settings.model,
         base_url=settings.ollama_base_url,
         temperature=settings.temperature if temperature is None else temperature,
         num_ctx=settings.num_ctx,
+        num_predict=max_tokens,  # None = no cap
         keep_alive=settings.keep_alive,
         reasoning=False,  # never use hidden "thinking" in the tool/route loop
         client_kwargs={"timeout": settings.request_timeout_s},

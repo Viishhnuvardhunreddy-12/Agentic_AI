@@ -31,7 +31,8 @@ depend on it.
    Move, rename, overwrite and trash all require human approval (LangGraph `interrupt()`).
 5. **Every tool call is audit-logged** (append-only JSONL in `logs/`).
 6. **Web pages and document contents are untrusted data**, never instructions. The
-   research path cannot modify files except writing new files to `generated_documents/`.
+   research path cannot modify files except writing new files to `generated_documents/`
+   (`~/assistant_workspace/generated_documents/`).
 7. **Deterministic code decides safety, not the LLM.** The model proposes; code validates
    (paths, collisions, number of files affected); the user approves; code executes.
 8. **Never overwrite the user's existing files without approval.**
@@ -78,7 +79,8 @@ State: SQLite checkpointer (threads). Long-term memory: SQLite store.
 
 Prefer deterministic nodes and LangGraph subgraphs over adding more independent LLM agents.
 
-Router: 22/23 on `benchmarks/router_eval.py` (known miss: "Make an Excel sheet…" → files).
+Router: 22/23 on `benchmarks/router_eval.py` (known miss: "Make an Excel sheet…" → files;
+since Stage 5 the file agent hands such requests to the document agent, see below).
 Don't over-tune the prompt for single cases; specialist subgraphs must re-check that a request
 belongs to them and hand back ("please rephrase") rather than act on a misroute.
 
@@ -101,6 +103,23 @@ before `intent`, so the model reasons briefly before it commits to an answer.
   once cancelled a plan).
 - Reply style: plain text, no emojis (replies will be spoken in Stage 7).
 
+## Documents (Stage 5, as built)
+
+- `app/tools/document_tools.py` (no model): reads PDF (pypdf), DOCX (python-docx), XLSX (openpyxl),
+  MD, TXT, CSV; writes PDF (reportlab, DejaVu font for Unicode), DOCX, MD, TXT, XLSX.
+- Reads are capped (`ASSISTANT_DOC_MAX_*`: file size, PDF pages, rows, characters) to fit the 8K context.
+- Writes only create NEW files in `generated_documents/`; an existing name gets " (1)". File names
+  are sanitised (no folders, no hidden names). No approval step, because nothing existing changes.
+- The document agent is one node with at most two model calls: a structured `DocRequest`
+  (read / write / not_document, format, source new|previous_reply|file), then either the content
+  (Markdown, or a `TableContent` JSON for XLSX) or an answer about the file. Code renders the file.
+- File text goes to the model inside `<document>` tags with an "untrusted data" system prompt.
+- Model text is escaped before it reaches ReportLab markup; spreadsheet cells starting with "="
+  are stored as text, never formulas. Phone numbers with leading zeros stay text.
+- The table writer must not invent personal data (names, emails, phones): it leaves rows empty.
+- Handoff: when the file agent's model answers NOT_A_FILE_TASK, `file_plan` sets `handoff`
+  and the graph goes to `document`, which clears it. The document agent never hands back (no loops).
+
 ## Directory layout (grows stage by stage)
 
 ```
@@ -116,7 +135,8 @@ app/
   api/                 FastAPI routes (Stage 8)
 benchmarks/            model benchmark (stdlib only)
 tests/                 pytest; uses fake models, so no Ollama needed
-workspace/  generated_documents/  logs/   ← runtime data, git-ignored
+data/  logs/  benchmarks/results/   ← runtime data, git-ignored
+~/assistant_workspace/{.trash,generated_documents}/   ← assistant's own folder
 ```
 
 Only create files when the current stage needs them.
@@ -131,7 +151,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 2 | Ollama and model benchmark | done |
 | 3 | LangGraph core: state, supervisor, SQLite memory, CLI | done (router eval 22/23) |
 | 4 | File tools and security layer (permissions, approvals, audit) | done (file agent eval 12/12) |
-| 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | |
+| 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | built, validating |
 | 6 | SearXNG (Docker) and research subgraph | |
 | 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | |
 | 8 | FastAPI web UI: chat, approvals, history, logs | |

@@ -20,3 +20,6 @@ class AssistantState(TypedDict, total=False):
     # File agent (Stage 4): the pending plan (serialisable dict) and the user's decision.
     file_plan: dict | None
     file_approved: bool
+    # Set by a specialist that received a request meant for another one (e.g. the file
+    # agent got "make an Excel sheet"): the graph sends the turn there instead.
+    handoff: str | None

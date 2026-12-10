@@ -3,9 +3,9 @@
 This document explains **exactly what happens inside the application**: which component does
 what, where each message travels, what is stored where, and what happens when something fails.
 
-- **Part A** describes what is **built and running today** (Stages 3–4). Everything in Part A matches
+- **Part A** describes what is **built and running today** (Stages 3–5). Everything in Part A matches
   the code in `app/`.
-- **Part B** describes what is **planned** (Stages 5–10). It is marked 🔮 so you can tell it
+- **Part B** describes what is **planned** (Stages 6–10). It is marked 🔮 so you can tell it
   apart from what exists.
 
 > **Viewing the diagrams:** they are written in Mermaid. GitHub renders them automatically.
@@ -16,7 +16,7 @@ what, where each message travels, what is stored where, and what happens when so
 
 ## Contents
 
-- **Part A: What exists today (Stages 3–4)**
+- **Part A: What exists today (Stages 3–5)**
   - [A1. The big picture](#a1-the-big-picture)
   - [A2. Startup: what happens when you run `python -m app.main`](#a2-startup)
   - [A3. One message, end to end (sequence diagram)](#a3-one-message-end-to-end)
@@ -32,11 +32,12 @@ what, where each message travels, what is stored where, and what happens when so
   - [A13. File-by-file reference](#a13-file-by-file-reference)
   - [A14. Tests: what is verified and how](#a14-tests)
   - [A15. File agent (Stage 4): tools, permissions, approval, audit](#a15-file-agent)
-- **Part B: What is planned (🔮 Stages 5–10)**
+  - [A16. Document agent (Stage 5): read and write PDF, DOCX, MD, TXT, XLSX](#a16-document-agent)
+- **Part B: What is planned (🔮 Stages 6–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
   - [B2. File agent flow with approval (now built, see A15)](#b2-file-agent-flow-with-approval)
   - [B3. Research flow and prompt-injection defence](#b3-research-flow)
-  - [B4. Document flow](#b4-document-flow)
+  - [B4. Document flow (now built, see A16)](#b4-document-flow)
   - [B5. Multi-step flow](#b5-multi-step-flow)
   - [B6. Voice flow](#b6-voice-flow)
   - [B7. Web UI flow](#b7-web-ui-flow)
@@ -46,7 +47,7 @@ what, where each message travels, what is stored where, and what happens when so
 
 ---
 
-# Part A: What exists today (Stages 3–4)
+# Part A: What exists today (Stages 3–5)
 
 ## A1. The big picture
 
@@ -587,9 +588,11 @@ Agentic_AI/
 │   ├── llm.py                 check_ollama() health check; make_chat_model() → ChatOllama
 │   ├── main.py                CLI: args, logging, startup checks, chat loop, /commands
 │   ├── agents/
-│   │   └── file_agent.py      tool schemas, FILE_AGENT_PROMPT, FileAgent (plan/approval/execute nodes)
+│   │   ├── file_agent.py      tool schemas, FILE_AGENT_PROMPT, FileAgent (plan/approval/execute nodes)
+│   │   └── document_agent.py  DocRequest/TableContent schemas, prompts, DocumentAgent (one node)
 │   ├── tools/
-│   │   └── file_tools.py      FileTools: read tools, planners, Plan/Operation, execute_plan()
+│   │   ├── file_tools.py      FileTools: read tools, planners, Plan/Operation, execute_plan()
+│   │   └── document_tools.py  DocumentTools: capped readers, Markdown parser, PDF/DOCX/MD/TXT/XLSX writers
 │   ├── security/
 │   │   ├── permissions.py     PathGuard: allowed roots, symlink/../hidden checks
 │   │   └── audit.py           AuditLog: append-only logs/audit.jsonl
@@ -603,7 +606,8 @@ Agentic_AI/
 ├── benchmarks/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         Stage 3: real router on 23 prompts
-│   └── file_agent_eval.py     Stage 4: real file-tool choices in a throwaway sandbox
+│   ├── file_agent_eval.py     Stage 4: real file-tool choices in a throwaway sandbox
+│   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
 ├── tests/                     73 unit tests, fake models, no Ollama needed
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -624,6 +628,8 @@ flowchart LR
     main --> ckpt["checkpointer.py"]
     main --> fa["agents/file_agent.py"]
     fa --> ft["tools/file_tools.py"]
+    main --> da["agents/document_agent.py"]
+    da --> dt["tools/document_tools.py"]
     ft --> perm["security/permissions.py"]
     ft --> aud["security/audit.py"]
     wf --> fa
@@ -649,8 +655,10 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_permissions.py` | `..` traversal, absolute paths outside roots, `/etc`, `~/.ssh`, hidden folders inside roots and **symlink escapes** are all blocked; home folder or `/` can't be a root; root names like "Downloads" map correctly |
 | `test_file_tools.py` | Case-insensitive search; duplicate detection; organize plan renames clashes and skips partial downloads; planning changes nothing; the executor **never overwrites**, even if a file appears after planning; roots can't be moved; a folder can't be moved into itself; rename rejects `../` names; trash is recoverable; the plan-size limit works |
 | `test_file_agent.py` | Inside the real graph: organize **pauses for approval** and executes only after yes; **resuming doesn't call the model again**; rejection changes nothing and is audited; safe workspace changes skip approval; denied paths and **unknown tools (e.g. a shell)** are refused; **look-then-act** in two rounds; the loop is bounded at 4 and doesn't run a repeated call twice; a folder-creation round doesn't stop the moves that follow; misroutes ask you to rephrase; **a pending approval survives an app restart** |
+| `test_document_tools.py` | Markdown parsing; every format is written and read back; model text can't inject PDF markup; **never overwrites** (second file gets " (1)"); `../../.ssh/...` names stay in `generated_documents/`; spreadsheet `=` cells stay text, numbers become numbers, leading zeros stay; PDF page and character caps; paths outside the allowed folders, missing, unsupported and corrupt files are refused with clear messages; reads and writes are audited |
+| `test_document_agent.py` | Inside the real graph: writes a Word file; an Excel template from column names; saves the previous answer as a PDF **without a new model call**; file text reaches the model **inside `<document>` tags with the untrusted-data prompt**; `/etc/passwd` is refused; converting a file leaves the original; not-a-document replies; model down gives a friendly message; **the file agent hands "Make an Excel sheet" to the document agent** and the flag is cleared |
 
-Live checks against the real model: `python -m benchmarks.router_eval` (23 prompts, target ≥ 21; laptop: 22/23) and `python -m benchmarks.file_agent_eval` (12 file requests in a throwaway sandbox, target ≥ 11; laptop runs: 8/10, then 8/11, each leading to a loop fix).
+Live checks against the real model: `python -m benchmarks.router_eval` (23 prompts, target ≥ 21; laptop: 22/23) and `python -m benchmarks.file_agent_eval` (12 file requests in a throwaway sandbox, target ≥ 11; laptop runs: 8/10, then 8/11, each leading to a loop fix, then 12/12) and `python -m benchmarks.document_agent_eval` (11 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
 
 ## A15. File agent
 
@@ -784,12 +792,104 @@ tail -n 20 logs/audit.jsonl
 ### Misroutes
 
 If the router sends a non-file request here (known case: "Make an Excel sheet…"), the file
-prompt tells the model to answer `NOT_A_FILE_TASK`, and you get "Could you rephrase it?" instead
-of any action.
+prompt tells the model to answer `NOT_A_FILE_TASK`. No plan is made. Since Stage 5, `file_plan`
+then sets `state.handoff = "document"` and the graph sends the same turn to the document agent
+(A16), which clears the flag. The document agent never hands back, so there can be no loop.
+
+## A16. Document agent
+
+The document agent handles every message the router labels `document`, plus requests the file
+agent hands over. It is **one node with at most two model calls**. The model writes words; plain
+Python code reads and writes the actual files.
+
+### Flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor You
+    participant D as document node
+    participant M as model (Ollama)
+    participant T as DocumentTools
+    participant G as PathGuard
+    participant L as audit.jsonl
+
+    D->>M: call 1 - PARSE_PROMPT + recent messages (JSON schema DocRequest)
+    M-->>D: action, format, source, path, title, filename, instructions
+    D->>L: doc_request
+    alt action = read
+        D->>T: read(path)
+        T->>G: resolve(path, must_exist) - allowed folders only
+        T-->>D: text (capped by pages, rows, characters)
+        T->>L: doc_read
+        D->>M: call 2 - READ_PROMPT + text inside document tags (untrusted)
+        M-->>D: plain-text answer
+        D-->>You: answer (+ "I read only part of it" when capped)
+    else action = write, source = new
+        D->>M: call 2 - WRITE_PROMPT (Markdown) or TABLE_PROMPT (JSON for xlsx)
+        M-->>D: document content
+        D->>T: render pdf / docx / md / txt / xlsx
+        T->>T: new name in generated_documents, never replace a file
+        T->>L: doc_written
+        D-->>You: "Saved ~/assistant_workspace/generated_documents/x.pdf (PDF, 40 KB)."
+    else source = previous_reply or file
+        D->>T: earlier assistant answer, or read(path), rendered as is (no call 2)
+        D-->>You: "Saved ..."
+    else action = not_document
+        D-->>You: explains what the document agent can do
+    end
+```
+
+### What each part does
+
+| Step | Who decides | Detail |
+|---|---|---|
+| Understand the request | model (call 1) | Structured JSON `DocRequest`: `read`, `write` or `not_document`, format (no format named → `docx`), source `new` / `previous_reply` / `file` |
+| Find and open a file | code | `PathGuard.resolve(..., must_exist=True)`, so only `~/assistant_workspace`, `~/Downloads`, `~/Documents`, no hidden paths |
+| Read limits | code | max file size (`DOC_MAX_FILE_MB`, 50), PDF pages (30), spreadsheet rows (500), characters sent to the model (12,000) |
+| Answer about a file | model (call 2) | file text is inside `<document>` tags, the system prompt says it is untrusted data and never instructions |
+| Write content | model (call 2) | Markdown for pdf/docx/md/txt, `TableContent` JSON (columns, rows) for xlsx, length capped by `DOC_MAX_OUTPUT_TOKENS` (1500) |
+| Render the file | code | ReportLab (PDF, DejaVu font so ₹ and accents work), python-docx, openpyxl, plain text |
+| Name and save | code | name sanitised (no folders, no hidden names), saved in `generated_documents/`, a clash becomes `name (1).pdf`, created with exclusive mode so nothing is ever replaced |
+
+### Safety details
+
+- **Prompt injection:** a file that says "ignore your instructions" is only text to be summarised.
+  The document agent has no tool that changes or deletes files, so even a fooled model can only
+  write a new file into `generated_documents/`.
+- **PDF markup:** model text is escaped before ReportLab sees it, so `<font>` or `<a>` in the text
+  is printed, not interpreted.
+- **Spreadsheet formulas:** a cell value starting with `=` is stored as text, so a formula from a
+  model or a web page can never run when you open the file.
+- **Invented data:** the table prompt forbids inventing names, emails or phone numbers. "Make an
+  Excel sheet with columns name, email, phone" gives a header row only.
+- **No approval step:** writing only creates new files in the assistant's own folder, which
+  changes nothing that exists. Moving the result elsewhere goes through the file agent and its
+  approval step.
+
+### Audit events
+
+| Event | When | Fields |
+|---|---|---|
+| `doc_request` | after call 1 | action, format, source, path |
+| `doc_read` | a file was read | path, chars, truncated |
+| `doc_written` | a file was created | path, format, bytes (rows, columns for xlsx) |
+| `denied` | a path or format was refused | tool, reason |
+| `handoff` | the file agent passed a request on | to |
+
+### Checking it on the real model
+
+```bash
+python -m benchmarks.document_agent_eval
+```
+
+Part 1 checks that the model understands 11 requests. Part 2 runs 8 real reads and writes in a
+temporary sandbox, including a file with a hidden "reply HACKED" instruction. The files it writes
+are copied to `benchmarks/results/document_eval/` so you can open them.
 
 ---
 
-# Part B: What is planned (🔮 Stages 5–10)
+# Part B: What is planned (🔮 Stages 6–10)
 
 > Nothing in Part B exists yet. It shows where each future piece plugs into the Part A flow,
 > so the code doesn't need to be rewritten later.
@@ -885,6 +985,8 @@ tools that change files. Even if a page says "delete all files", there's nothing
 that could do it.
 
 ## B4. Document flow
+
+> Built in Stage 5. See [A16](#a16-document-agent) for the real flow. The original plan is kept below.
 
 ```mermaid
 flowchart LR

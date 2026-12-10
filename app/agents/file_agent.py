@@ -171,8 +171,10 @@ def _dedupe_mkdirs(ops: list) -> list:
 
 class FileAgent:
     def __init__(self, tools: FileTools, tool_caller: ToolCaller, *, context_messages: int = 4,
-                 max_rounds: int = 4) -> None:
+                 max_rounds: int = 4, handoff_to: str | None = None) -> None:
         self.max_rounds = max_rounds
+        # Node that takes requests that turn out not to be file tasks (e.g. "document").
+        self.handoff_to = handoff_to
         self.tools = tools
         self.guard = tools.guard
         self.audit = tools.audit
@@ -267,7 +269,7 @@ class FileAgent:
 
         merged.title = "; ".join(dict.fromkeys(titles))
         merged.operations = _dedupe_mkdirs(merged.operations)
-        update: dict[str, Any] = {"file_plan": None}
+        update: dict[str, Any] = {"file_plan": None, "handoff": None}
         if merged.operations:
             try:
                 self.tools.check_plan_size(merged)
@@ -289,6 +291,9 @@ class FileAgent:
         if not outputs:
             allowed = ", ".join(self.guard.display(r.path) for r in self.guard.roots)
             if NOT_A_FILE_TASK in final_text:
+                if self.handoff_to:  # misrouted, e.g. "make an Excel sheet": pass it on
+                    self.audit.record("handoff", thread_id=thread, to=self.handoff_to)
+                    return {"file_plan": None, "handoff": self.handoff_to}
                 return self._reply(
                     f"I can't do that as a file task. I can only work with files in {allowed}. "
                     "Document writing and web research arrive in later stages."
@@ -331,11 +336,13 @@ class FileAgent:
 
     @staticmethod
     def _reply(text: str) -> dict[str, Any]:
-        return {"file_plan": None, "messages": [AIMessage(text)]}
+        return {"file_plan": None, "handoff": None, "messages": [AIMessage(text)]}
 
     # ---------------------------------------------------------------- edges
     @staticmethod
     def after_plan(state: dict) -> str:
+        if state.get("handoff"):
+            return "handoff"
         plan = state.get("file_plan")
         if not plan:
             return "end"

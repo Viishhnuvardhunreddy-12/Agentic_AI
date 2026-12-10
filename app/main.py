@@ -18,6 +18,12 @@ import uuid
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
 
+from app.agents.document_agent import (
+    DocumentAgent,
+    make_llm_parser,
+    make_llm_table_writer,
+    make_llm_text_writer,
+)
 from app.agents.file_agent import FileAgent, make_llm_tool_caller
 from app.config import Settings, get_settings
 from app.graph.nodes import make_llm_router
@@ -25,7 +31,8 @@ from app.graph.workflow import build_graph
 from app.llm import OllamaUnavailable, check_ollama, make_chat_model
 from app.memory.checkpointer import list_threads, sqlite_checkpointer
 from app.security.audit import AuditLog
-from app.security.permissions import PathGuard
+from app.security.permissions import PathGuard, PermissionDenied
+from app.tools.document_tools import DocumentTools
 from app.tools.file_tools import FileTools
 
 log = logging.getLogger("app")
@@ -33,8 +40,8 @@ log = logging.getLogger("app")
 HELP = """Commands:
   /new       start a new conversation
   /threads   list saved conversations
-  /folders   show which folders the assistant may access
-  /audit     show the last 10 file operations
+  /folders   show which folders the assistant may access (and where new documents go)
+  /audit     show the last 10 file and document operations
   /help      show this help
   /quit      exit (conversation is saved)"""
 
@@ -67,17 +74,38 @@ def print_history(graph, config: dict) -> None:
         print(f"  {who}: {text[:100]}{'…' if len(text) > 100 else ''}")
 
 
-def build_file_agent(settings: Settings) -> FileAgent:
-    guard = PathGuard(settings.workspace_dir, settings.extra_roots)
+def build_file_agent(settings: Settings, guard: PathGuard, audit: AuditLog) -> FileAgent:
     tools = FileTools(
         guard,
-        AuditLog(settings.audit_log),
+        audit,
         max_entries=settings.max_listing_entries,
         max_operations=settings.max_plan_operations,
         max_hash_bytes=settings.max_hash_bytes,
     )
     caller = make_llm_tool_caller(make_chat_model(settings, temperature=0.0))
-    return FileAgent(tools, caller, context_messages=settings.router_context_messages)
+    return FileAgent(tools, caller, context_messages=settings.router_context_messages,
+                     handoff_to="document")
+
+
+def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog) -> DocumentAgent:
+    tools = DocumentTools(
+        guard,
+        audit,
+        settings.documents_dir,
+        max_read_chars=settings.doc_max_read_chars,
+        max_pdf_pages=settings.doc_max_pdf_pages,
+        max_file_bytes=settings.doc_max_file_mb * 2**20,
+        max_table_rows=settings.doc_max_table_rows,
+    )
+    exact = make_chat_model(settings, temperature=0.0)
+    writer = make_chat_model(settings, max_tokens=settings.doc_max_output_tokens)
+    return DocumentAgent(
+        tools,
+        parser=make_llm_parser(exact),
+        text_writer=make_llm_text_writer(writer),
+        table_writer=make_llm_table_writer(writer),
+        answerer=make_llm_text_writer(make_chat_model(settings, temperature=0.1)),
+    )
 
 
 def pending_interrupts(graph, config: dict) -> list:
@@ -149,8 +177,11 @@ def main(argv: list[str] | None = None) -> int:
     chat_model = make_chat_model(settings)
     router = make_llm_router(make_chat_model(settings, temperature=settings.router_temperature))
     try:
-        file_agent = build_file_agent(settings)
-    except ValueError as exc:  # e.g. a dangerous root in .env
+        guard = PathGuard(settings.workspace_dir, settings.extra_roots)
+        audit = AuditLog(settings.audit_log)
+        file_agent = build_file_agent(settings, guard, audit)
+        document_agent = build_document_agent(settings, guard, audit)
+    except (ValueError, PermissionDenied) as exc:  # e.g. a dangerous root in .env
         print(f"❌ File access settings rejected: {exc}")
         return 1
 
@@ -160,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
             router,
             checkpointer,
             file_agent=file_agent,
+            document_agent=document_agent,
             max_history_messages=settings.max_history_messages,
             router_context_messages=settings.router_context_messages,
         )
@@ -214,11 +246,13 @@ def main(argv: list[str] | None = None) -> int:
                 for root in file_agent.guard.roots:
                     print(f"  {root.path}")
                 print("  (hidden folders such as .ssh and .config are always blocked)")
+                print(f"  new documents are saved in: {document_agent.tools.output_dir}")
                 continue
             if text == "/audit":
                 for e in file_agent.audit.tail(10) or [{"event": "(no file activity yet)"}]:
-                    detail = e.get("tool") or e.get("op") or e.get("title") or ""
-                    print(f"  {e.get('ts', '')} {e['event']:<14} {detail} {e.get('dst', '')}")
+                    detail = e.get("tool") or e.get("op") or e.get("title") or e.get("action") or ""
+                    where = e.get("dst") or e.get("path") or ""
+                    print(f"  {e.get('ts', '')} {e['event']:<14} {detail} {where}")
                 continue
 
             try:

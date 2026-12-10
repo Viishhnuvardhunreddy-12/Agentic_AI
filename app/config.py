@@ -50,6 +50,15 @@ class Settings(BaseSettings):
     max_listing_entries: int = Field(200, ge=10, description="cap on items shown by read tools")
     max_hash_bytes: int = Field(500 * 2**20, ge=1, description="skip larger files when hashing")
 
+    # --- Documents (Stage 5) ---
+    # New documents are saved here (inside the workspace, so the file agent can move them).
+    documents_subdir: str = "generated_documents"
+    doc_max_read_chars: int = Field(12_000, ge=1000, description="text from one file sent to the model")
+    doc_max_pdf_pages: int = Field(30, ge=1)
+    doc_max_file_mb: int = Field(50, ge=1, description="refuse to open larger documents")
+    doc_max_table_rows: int = Field(500, ge=10, description="rows read from / written to a spreadsheet")
+    doc_max_output_tokens: int = Field(1500, ge=200, description="length cap for a written document")
+
     # --- Logging ---
     log_level: str = "INFO"
 
@@ -65,11 +74,16 @@ class Settings(BaseSettings):
     def trash_dir(self) -> Path:
         return self.workspace_dir.expanduser() / ".trash"
 
+    @property
+    def documents_dir(self) -> Path:
+        return self.workspace_dir.expanduser() / self.documents_subdir
+
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         self.workspace_dir.expanduser().mkdir(parents=True, exist_ok=True)
         self.trash_dir.mkdir(parents=True, exist_ok=True)
+        self.documents_dir.mkdir(parents=True, exist_ok=True)
 
 
 @lru_cache

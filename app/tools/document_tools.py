@@ -1,0 +1,530 @@
+"""Document tools (Stage 5): read and write PDF, DOCX, MD, TXT and XLSX.
+
+Pure Python, no model calls. Safety rules enforced here, not by the model:
+  * every input path goes through PathGuard (allowed roots only, no hidden paths)
+  * reading is capped (file size, PDF pages, spreadsheet rows, characters) so a large
+    file can't flood the model's 8K context
+  * text read from a file is DATA; callers must present it to the model as untrusted
+  * writing only creates NEW files inside the generated-documents folder. An existing
+    file is never replaced: a clash gets " (1)", " (2)", ... added to the name
+  * spreadsheet cells that start with "=" are stored as text, never as formulas
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from app.security.audit import AuditLog
+from app.security.permissions import PathGuard, PermissionDenied
+from app.tools.file_tools import _human_size, _unique
+
+log = logging.getLogger(__name__)
+
+READABLE = {".pdf", ".docx", ".md", ".txt", ".xlsx", ".csv"}
+WRITABLE = ("pdf", "docx", "md", "txt", "xlsx")
+
+# Fonts with wide Unicode coverage (Ubuntu ships DejaVu). Fallback: built-in Helvetica.
+_DEJAVU = Path("/usr/share/fonts/truetype/dejavu")
+
+
+class DocumentError(Exception):
+    """A document could not be read or written. The message is safe to show the user."""
+
+
+@dataclass
+class ReadResult:
+    path: Path
+    text: str
+    truncated: bool
+    note: str = ""  # e.g. "first 30 of 120 pages"
+
+
+@dataclass
+class Block:
+    """One piece of a document parsed from simple Markdown."""
+
+    kind: str  # heading | para | bullet | number | table
+    text: str = ""
+    level: int = 0  # heading level 1-3
+    rows: list[list[str]] = field(default_factory=list)  # table rows, first row = header
+
+
+# --------------------------------------------------------------------------- markdown
+
+
+_TABLE_SEP = re.compile(r"^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+
+
+def _split_row(line: str) -> list[str]:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def parse_markdown(md: str) -> list[Block]:
+    """Parse the small Markdown subset the model is asked to write:
+    # headings, paragraphs, - bullets, 1. numbered items and | pipe | tables |."""
+    blocks: list[Block] = []
+    para: list[str] = []
+    lines = md.replace("\r\n", "\n").split("\n")
+
+    def flush() -> None:
+        if para:
+            blocks.append(Block("para", " ".join(s.strip() for s in para)))
+            para.clear()
+
+    i = 0
+    while i < len(lines):
+        line = lines[i].rstrip()
+        s = line.strip()
+        if not s or s.startswith("```") or re.fullmatch(r"[-*_]{3,}", s):
+            flush()
+        elif m := re.match(r"^(#{1,6})\s+(.*)$", s):
+            flush()
+            blocks.append(Block("heading", m.group(2).strip().rstrip("#").strip(), min(len(m.group(1)), 3)))
+        elif s.startswith("|") and i + 1 < len(lines) and _TABLE_SEP.match(lines[i + 1].strip()):
+            flush()
+            rows = [_split_row(s)]
+            i += 2
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                rows.append(_split_row(lines[i]))
+                i += 1
+            blocks.append(Block("table", rows=rows))
+            continue
+        elif m := re.match(r"^[-*+]\s+(.*)$", s):
+            flush()
+            blocks.append(Block("bullet", m.group(1).strip()))
+        elif m := re.match(r"^\d+[.)]\s+(.*)$", s):
+            flush()
+            blocks.append(Block("number", m.group(1).strip()))
+        else:
+            para.append(s)
+        i += 1
+    flush()
+    return blocks
+
+
+def strip_inline(text: str) -> str:
+    """Remove **bold**, *italic*, `code` and [link](url) markers for plain-text output."""
+    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1 (\2)", text)
+    text = re.sub(r"(\*\*|__)(.+?)\1", r"\2", text)
+    text = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)", r"\1", text)
+    return text.replace("`", "")
+
+
+def _bold_spans(text: str) -> list[tuple[str, bool]]:
+    """Split on **bold** markers: [("plain ", False), ("bold", True), ...]."""
+    parts = re.split(r"(\*\*.+?\*\*)", text)
+    out = []
+    for p in parts:
+        if p.startswith("**") and p.endswith("**") and len(p) > 4:
+            out.append((strip_inline(p[2:-2]), True))
+        elif p:
+            out.append((strip_inline(p), False))
+    return out
+
+
+def first_table(md: str) -> list[list[str]] | None:
+    for b in parse_markdown(md):
+        if b.kind == "table" and b.rows:
+            return b.rows
+    return None
+
+
+# --------------------------------------------------------------------------- tools
+
+
+class DocumentTools:
+    def __init__(self, guard: PathGuard, audit: AuditLog, output_dir: Path, *,
+                 max_read_chars: int = 12_000, max_pdf_pages: int = 30,
+                 max_file_bytes: int = 50 * 2**20, max_table_rows: int = 500) -> None:
+        self.guard = guard
+        self.audit = audit
+        self.output_dir = guard.resolve(output_dir)  # must itself be inside an allowed root
+        self.max_read_chars = max_read_chars
+        self.max_pdf_pages = max_pdf_pages
+        self.max_file_bytes = max_file_bytes
+        self.max_table_rows = max_table_rows
+
+    # ------------------------------------------------------------------ reading
+    def read(self, raw_path: str, thread_id: str = "") -> ReadResult:
+        path = self.guard.resolve(raw_path, must_exist=True)
+        if not path.is_file():
+            raise DocumentError(f"{self.guard.display(path)} is a folder, not a document.")
+        ext = path.suffix.lower()
+        if ext not in READABLE:
+            raise DocumentError(
+                f"I can't read {ext or 'files without an extension'} files. "
+                f"I can read: {', '.join(sorted(READABLE))}."
+            )
+        size = path.stat().st_size
+        if size > self.max_file_bytes:
+            raise DocumentError(
+                f"{path.name} is {_human_size(size)}, over the {_human_size(self.max_file_bytes)} limit."
+            )
+        try:
+            if ext == ".pdf":
+                text, note = self._read_pdf(path)
+            elif ext == ".docx":
+                text, note = self._read_docx(path), ""
+            elif ext == ".xlsx":
+                text, note = self._read_xlsx(path)
+            else:
+                text, note = path.read_text(encoding="utf-8", errors="replace"), ""
+        except DocumentError:
+            raise
+        except Exception as exc:  # corrupt or unusual file: never crash the assistant
+            log.warning("Reading %s failed: %s", path, exc)
+            raise DocumentError(f"I couldn't read {path.name}: it may be damaged or in an unusual format.") from exc
+
+        text = text.strip()
+        truncated = len(text) > self.max_read_chars
+        if truncated:
+            text = text[: self.max_read_chars]
+            note = ", ".join(filter(None, [note, f"first {self.max_read_chars:,} characters"]))
+        self.audit.record("doc_read", thread_id=thread_id, path=path, chars=len(text), truncated=truncated)
+        return ReadResult(path, text, truncated or bool(note), note)
+
+    def _read_pdf(self, path: Path) -> tuple[str, str]:
+        from pypdf import PdfReader
+
+        reader = PdfReader(str(path))
+        if reader.is_encrypted:
+            try:
+                if not reader.decrypt(""):
+                    raise DocumentError(f"{path.name} is password-protected, so I can't read it.")
+            except DocumentError:
+                raise
+            except Exception as exc:
+                raise DocumentError(f"{path.name} is password-protected, so I can't read it.") from exc
+        total = len(reader.pages)
+        pages = reader.pages[: self.max_pdf_pages]
+        chunks, length = [], 0
+        for i, page in enumerate(pages, 1):
+            t = (page.extract_text() or "").strip()
+            chunks.append(f"[page {i}]\n{t}")
+            length += len(t)
+            if length > self.max_read_chars:
+                break
+        text = "\n\n".join(chunks)
+        if not text.replace("[page", "").strip(" \n0123456789]"):
+            raise DocumentError(
+                f"{path.name} has no text layer (it is probably a scanned image). "
+                "Reading scanned PDFs needs OCR, which isn't set up."
+            )
+        note = f"first {len(chunks)} of {total} pages" if len(chunks) < total else ""
+        return text, note
+
+    def _read_docx(self, path: Path) -> str:
+        import docx
+
+        d = docx.Document(str(path))
+        lines = []
+        for p in d.paragraphs:
+            t = p.text.strip()
+            if not t:
+                continue
+            style = (p.style.name or "").lower() if p.style is not None else ""
+            if style.startswith("heading"):
+                level = style.removeprefix("heading").strip()
+                lines.append("#" * (int(level) if level.isdigit() else 1) + " " + t)
+            elif style == "title":
+                lines.append("# " + t)
+            elif "list" in style:
+                lines.append("- " + t)
+            else:
+                lines.append(t)
+        for table in d.tables:
+            lines.append("")
+            for row in table.rows:
+                lines.append("| " + " | ".join(c.text.strip() for c in row.cells) + " |")
+        return "\n".join(lines)
+
+    def _read_xlsx(self, path: Path) -> tuple[str, str]:
+        from openpyxl import load_workbook
+
+        wb = load_workbook(str(path), read_only=True, data_only=True)
+        try:
+            out, cut = [], False
+            for ws in wb.worksheets:
+                out.append(f"[sheet {ws.title}]")
+                for n, row in enumerate(ws.iter_rows(values_only=True)):
+                    if n >= self.max_table_rows:
+                        cut = True
+                        break
+                    if all(v is None for v in row):
+                        continue
+                    out.append("\t".join("" if v is None else str(v) for v in row))
+            note = f"first {self.max_table_rows} rows per sheet" if cut else ""
+            return "\n".join(out), note
+        finally:
+            wb.close()
+
+    # ------------------------------------------------------------------ writing
+    def _new_path(self, filename: str, title: str, fmt: str) -> Path:
+        if fmt not in WRITABLE:
+            raise DocumentError(f"I can't write .{fmt} files. I can write: {', '.join(WRITABLE)}.")
+        stem = safe_stem(filename) or safe_stem(title) or "document"
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        path = _unique(self.output_dir / f"{stem}.{fmt}", set())
+        # final guard check: the name can't escape the output folder
+        if path.parent != self.output_dir:
+            raise PermissionDenied("Invalid file name.")
+        return path
+
+    def _reserve(self, path: Path) -> Path:
+        """Create the file exclusively, so a file that appeared meanwhile is never replaced."""
+        for _ in range(5):
+            try:
+                with path.open("xb"):
+                    return path
+            except FileExistsError:
+                path = _unique(path, set())
+        raise DocumentError("Couldn't find a free file name.")
+
+    def write_markdown_doc(self, fmt: str, markdown: str, *, title: str = "", filename: str = "",
+                           thread_id: str = "") -> Path:
+        """Render model-written Markdown to md, txt, docx or pdf as a NEW file."""
+        if fmt == "xlsx":
+            rows = first_table(markdown)
+            if not rows:
+                raise DocumentError("There is no table in that text to put in a spreadsheet.")
+            return self.write_table(rows[0], rows[1:], title=title, filename=filename, thread_id=thread_id)
+        markdown = markdown.strip()
+        if not markdown:
+            raise DocumentError("There was no content to write.")
+        blocks = parse_markdown(markdown)
+        if title and not (blocks and blocks[0].kind == "heading"):
+            blocks.insert(0, Block("heading", title, 1))
+            markdown = f"# {title}\n\n{markdown}"
+        path = self._reserve(self._new_path(filename, title or _first_heading(blocks), fmt))
+        try:
+            if fmt == "md":
+                path.write_text(markdown + "\n", encoding="utf-8")
+            elif fmt == "txt":
+                path.write_text(render_text(blocks), encoding="utf-8")
+            elif fmt == "docx":
+                render_docx(blocks, path)
+            elif fmt == "pdf":
+                render_pdf(blocks, path, title=title or _first_heading(blocks))
+        except Exception as exc:
+            path.unlink(missing_ok=True)  # our own just-created file; nothing of the user's
+            log.exception("Writing %s failed", path)
+            raise DocumentError(f"Writing the {fmt.upper()} file failed: {exc}") from exc
+        self._audit_written(path, fmt, thread_id)
+        return path
+
+    def write_table(self, columns: list[str], rows: list[list[str]], *, title: str = "",
+                    filename: str = "", sheet_name: str = "", thread_id: str = "") -> Path:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font
+
+        columns = [str(c).strip() for c in columns if str(c).strip()][:50]
+        if not columns:
+            raise DocumentError("A spreadsheet needs at least one column name.")
+        rows = [list(r)[: len(columns)] for r in rows[: self.max_table_rows]]
+        path = self._reserve(self._new_path(filename, title or sheet_name, "xlsx"))
+        try:
+            wb = Workbook()
+            ws = wb.active
+            ws.title = safe_sheet_name(sheet_name or title) or "Sheet1"
+            for col, name in enumerate(columns, 1):
+                _set_cell(ws.cell(row=1, column=col), name).font = Font(bold=True)
+            for r, row in enumerate(rows, 2):
+                for col, value in enumerate(row, 1):
+                    _set_cell(ws.cell(row=r, column=col), _typed(value))
+            for col, name in enumerate(columns, 1):
+                width = max([len(name)] + [len(str(r[col - 1])) for r in rows if len(r) >= col])
+                ws.column_dimensions[ws.cell(row=1, column=col).column_letter].width = min(max(width + 2, 10), 60)
+            ws.freeze_panes = "A2"
+            wb.save(str(path))
+        except Exception as exc:
+            path.unlink(missing_ok=True)
+            log.exception("Writing %s failed", path)
+            raise DocumentError(f"Writing the spreadsheet failed: {exc}") from exc
+        self._audit_written(path, "xlsx", thread_id, rows=len(rows), columns=len(columns))
+        return path
+
+    def _audit_written(self, path: Path, fmt: str, thread_id: str, **extra) -> None:
+        self.audit.record("doc_written", thread_id=thread_id, path=path, format=fmt,
+                          bytes=path.stat().st_size, **extra)
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def safe_stem(name: str) -> str:
+    """A file name stem with only safe characters: no folders, no hidden names."""
+    name = Path(name.strip().replace("\\", "/")).name
+    stem = name.rsplit(".", 1)[0] if "." in name[1:] else name
+    stem = re.sub(r"[^\w\- ]+", "", stem).strip(" ._-")
+    stem = re.sub(r"\s+", "_", stem)
+    return stem[:60]
+
+
+def safe_sheet_name(name: str) -> str:
+    return re.sub(r"[\[\]:*?/\\]", "", name).strip()[:31]
+
+
+def _first_heading(blocks: list[Block]) -> str:
+    return next((b.text for b in blocks if b.kind == "heading"), "")
+
+
+def _typed(value):
+    """Numbers stay numbers so the spreadsheet can sum them; everything else is text."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    s = "" if value is None else str(value).strip()
+    if re.fullmatch(r"-?\d{1,15}", s) and not (len(s) > 1 and s.lstrip("-").startswith("0")):
+        return int(s)  # leading zeros (phone numbers, IDs) stay text
+    if re.fullmatch(r"-?\d{1,15}\.\d+", s):
+        return float(s)
+    return s
+
+
+def _set_cell(cell, value):
+    cell.value = value
+    if isinstance(value, str) and value.startswith("="):
+        cell.data_type = "s"  # never a formula: text from a model or web page can't run
+    return cell
+
+
+def render_text(blocks: list[Block]) -> str:
+    out: list[str] = []
+    n = 0
+    for b in blocks:
+        n = n + 1 if b.kind == "number" else 0
+        if b.kind == "heading":
+            t = strip_inline(b.text)
+            out += ["", t, ("=" if b.level == 1 else "-") * len(t)]
+        elif b.kind == "para":
+            out += ["", strip_inline(b.text)]
+        elif b.kind == "bullet":
+            out.append(f"  - {strip_inline(b.text)}")
+        elif b.kind == "number":
+            out.append(f"  {n}. {strip_inline(b.text)}")
+        elif b.kind == "table":
+            widths = [max(len(strip_inline(r[i])) if i < len(r) else 0 for r in b.rows)
+                      for i in range(len(b.rows[0]))]
+            out.append("")
+            for j, r in enumerate(b.rows):
+                cells = [strip_inline(r[i]) if i < len(r) else "" for i in range(len(widths))]
+                out.append("  ".join(c.ljust(w) for c, w in zip(cells, widths)).rstrip())
+                if j == 0:
+                    out.append("  ".join("-" * w for w in widths))
+    return "\n".join(out).strip() + "\n"
+
+
+def render_docx(blocks: list[Block], path: Path) -> None:
+    import docx
+
+    d = docx.Document()
+    for b in blocks:
+        if b.kind == "heading":
+            d.add_heading(strip_inline(b.text), level=b.level if b.level > 1 or b is not blocks[0] else 0)
+            continue
+        if b.kind == "table":
+            ncols = max(len(r) for r in b.rows)
+            t = d.add_table(rows=0, cols=ncols)
+            t.style = "Table Grid"
+            for j, r in enumerate(b.rows):
+                cells = t.add_row().cells
+                for i in range(ncols):
+                    run = cells[i].paragraphs[0].add_run(strip_inline(r[i]) if i < len(r) else "")
+                    run.bold = j == 0
+            continue
+        style = {"bullet": "List Bullet", "number": "List Number"}.get(b.kind)
+        p = d.add_paragraph(style=style)
+        for text, bold in _bold_spans(b.text):
+            p.add_run(text).bold = bold
+    d.core_properties.author = "Local assistant"
+    d.save(str(path))
+
+
+def _pdf_fonts() -> tuple[str, str]:
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    regular, bold = _DEJAVU / "DejaVuSans.ttf", _DEJAVU / "DejaVuSans-Bold.ttf"
+    if regular.exists() and bold.exists():
+        if "DejaVuSans" not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont("DejaVuSans", str(regular)))
+            pdfmetrics.registerFont(TTFont("DejaVuSans-Bold", str(bold)))
+            pdfmetrics.registerFontFamily("DejaVuSans", normal="DejaVuSans", bold="DejaVuSans-Bold",
+                                          italic="DejaVuSans", boldItalic="DejaVuSans-Bold")
+        return "DejaVuSans", "DejaVuSans-Bold"
+    return "Helvetica", "Helvetica-Bold"
+
+
+def _pdf_inline(text: str) -> str:
+    """Escape &, < and > first (model text must never become ReportLab markup), then add bold."""
+    out = []
+    for t, bold in _bold_spans(text):
+        e = escape(t)
+        out.append(f"<b>{e}</b>" if bold else e)
+    return "".join(out)
+
+
+def render_pdf(blocks: list[Block], path: Path, *, title: str = "") -> None:
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    font, bold_font = _pdf_fonts()
+    ss = getSampleStyleSheet()
+    body = ParagraphStyle("body", parent=ss["BodyText"], fontName=font, fontSize=10.5, leading=14)
+    heads = {
+        1: ParagraphStyle("h1", parent=ss["Heading1"], fontName=bold_font),
+        2: ParagraphStyle("h2", parent=ss["Heading2"], fontName=bold_font),
+        3: ParagraphStyle("h3", parent=ss["Heading3"], fontName=bold_font),
+    }
+    cell = ParagraphStyle("cell", parent=body, fontSize=9, leading=11)
+
+    story: list = []
+    pending: list[Block] = []
+
+    def flush_list() -> None:
+        if not pending:
+            return
+        kind = pending[0].kind
+        items = [ListItem(Paragraph(_pdf_inline(b.text), body), leftIndent=12) for b in pending]
+        if kind == "number":
+            lst = ListFlowable(items, bulletType="1", start=1, bulletFormat="%s.", leftIndent=16,
+                               bulletFontName=font, bulletFontSize=10)
+        else:
+            lst = ListFlowable(items, bulletType="bullet", leftIndent=14, bulletFontName=font,
+                               bulletFontSize=8)
+        story.extend([lst, Spacer(1, 6)])
+        pending.clear()
+
+    for b in blocks:
+        if b.kind in ("bullet", "number"):
+            if pending and pending[0].kind != b.kind:
+                flush_list()
+            pending.append(b)
+            continue
+        flush_list()
+        if b.kind == "heading":
+            story.append(Paragraph(_pdf_inline(b.text), heads[b.level]))
+        elif b.kind == "para":
+            story.append(Paragraph(_pdf_inline(b.text), body))
+        elif b.kind == "table":
+            ncols = max(len(r) for r in b.rows)
+            data = [[Paragraph(_pdf_inline(r[i]) if i < len(r) else "", cell) for i in range(ncols)]
+                    for r in b.rows]
+            t = Table(data, repeatRows=1, colWidths=[(A4[0] - 40 * mm) / ncols] * ncols)
+            t.setStyle(TableStyle([
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8e8e8")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ]))
+            story += [t, Spacer(1, 6)]
+    flush_list()
+    doc = SimpleDocTemplate(str(path), pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm,
+                            topMargin=18 * mm, bottomMargin=18 * mm, title=strip_inline(title),
+                            author="Local assistant")
+    doc.build(story or [Paragraph("(empty)", body)])

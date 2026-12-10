@@ -138,3 +138,28 @@ def test_file_agent_hands_misrouted_document_request_over(home):
     events = [e["event"] for e in AuditLog(home / "audit.jsonl").tail()]
     assert "handoff" in events
     assert graph.get_state(CFG).values.get("handoff") is None  # cleared for the next turn
+
+
+def test_strict_schema_requires_every_field():
+    from app.agents.document_agent import strict_schema
+
+    s = strict_schema(DocRequest)
+    assert set(s["required"]) == set(s["properties"]) and s["additionalProperties"] is False
+    assert "default" not in str(s)
+    t = strict_schema(TableContent)
+    assert set(t["required"]) == {"sheet_name", "columns", "rows"}
+
+
+def test_structured_call_tolerates_text_around_json():
+    from app.agents.document_agent import make_llm_parser, make_llm_table_writer
+
+    fake = FakeListChatModel(responses=[
+        'Here: {"reason":"r","action":"read","path":"Downloads/a.pdf","question":"","format":"none",'
+        '"source":"new","title":"","filename":"","instructions":""}',
+        '{"sheet_name":"S","columns":["a","b"],"rows":[["1", "2"]]}',
+        "no json at all",
+    ])
+    assert make_llm_parser(fake)([HumanMessage("x")]).path == "Downloads/a.pdf"
+    assert make_llm_table_writer(fake)([HumanMessage("x")]).rows == [["1", "2"]]
+    with pytest.raises(ValueError, match="did not return JSON"):
+        make_llm_parser(fake)([HumanMessage("x")])

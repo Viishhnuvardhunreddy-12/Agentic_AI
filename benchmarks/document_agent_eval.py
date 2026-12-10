@@ -110,7 +110,7 @@ def main() -> int:
         print(f"❌ {exc}")
         return 1
 
-    exact = make_chat_model(settings, temperature=0.0)
+    exact = make_chat_model(settings, temperature=0.0, max_tokens=settings.doc_parse_max_tokens)
     writer = make_chat_model(settings, max_tokens=settings.doc_max_output_tokens)
     parser = make_llm_parser(exact)
     print(f"Document agent eval · model {settings.model} · sandbox only\n")
@@ -118,6 +118,7 @@ def main() -> int:
     print("Part 1: understanding the request")
     p_pass = 0
     for request, ctx, want in PARSE_CASES:
+        print(f"  ...   {request[:52]}", end="\r", flush=True)
         t = time.time()
         msgs = [*ctx, HumanMessage(request)]
         try:
@@ -146,6 +147,7 @@ def main() -> int:
         agent = DocumentAgent(tools, parser, make_llm_text_writer(writer), make_llm_table_writer(writer),
                               make_llm_text_writer(make_chat_model(settings, temperature=0.1)))
         for request, ctx, check in E2E_CASES:
+            print(f"  ...   {request[:60]}", end="\r", flush=True)
             before = set(tools.output_dir.glob("*")) if tools.output_dir.exists() else set()
             t = time.time()
             result = agent.node({"messages": [*ctx, HumanMessage(request)]},

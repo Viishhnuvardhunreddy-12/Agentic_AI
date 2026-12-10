@@ -104,12 +104,40 @@ TextWriter = Callable[[Sequence[AnyMessage]], str]
 TableWriter = Callable[[Sequence[AnyMessage]], TableContent]
 
 
+def strict_schema(model: type[BaseModel]) -> dict:
+    """JSON schema with EVERY field required and no defaults.
+
+    Ollama turns the schema into a grammar. Optional fields leave a small model free to
+    wander (in laptop testing the first document request never finished), so the model
+    must always write every field, using "" or "none" when a field doesn't apply.
+    """
+    schema = model.model_json_schema()
+
+    def tighten(node):
+        if isinstance(node, dict):
+            node.pop("default", None)
+            if node.get("type") == "object" and "properties" in node:
+                node["required"] = list(node["properties"])
+                node["additionalProperties"] = False
+            for v in node.values():
+                tighten(v)
+        elif isinstance(node, list):
+            for v in node:
+                tighten(v)
+
+    tighten(schema)
+    return schema
+
+
 def _structured(llm: BaseChatModel, schema: type[BaseModel]):
-    bound = llm.with_structured_output(schema, method="json_schema")
+    bound = llm.bind(format=strict_schema(schema))
 
     def call(messages: Sequence[AnyMessage]):
-        result = bound.invoke(list(messages))
-        return schema.model_validate(result) if isinstance(result, dict) else result
+        text = str(bound.invoke(list(messages)).content).strip()
+        m = re.search(r"\{.*\}", text, flags=re.S)  # tolerate stray text around the JSON
+        if not m:
+            raise ValueError(f"The model did not return JSON (got {text[:80]!r}).")
+        return schema.model_validate_json(m.group(0))
 
     return call
 
@@ -177,6 +205,10 @@ class DocumentAgent:
         recent = recent[-self.context_messages:]
         try:
             req = self.parse([SystemMessage(PARSE_PROMPT), HumanMessage(format_for_parser(recent))])
+        except ValueError as exc:  # includes pydantic ValidationError: bad or cut-off JSON
+            log.error("Document request JSON was invalid: %s", exc)
+            return self._reply("I couldn't work out that document request. Could you rephrase it, "
+                               "naming the format (PDF, Word, Excel, Markdown or text)?")
         except Exception as exc:
             log.error("Document request parsing failed: %s", exc)
             return self._reply("I couldn't reach the local model to understand that. Is Ollama running?")

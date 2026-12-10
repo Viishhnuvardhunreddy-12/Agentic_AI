@@ -97,7 +97,7 @@ def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog) 
         max_file_bytes=settings.doc_max_file_mb * 2**20,
         max_table_rows=settings.doc_max_table_rows,
     )
-    exact = make_chat_model(settings, temperature=0.0)
+    exact = make_chat_model(settings, temperature=0.0, max_tokens=settings.doc_parse_max_tokens)
     writer = make_chat_model(settings, max_tokens=settings.doc_max_output_tokens)
     return DocumentAgent(
         tools,

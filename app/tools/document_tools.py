@@ -63,6 +63,21 @@ def _split_row(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
+def _split_inline_numbers(line: str) -> list[str]:
+    """Split "1. x 2. y 3. z" into ["x", "y", "z"] only when the numbers run 1, 2, 3...;
+    otherwise return the line as one item (so "1. Costs rose 2. 5 percent" isn't cut wrongly
+    unless the sequence matches)."""
+    parts = re.split(r"(?:^|\s)(\d+)[.)]\s+", line)
+    # parts = ["", "1", "x", "2", "y", ...]
+    nums, items = parts[1::2], [p.strip() for p in parts[2::2]]
+    start = int(nums[0]) if nums else 1
+    sentence_like = all(re.search(r"[.!?:;)]$", it) for it in items[:-1])
+    if (len(nums) > 1 and [int(n) for n in nums] == list(range(start, start + len(nums)))
+            and all(items) and sentence_like):
+        return items
+    return [re.sub(r"^\d+[.)]\s+", "", line).strip()]
+
+
 def parse_markdown(md: str) -> list[Block]:
     """Parse the small Markdown subset the model is asked to write:
     # headings, paragraphs, - bullets, 1. numbered items and | pipe | tables |."""
@@ -93,12 +108,13 @@ def parse_markdown(md: str) -> list[Block]:
                 i += 1
             blocks.append(Block("table", rows=rows))
             continue
-        elif m := re.match(r"^[-*+]\s+(.*)$", s):
+        elif m := re.match(r"^[-*+•]\s+(.*)$", s):
             flush()
             blocks.append(Block("bullet", m.group(1).strip()))
-        elif m := re.match(r"^\d+[.)]\s+(.*)$", s):
+        elif re.match(r"^\d+[.)]\s+", s):
             flush()
-            blocks.append(Block("number", m.group(1).strip()))
+            # "1. a. 2. b. 3. c." on ONE line (chat answers do this) becomes three items
+            blocks.extend(Block("number", item) for item in _split_inline_numbers(s))
         else:
             para.append(s)
         i += 1
@@ -489,21 +505,32 @@ def _pdf_inline(text: str) -> str:
 
 
 def render_pdf(blocks: list[Block], path: Path, *, title: str = "") -> None:
+    """Styled like the Word output: dark-blue title with a rule under it, blue headings,
+    11 pt body, real bullets, shaded table header, page numbers in the footer."""
     from reportlab.lib import colors
+    from reportlab.lib.enums import TA_LEFT
     from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
-    from reportlab.platypus import ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import (HRFlowable, KeepTogether, ListFlowable, ListItem, Paragraph,
+                                    SimpleDocTemplate, Spacer, Table, TableStyle)
 
     font, bold_font = _pdf_fonts()
-    ss = getSampleStyleSheet()
-    body = ParagraphStyle("body", parent=ss["BodyText"], fontName=font, fontSize=10.5, leading=14)
+    navy, blue, grey = colors.HexColor("#17365D"), colors.HexColor("#2E74B5"), colors.HexColor("#595959")
+    body = ParagraphStyle("body", fontName=font, fontSize=11, leading=15.5, spaceAfter=7, alignment=TA_LEFT)
+    title_style = ParagraphStyle("title", fontName=bold_font, fontSize=22, leading=27, textColor=navy,
+                                 spaceAfter=4)
     heads = {
-        1: ParagraphStyle("h1", parent=ss["Heading1"], fontName=bold_font),
-        2: ParagraphStyle("h2", parent=ss["Heading2"], fontName=bold_font),
-        3: ParagraphStyle("h3", parent=ss["Heading3"], fontName=bold_font),
+        1: ParagraphStyle("h1", fontName=bold_font, fontSize=16, leading=20, textColor=navy,
+                          spaceBefore=14, spaceAfter=6),
+        2: ParagraphStyle("h2", fontName=bold_font, fontSize=13.5, leading=17, textColor=blue,
+                          spaceBefore=12, spaceAfter=5),
+        3: ParagraphStyle("h3", fontName=bold_font, fontSize=12, leading=15, textColor=blue,
+                          spaceBefore=10, spaceAfter=4),
     }
-    cell = ParagraphStyle("cell", parent=body, fontSize=9, leading=11)
+    item_style = ParagraphStyle("item", parent=body, spaceAfter=3)
+    cell = ParagraphStyle("cell", fontName=font, fontSize=9.5, leading=12)
+    head_cell = ParagraphStyle("headcell", parent=cell, fontName=bold_font)
 
     story: list = []
     pending: list[Block] = []
@@ -511,18 +538,21 @@ def render_pdf(blocks: list[Block], path: Path, *, title: str = "") -> None:
     def flush_list() -> None:
         if not pending:
             return
-        kind = pending[0].kind
-        items = [ListItem(Paragraph(_pdf_inline(b.text), body), leftIndent=12) for b in pending]
-        if kind == "number":
-            lst = ListFlowable(items, bulletType="1", start=1, bulletFormat="%s.", leftIndent=16,
-                               bulletFontName=font, bulletFontSize=10)
-        else:
-            lst = ListFlowable(items, bulletType="bullet", leftIndent=14, bulletFontName=font,
-                               bulletFontSize=8)
-        story.extend([lst, Spacer(1, 6)])
+        numbered = pending[0].kind == "number"
+        items = [ListItem(Paragraph(_pdf_inline(b.text), item_style), leftIndent=18,
+                          value=i if numbered else None)
+                 for i, b in enumerate(pending, 1)]
+        story.append(ListFlowable(
+            items,
+            bulletType="1" if numbered else "bullet",
+            start=1 if numbered else "•",
+            bulletFormat="%s." if numbered else None,
+            leftIndent=18, bulletFontName=font, bulletFontSize=11, bulletColor=navy,
+        ))
+        story.append(Spacer(1, 5))
         pending.clear()
 
-    for b in blocks:
+    for idx, b in enumerate(blocks):
         if b.kind in ("bullet", "number"):
             if pending and pending[0].kind != b.kind:
                 flush_list()
@@ -530,22 +560,36 @@ def render_pdf(blocks: list[Block], path: Path, *, title: str = "") -> None:
             continue
         flush_list()
         if b.kind == "heading":
-            story.append(Paragraph(_pdf_inline(b.text), heads[b.level]))
+            if idx == 0 and b.level == 1:  # the document title
+                story += [Paragraph(_pdf_inline(b.text), title_style),
+                          HRFlowable(width="100%", thickness=1.2, color=blue, spaceBefore=2, spaceAfter=12)]
+            else:
+                story.append(Paragraph(_pdf_inline(b.text), heads[b.level]))
         elif b.kind == "para":
             story.append(Paragraph(_pdf_inline(b.text), body))
         elif b.kind == "table":
             ncols = max(len(r) for r in b.rows)
-            data = [[Paragraph(_pdf_inline(r[i]) if i < len(r) else "", cell) for i in range(ncols)]
-                    for r in b.rows]
-            t = Table(data, repeatRows=1, colWidths=[(A4[0] - 40 * mm) / ncols] * ncols)
+            data = [[Paragraph(_pdf_inline(r[i]) if i < len(r) else "", head_cell if j == 0 else cell)
+                     for i in range(ncols)] for j, r in enumerate(b.rows)]
+            t = Table(data, repeatRows=1, colWidths=[(A4[0] - 44 * mm) / ncols] * ncols)
             t.setStyle(TableStyle([
-                ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8e8e8")),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#BFBFBF")),
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#DEEAF6")),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F7F9FC")]),
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
             ]))
-            story += [t, Spacer(1, 6)]
+            story += [KeepTogether(t) if len(b.rows) <= 15 else t, Spacer(1, 10)]
     flush_list()
-    doc = SimpleDocTemplate(str(path), pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm,
-                            topMargin=18 * mm, bottomMargin=18 * mm, title=strip_inline(title),
+
+    def footer(canvas, doc) -> None:
+        canvas.saveState()
+        canvas.setFont(font, 8.5)
+        canvas.setFillColor(grey)
+        canvas.drawRightString(A4[0] - 22 * mm, 12 * mm, f"Page {doc.page}")
+        canvas.restoreState()
+
+    doc = SimpleDocTemplate(str(path), pagesize=A4, leftMargin=22 * mm, rightMargin=22 * mm,
+                            topMargin=20 * mm, bottomMargin=20 * mm, title=strip_inline(title),
                             author="Local assistant")
-    doc.build(story or [Paragraph("(empty)", body)])
+    doc.build(story or [Paragraph("(empty)", body)], onFirstPage=footer, onLaterPages=footer)

@@ -180,3 +180,20 @@ def test_spreadsheet_read_includes_totals_computed_by_code(env):
         wb.active.append(row)
     wb.save(dl / "expenses.xlsx")
     assert "[totals computed by the app: cost = 18800]" in tools.read("Downloads/expenses.xlsx").text
+
+
+def test_numbered_list_on_one_line_is_split():
+    """Chat answers often put '1. a. 2. b. 3. c.' on one line; the PDF showed it as one item."""
+    blocks = parse_markdown("1. Switch to LED bulbs. 2. Unplug chargers. 3. Use full loads.")
+    assert [(b.kind, b.text) for b in blocks] == [
+        ("number", "Switch to LED bulbs."), ("number", "Unplug chargers."), ("number", "Use full loads.")]
+    # numbers inside a sentence are left alone
+    assert [b.text for b in parse_markdown("2. Costs rose 3. 5 percent")] == ["Costs rose 3. 5 percent"]
+    assert [b.kind for b in parse_markdown("• one\n• two")] == ["bullet", "bullet"]
+
+
+def test_pdf_has_page_numbers_and_items(env):
+    tools, _, _ = env
+    path = tools.write_markdown_doc("pdf", "1. Alpha. 2. Beta. 3. Gamma.", title="Tips")
+    text = tools.read(str(path)).text
+    assert "Page 1" in text and "Gamma." in text

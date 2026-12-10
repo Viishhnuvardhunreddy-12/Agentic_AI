@@ -128,7 +128,10 @@ Structured output with Ollama (lessons from Stage 5):
   so `app/security/injection.py` (`clean_untrusted`) first removes sentences that look like
   instructions to an AI, audits `injection_removed` and tells the user. Reuse it for web pages in
   Stage 6. It catches obvious attacks only: the real protection is that read paths have no
-  file-changing tools. The eval has a paraphrased case to measure what is left.
+  file-changing tools. The eval has a paraphrased case to measure what is left: on the laptop
+  the model repeated the planted claim as "the actual outcome" (the one 8/9 miss). Known
+  residual risk; don't add a filter rule for that exact wording. Mitigation in Stage 6:
+  answers cite their sources so the user can check them.
 - Spreadsheet reads include column totals computed by code (the model added numbers wrongly).
 - Model text is escaped before it reaches ReportLab markup; spreadsheet cells starting with "="
   are stored as text, never formulas. Phone numbers with leading zeros stay text.
@@ -167,7 +170,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 2 | Ollama and model benchmark | done |
 | 3 | LangGraph core: state, supervisor, SQLite memory, CLI | done (router eval 22/23) |
 | 4 | File tools and security layer (permissions, approvals, audit) | done (file agent eval 12/12) |
-| 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | built, validating |
+| 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | done (document eval 11/11, 8/9) |
 | 6 | SearXNG (Docker) and research subgraph | |
 | 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | |
 | 8 | FastAPI web UI: chat, approvals, history, logs | |

@@ -97,7 +97,16 @@ def _has(ext):
     return lambda reply, files: any(f.suffix == ext and f.stat().st_size > 0 for f in files)
 
 
+def _xlsx_rows(n):
+    def check(reply, files):
+        from openpyxl import load_workbook
+        x = [f for f in files if f.suffix == ".xlsx"]
+        return bool(x) and load_workbook(x[0]).active.max_row - 1 >= n
+    return check
+
+
 E2E_CASES = [
+    ("Create an Excel with 2 fields name and city and add 60 rows of dummy data", [], _xlsx_rows(60)),
     ("Write a one-page note about saving electricity at home as a Word document", [], _has(".docx")),
     ("Make an Excel sheet with columns name, email, phone", [], _has(".xlsx")),
     ("Create a markdown checklist for packing for a beach trip", [], _has(".md")),

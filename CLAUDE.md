@@ -135,7 +135,11 @@ Structured output with Ollama (lessons from Stage 5):
 - Spreadsheet reads include column totals computed by code (the model added numbers wrongly).
 - Model text is escaped before it reaches ReportLab markup; spreadsheet cells starting with "="
   are stored as text, never formulas. Phone numbers with leading zeros stay text.
-- The table writer must not invent personal data (names, emails, phones): it leaves rows empty.
+- The table writer must not invent personal data about real people; columns-only requests give a
+  header row. Explicitly requested sample/dummy data is made up (clearly fictional).
+- Big tables: "100 rows" in one JSON answer was cut off at the token cap. Code reads the row count
+  from the message (max 300), asks for 10 rows, then batches of up to 40, drops repeats, and
+  stops after two batches with nothing new. Cut-off table JSON keeps its complete rows.
 - Handoff: when the file agent's model answers NOT_A_FILE_TASK, `file_plan` sets `handoff`
   and the graph goes to `document`, which clears it. The document agent never hands back (no loops).
 

@@ -197,3 +197,33 @@ def test_injected_instructions_never_reach_the_model(home):
     assert "did not follow it" in reply
     events = AuditLog(home / "audit.jsonl").tail()
     assert any(e["event"] == "injection_removed" and e["count"] == 2 for e in events)
+
+
+def test_big_dummy_table_is_generated_in_batches(home):
+    """Laptop case: 100 rows in one JSON answer was cut off. Now code asks in batches."""
+    from openpyxl import load_workbook
+
+    def batch(n, start):
+        return TableContent(columns=["name", "city"],
+                            rows=[[f"Person {i}", f"City {i}"] for i in range(start, start + n)])
+
+    # first call 10 rows, then batches of 40 (2 columns), plus one repeat that is dropped
+    table = Recorder(batch(10, 0), batch(40, 10), batch(40, 50),
+                     TableContent(columns=["name", "city"], rows=[["Person 0", "City 0"]] + batch(10, 90).rows))
+    graph, out = make(home, Recorder(DocRequest(action="write", format="xlsx", title="People")),
+                      table=table)
+    reply = ask(graph, "create an excel with 2 fields name and city, add 100 rows with dummy names")
+    assert "It has 100 rows" in reply
+    ws = load_workbook(out / "People.xlsx").active
+    assert ws.max_row == 101 and ws["A101"].value == "Person 99"
+    assert "Write exactly 10 rows" in table.seen[0][-1].content
+    assert "Write the next 40 rows" in table.seen[1][-1].content
+
+
+def test_cut_off_table_json_keeps_complete_rows():
+    from app.agents.document_agent import make_llm_table_writer
+
+    cut = ('{\n  "columns": ["Name", "City"],\n  "rows": [\n    ["Emma Thompson", "London"],\n'
+           '    ["Raj Kumar", "Pune"],\n    ["Li Wei", "')
+    table = make_llm_table_writer(FakeListChatModel(responses=[cut]))([HumanMessage("x")])
+    assert table.columns == ["Name", "City"] and len(table.rows) == 2

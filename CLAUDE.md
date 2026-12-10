@@ -95,6 +95,10 @@ before `intent`, so the model reasons briefly before it commits to an answer.
   read results fed back, stops once a move/rename/organize/trash is planned or the model says DONE) → `file_approval`
   (`interrupt()`, no model call) → `file_execute`. Never put a model call in the approval or
   execute nodes: on resume LangGraph re-runs the interrupted node from the start.
+- Bulk operations ("all PDFs") are done by code (`move_matching`), never by the model listing
+  files one by one: in laptop testing the model missed a file that way.
+- Approval prompt accepts only explicit y/n; typeahead is flushed first (a pasted blank line
+  once cancelled a plan).
 - Reply style: plain text, no emojis (replies will be spoken in Stage 7).
 
 ## Directory layout (grows stage by stage)

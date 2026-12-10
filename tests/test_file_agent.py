@@ -122,7 +122,8 @@ def test_denied_path_is_reported_and_audited(home):
 def test_misrouted_request_asks_to_rephrase(home):
     graph, _ = make(home, ScriptedCaller(content=NOT_A_FILE_TASK))
     result = ask(graph, "make an excel sheet with columns name and email")
-    assert "rephrase" in result["messages"][-1].content
+    reply = result["messages"][-1].content
+    assert "can't do that as a file task" in reply and "Downloads" in reply
 
 
 def test_unknown_tool_is_refused(home):
@@ -208,3 +209,17 @@ def test_done_with_nothing_done_explains_allowed_folders(home):
     result = ask(graph, "show me /etc")
     reply = result["messages"][-1].content
     assert "can only work with files in" in reply and "Downloads" in reply
+
+
+def test_move_matching_moves_every_match_in_one_call(home):
+    """Real laptop failure: only a.pdf was planned, b.pdf was missed."""
+    (home / "Downloads" / "B.PDF").write_text("z")
+    caller = ScriptedCaller(("move_matching", {"folder": "Downloads", "pattern": "pdf",
+                                               "destination": "Downloads/Reports"}))
+    graph, _ = make(home, caller)
+    result = ask(graph, "move all pdfs in downloads to Reports")
+    assert caller.calls == 1
+    summary = result["__interrupt__"][0].value["summary"]
+    assert "a.pdf" in summary and "B.PDF" in summary and "b.jpg" not in summary
+    graph.invoke(Command(resume={"approved": True}), CFG)
+    assert sorted(x.name for x in (home / "Downloads" / "Reports").iterdir()) == ["B.PDF", "a.pdf"]

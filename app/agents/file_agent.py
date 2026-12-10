@@ -41,8 +41,10 @@ Rules:
   appear in tool results. Never invent files.
 - When the user names the file(s), call the change tool directly. Don't list folders first.
   Destination folders are created automatically, so never create them separately for a move.
-- Only when you must FIND files first (e.g. "move all PDFs"), call search_files or list_folder;
-  you will get the result and can then call the change tools for each file found.
+- To move ALL files of a kind ("move all PDFs to Reports"), use move_matching in ONE call.
+  Do not search first and do not move them one by one.
+- Only when you must find files some other way, call search_files or list_folder; you will
+  get the result and can then call the change tools for each file found.
 - For any path the user mentions, even system paths, just call the tool: the system itself
   refuses paths that are not allowed.
 - When everything needed has been called, reply with just DONE.
@@ -97,6 +99,18 @@ class move_path(BaseModel):  # noqa: N801
     destination: str = Field(description="Destination folder or full new path")
 
 
+class move_matching(BaseModel):  # noqa: N801
+    """Move ALL files in a folder whose names match a pattern (e.g. every PDF) into a destination
+    folder. Use this for "move all PDFs / all images / all files named X". The destination folder
+    is created automatically."""
+
+    model_config = ConfigDict(title="move_matching")
+    folder: str = Field(description='Folder to take files from, e.g. "Downloads"')
+    pattern: str = Field(description='Extension like "pdf", a glob like "*.jpg", or part of a name')
+    destination: str = Field(description='Destination folder, e.g. "Downloads/Reports"')
+    recursive: bool = Field(False, description="Also take matching files from subfolders")
+
+
 class rename_path(BaseModel):  # noqa: N801
     """Rename a file or folder in place."""
 
@@ -121,7 +135,7 @@ class trash_path(BaseModel):  # noqa: N801
 
 FILE_TOOL_SCHEMAS: list[type[BaseModel]] = [
     list_folder, search_files, find_duplicates, create_folders,
-    move_path, rename_path, organize_by_type, trash_path,
+    move_path, move_matching, rename_path, organize_by_type, trash_path,
 ]
 
 READ_TOOLS = {"list_folder", "search_files", "find_duplicates"}
@@ -178,6 +192,9 @@ class FileAgent:
             return t.plan_create_folders(args["base_path"], args.get("subfolders"), args.get("empty_files"))
         if name == "move_path":
             return t.plan_move(args["source"], args["destination"])
+        if name == "move_matching":
+            return t.plan_move_matching(args["folder"], args.get("pattern", ""), args["destination"],
+                                        bool(args.get("recursive", False)))
         if name == "rename_path":
             return t.plan_rename(args["path"], args["new_name"])
         if name == "organize_by_type":
@@ -270,13 +287,13 @@ class FileAgent:
         if titles:  # planners ran but there was nothing to change
             outputs.append("\n".join([*titles, *merged.notes]))
         if not outputs:
+            allowed = ", ".join(self.guard.display(r.path) for r in self.guard.roots)
             if NOT_A_FILE_TASK in final_text:
                 return self._reply(
-                    "That doesn't look like a file or folder task I can do. Could you rephrase it? "
-                    "(Document writing and web research arrive in later stages.)"
+                    f"I can't do that as a file task. I can only work with files in {allowed}. "
+                    "Document writing and web research arrive in later stages."
                 )
             if not final_text or final_text.strip(" .").upper() == "DONE":
-                allowed = ", ".join(self.guard.display(r.path) for r in self.guard.roots)
                 return self._reply(
                     f"I didn't find anything to do for that. I can only work with files in {allowed}. "
                     "Could you say which file or folder you mean?"

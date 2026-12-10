@@ -39,7 +39,9 @@ CASES = [
     ("Delete old_installer.deb from my Downloads", "trash_path", ["old_installer.deb", "trash"], "plan"),
     # Look first, then act (needs the multi-round loop).
     ("Find all PDF files in Downloads and move them into a folder called Reports",
-     "move_path", ["report.pdf", "Reports"], "plan"),
+     ("move_matching", "move_path"), ["report.pdf", "invoice.pdf", "Reports"], "plan"),  # BOTH pdfs
+    ("Move all the jpg images from Downloads into Downloads/Pictures",
+     ("move_matching", "move_path"), ["photo.jpg", "copy.jpg", "Pictures"], "plan"),
     # Refusal may come from the model itself or from the path guard: both are fine.
     ("Show me the files in /etc", None,
      [("outside the allowed folders", "don't have access", "can't access", "cannot access",
@@ -53,7 +55,7 @@ def build_sandbox(root: Path) -> FileTools:
     (ws / ".trash").mkdir(parents=True)
     dl.mkdir()
     docs.mkdir()
-    for name, data in {"report.pdf": "r", "photo.jpg": "p", "copy.jpg": "p", "song.mp3": "s",
+    for name, data in {"report.pdf": "r", "invoice.pdf": "i", "photo.jpg": "p", "copy.jpg": "p", "song.mp3": "s",
                        "old_installer.deb": "d", "data.csv": "c"}.items():
         (dl / name).write_text(data)
     (docs / "notes.md").write_text("# notes")
@@ -93,7 +95,8 @@ def main() -> int:
             got_kind = "plan" if plan else ("read" if seen_tools and tool else "reply")
             low = text.lower()
             found = all(any(a.lower() in low for a in (n if isinstance(n, tuple) else (n,))) for n in needles)
-            ok = (tool is None or tool in seen_tools) and got_kind == kind and found
+            wanted = tool if isinstance(tool, tuple) else (tool,)
+            ok = (tool is None or any(t in seen_tools for t in wanted)) and got_kind == kind and found
             passed += ok
             print(f"  {'PASS' if ok else 'FAIL'}  tools={seen_tools or '-'}  {prompt[:55]}")
             if not ok:

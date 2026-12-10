@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -161,3 +162,26 @@ def test_plan_size_limit(ft):
 def test_plan_roundtrip():
     p = Plan("t", notes=["n"])
     assert Plan.from_dict(p.to_dict()) == p
+
+
+def test_move_matching_plan(ft):
+    tools, home = ft
+    dl = home / "Downloads"
+    (dl / "Reports").mkdir()
+    (dl / "Reports" / "b.pdf").write_text("already there")       # clash + must not be re-moved
+    plan = tools.plan_move_matching("Downloads", "pdf", "Downloads/Reports")
+    moves = {Path(o.src).name: Path(o.dst).name for o in plan.operations if o.op == "move"}
+    assert moves == {"b.pdf": "b (1).pdf", "c.PDF": "c.PDF"}
+    assert not any(o.op == "mkdir" for o in plan.operations)      # destination exists
+
+
+def test_move_matching_nothing_found(ft):
+    tools, _ = ft
+    plan = tools.plan_move_matching("Downloads", "docx", "Downloads/Word")
+    assert plan.operations == [] and "No files matching" in plan.notes[0]
+
+
+def test_move_matching_destination_must_be_allowed(ft):
+    tools, _ = ft
+    with pytest.raises(PermissionDenied):
+        tools.plan_move_matching("Downloads", "pdf", "/etc/stolen")

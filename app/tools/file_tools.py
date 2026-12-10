@@ -118,6 +118,15 @@ def _unique(path: Path, taken: set[Path]) -> Path:
     raise PermissionDenied(f"Too many name clashes for {path.name}.")
 
 
+def normalize_pattern(pattern: str) -> str:
+    """'pdf' / '.pdf' / 'PDF' -> '*.pdf';  'report' -> '*report*';  globs are kept (lower-cased)."""
+    pat = pattern.strip().lower() or "*"
+    if any(ch in pat for ch in "*?["):
+        return pat
+    bare = pat.lstrip(".")
+    return f"*.{bare}" if pat.startswith(".") or f".{bare}" in KNOWN_EXTENSIONS else f"*{pat}*"
+
+
 def _human_size(n: int) -> str:
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024:
@@ -178,11 +187,7 @@ class FileTools:
 
     def search_files(self, folder: str, pattern: str, recursive: bool = True) -> str:
         base = self._folder(folder)
-        pat = pattern.strip().lower() or "*"
-        if not any(ch in pat for ch in "*?["):
-            # "pdf" / ".pdf" -> "*.pdf"   ;   "report" -> "*report*"
-            bare = pat.lstrip(".")
-            pat = f"*.{bare}" if pat.startswith(".") or f".{bare}" in KNOWN_EXTENSIONS else f"*{pat}*"
+        pat = normalize_pattern(pattern)
         hits = [p for p in _walk_files(base, recursive) if fnmatch.fnmatch(p.name.lower(), pat)]
         if not hits:
             return f"No files matching '{pat}' in {self.guard.display(base)}."
@@ -279,6 +284,33 @@ class FileTools:
         if not final.parent.exists():
             plan.operations.append(Operation("mkdir", str(final.parent)))
         plan.operations.append(Operation("move", str(final), str(src)))
+        return plan
+
+    def plan_move_matching(self, folder: str, pattern: str, destination: str,
+                           recursive: bool = False) -> Plan:
+        """Move EVERY file in `folder` whose name matches `pattern` into `destination`.
+        Code finds the files, so none are missed (the model doesn't have to list them)."""
+        base = self._folder(folder)
+        dest = self.guard.resolve(destination)
+        if dest.exists() and not dest.is_dir():
+            raise PermissionDenied(f"'{destination}' is a file, not a folder.")
+        pat = normalize_pattern(pattern)
+        plan = Plan(f"Move files matching '{pat}' from {self.guard.display(base)} "
+                    f"to {self.guard.display(dest)}")
+        if not dest.exists():
+            plan.operations.append(Operation("mkdir", str(dest)))
+        taken: set[Path] = set()
+        for p in _walk_files(base, recursive):
+            if p.is_relative_to(dest) or not fnmatch.fnmatch(p.name.lower(), pat):
+                continue  # already in the destination, or not a match
+            final = _unique(dest / p.name, taken)
+            taken.add(final)
+            if final.name != p.name:
+                plan.notes.append(f"{p.name} clashes with an existing file; will be saved as {final.name}.")
+            plan.operations.append(Operation("move", str(final), str(p)))
+        if not any(o.op == "move" for o in plan.operations):
+            plan.operations = []
+            plan.notes.append(f"No files matching '{pat}' found in {self.guard.display(base)}.")
         return plan
 
     def plan_rename(self, path: str, new_name: str) -> Plan:

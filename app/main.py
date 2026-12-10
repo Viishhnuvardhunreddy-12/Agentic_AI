@@ -85,22 +85,36 @@ def pending_interrupts(graph, config: dict) -> list:
     return [i for task in (snapshot.tasks or ()) for i in task.interrupts]
 
 
+def discard_typeahead() -> None:
+    """Drop keystrokes typed or pasted before the prompt appeared (e.g. an extra Enter
+    from a paste), so they can't answer the approval question by accident."""
+    if not sys.stdin.isatty():
+        return
+    try:
+        import termios
+
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except (ImportError, OSError):
+        pass
+
+
 def ask_approval(payload: dict) -> bool:
     print("\n" + "-" * 60)
     print("APPROVAL NEEDED")
     print(payload.get("summary", ""))
     print("-" * 60)
+    discard_typeahead()
     while True:
         try:
-            answer = input("Approve these changes? [y/N] ").strip().lower()
+            answer = input("Approve these changes? Type y or n: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             print("\n(no answer: treated as No)")
             return False
         if answer in ("y", "yes"):
             return True
-        if answer in ("", "n", "no"):
+        if answer in ("n", "no"):
             return False
-        print("Please answer y or n.")
+        print("Please type y (yes) or n (no).")  # empty Enter no longer counts as an answer
 
 
 def run_turn(graph, payload, config: dict, debug: bool) -> None:

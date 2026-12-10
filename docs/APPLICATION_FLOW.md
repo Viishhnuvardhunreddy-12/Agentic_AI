@@ -540,7 +540,7 @@ Once real tools exist, a broken router can never accidentally trigger file opera
 | `/threads` | `list_threads()` | ❌ | Lists saved conversations, with `*` on the current one |
 | `/folders` | `main.py` | ❌ | Shows which folders the assistant may access |
 | `/audit` | `AuditLog.tail()` | ❌ | Shows the last 10 file events |
-| `y` / `n` at an approval prompt | `ask_approval()` | ✅ resume | Resumes the paused graph with your decision. Empty answer, Ctrl+C or Ctrl+D = **No**. |
+| `y` / `n` at an approval prompt | `ask_approval()` | ✅ resume | Resumes the paused graph with your decision. Only an explicit `y` or `n` counts: keys pressed or pasted before the prompt appears are discarded, and an empty Enter asks again. Ctrl+C or Ctrl+D = **No**. |
 | `/help` | `main.py` | ❌ | Shows the commands |
 | `/quit`, `/exit`, Ctrl+C, Ctrl+D | `main.py` | ❌ | Exits. Everything is already saved. |
 
@@ -604,7 +604,7 @@ Agentic_AI/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         Stage 3: real router on 23 prompts
 │   └── file_agent_eval.py     Stage 4: real file-tool choices in a throwaway sandbox
-├── tests/                     65 unit tests, fake models, no Ollama needed
+├── tests/                     73 unit tests, fake models, no Ollama needed
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
 ├── README.md                  quick start and status
@@ -650,7 +650,7 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_file_tools.py` | Case-insensitive search; duplicate detection; organize plan renames clashes and skips partial downloads; planning changes nothing; the executor **never overwrites**, even if a file appears after planning; roots can't be moved; a folder can't be moved into itself; rename rejects `../` names; trash is recoverable; the plan-size limit works |
 | `test_file_agent.py` | Inside the real graph: organize **pauses for approval** and executes only after yes; **resuming doesn't call the model again**; rejection changes nothing and is audited; safe workspace changes skip approval; denied paths and **unknown tools (e.g. a shell)** are refused; **look-then-act** in two rounds; the loop is bounded at 4 and doesn't run a repeated call twice; a folder-creation round doesn't stop the moves that follow; misroutes ask you to rephrase; **a pending approval survives an app restart** |
 
-Live checks against the real model: `python -m benchmarks.router_eval` (23 prompts, target ≥ 21; laptop: 22/23) and `python -m benchmarks.file_agent_eval` (11 file requests in a throwaway sandbox, target ≥ 10; laptop runs: 8/10, then 8/11, each leading to a loop fix).
+Live checks against the real model: `python -m benchmarks.router_eval` (23 prompts, target ≥ 21; laptop: 22/23) and `python -m benchmarks.file_agent_eval` (12 file requests in a throwaway sandbox, target ≥ 11; laptop runs: 8/10, then 8/11, each leading to a loop fix).
 
 ## A15. File agent
 
@@ -699,7 +699,7 @@ sequenceDiagram
     end
 ```
 
-### The 8 tools the model can choose from
+### The 9 tools the model can choose from
 
 | Tool | Kind | What code does with it |
 |---|---|---|
@@ -708,13 +708,17 @@ sequenceDiagram
 | `find_duplicates(folder)` | read | Groups by size, then compares SHA-256 of the content |
 | `create_folders(base_path, subfolders, empty_files)` | plan | `mkdir` / create empty file (never over an existing one) |
 | `move_path(source, destination)` | plan | Moving into a folder keeps the name; clashes become `name (1).ext` |
+| `move_matching(folder, pattern, destination, recursive)` | plan | **Code** finds every matching file (e.g. all `*.pdf`) and plans one move each, so none are missed; files already in the destination are skipped |
 | `rename_path(path, new_name)` | plan | A plain name only (no `/`, `..`); refused if the name exists |
 | `organize_by_type(folder)` | plan | Loose files only, sorted into Images, PDFs, Documents, Spreadsheets, Presentations, Archives, Audio, Video, Code, Installers, Other; partial downloads skipped |
 | `trash_path(path)` | plan | Moves to `~/assistant_workspace/.trash/<timestamp>_<name>`; nothing is deleted |
 
-**Look, then act.** "Find all PDFs in Downloads and move them to Reports" takes 2 rounds:
-`search_files` runs and its result goes back to the model, then the model calls `move_path` for
-each file it found. Creating a folder doesn't end the loop, so "create Reports, then move" works
+**Bulk moves are done by code.** "Move all PDFs in Downloads to Reports" is a single
+`move_matching` call: code finds every match, so a small model can't forget one. (In laptop
+testing, the model moved a.pdf one by one and missed b.pdf; that's why this tool exists.)
+
+**Look, then act.** For other cases the model can call a read tool first: its result goes back
+to the model, which then calls the change tools. Creating a folder doesn't end the loop, so "create Reports, then move" works
 too (duplicate folder creations are merged). The loop ends when a move, rename, organize or trash is
 planned, when the model replies DONE, or after 4 rounds. A repeated identical call isn't run twice.
 `move_path` creates a missing destination folder itself, so the model is told not to check first. Read results are shown to you exactly as the tool produced them, never

@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 # --------------------------------------------------------------------------- prompts
 
 PARSE_PROMPT = """You handle document requests. Read the LAST USER MESSAGE and fill in the JSON.
+Keep every value short.
 action:
 - read: the user wants to know what an EXISTING file says (summarize it, what does it say,
   find something in it). Set path to that file.
@@ -41,17 +42,15 @@ action:
   spreadsheet), or wants something saved or converted into a file.
 - not_document: anything else, such as moving, renaming, deleting or organizing files,
   web search, or a normal question.
-For write:
-- format: pdf, docx (Word), md (Markdown), txt (plain text) or xlsx (Excel, spreadsheet,
-  sheet, table file). If the user names no format, use docx.
-- source: previous_reply when they want your previous answer saved ("put that in a PDF",
-  "save this as a Word file"); file when they want an existing file converted (set path to
-  it); otherwise new.
-- title: a short title. filename: a short file name without folder or extension, or "".
-- instructions: what the document must contain, in the user's own words, including every
-  column, row, section or fact they listed.
-Paths: write them as the user did, e.g. "Downloads/report.pdf" or "Documents/notes.docx".
-Never invent a path. For read, question is what the user wants to know (or "summarize")."""
+format (write only, else "none"): pdf, docx (Word), md (Markdown), txt (plain text) or
+  xlsx (Excel, spreadsheet, sheet). If the user names no format, use docx.
+source (write only, else "new"): previous_reply when they want your previous answer saved
+  ("put that in a PDF", "save this as a Word file"); file when they want an existing file
+  converted; otherwise new.
+path: the EXISTING file to read or convert, exactly as the user wrote it (e.g.
+  "Downloads/report.pdf"). Never the new file's name. "" when no existing file is named.
+title: a short title for a new document, else "". filename: a short file name without
+  folder or extension, else ""."""
 
 WRITE_PROMPT = """You write documents. Write the document the user asked for in Markdown:
 a # title, ## section headings, short paragraphs, - bullet lists, and a | pipe | table | only
@@ -81,15 +80,15 @@ NOT_A_DOCUMENT_REPLY = (
 
 
 class DocRequest(BaseModel):
-    reason: str = Field(description="one short sentence: what the user wants")
+    # Few, short fields: Ollama writes JSON keys in alphabetical order, and long free-text
+    # fields (a "reason", "instructions") made the read requests run past the token cap.
+    # The user's own message is passed on as the question or the writing brief.
     action: Literal["read", "write", "not_document"]
-    path: str = Field("", description="existing file to read or convert, else empty")
-    question: str = Field("", description="for read: what the user wants to know")
     format: Literal["pdf", "docx", "md", "txt", "xlsx", "none"] = "none"
     source: Literal["new", "previous_reply", "file"] = "new"
+    path: str = Field("", description="existing file to read or convert, else empty")
     title: str = ""
     filename: str = ""
-    instructions: str = ""
 
 
 class TableContent(BaseModel):
@@ -168,6 +167,11 @@ def format_for_parser(messages: Sequence[AnyMessage]) -> str:
     return "\n\n".join(parts)
 
 
+# A file reference in the user's text, e.g. "Downloads/report.pdf" or "~/Documents/a b.docx" is not
+# matched with spaces; plain names like "notes.md" are.
+_FILE_REF = re.compile(r"(?:~/)?(?:[\w.\-]+/)*[\w\-][\w.\-]*\.(?:pdf|docx|md|txt|xlsx|csv)\b", re.I)
+
+
 def _clean_markdown(text: str) -> str:
     """Drop a ```markdown fence the model may wrap around the whole document."""
     t = text.strip()
@@ -212,12 +216,14 @@ class DocumentAgent:
         except Exception as exc:
             log.error("Document request parsing failed: %s", exc)
             return self._reply("I couldn't reach the local model to understand that. Is Ollama running?")
+        req.path = self._pick_path(req.path, str(recent[-1].content) if recent else "")
         log.info("doc request: %s", req.model_dump())
         self.audit.record("doc_request", thread_id=thread, action=req.action, format=req.format,
                           source=req.source, path=req.path)
         try:
             if req.action == "read":
-                return self._reply(self._read(req, thread))
+                asked = str(recent[-1].content) if recent else ""
+                return self._reply(self._read(req, thread, asked))
             if req.action == "write":
                 return self._reply(self._write(req, recent, state["messages"], thread))
             return self._reply(NOT_A_DOCUMENT_REPLY)
@@ -229,13 +235,13 @@ class DocumentAgent:
             return self._reply(f"Sorry, that didn't work: {exc}")
 
     # ---------------------------------------------------------------- read
-    def _read(self, req: DocRequest, thread: str) -> str:
+    def _read(self, req: DocRequest, thread: str, asked: str = "") -> str:
         if not req.path.strip():
             return "Which file should I read? Please give its folder and name, e.g. Downloads/report.pdf."
         res = self.tools.read(req.path, thread_id=thread)
         if not res.text:
             return f"{res.path.name} has no readable text."
-        question = req.question.strip() or "Summarize this document."
+        question = str(asked).strip() or "Summarize this document."
         reply = self.answer([
             SystemMessage(READ_PROMPT),
             HumanMessage(f"<document name=\"{res.path.name}\">\n{res.text}\n</document>\n\n"
@@ -290,14 +296,28 @@ class DocumentAgent:
         extra = "" if table.rows else " It has the column headings only, ready for you to fill in."
         return self._saved(path, "xlsx") + extra
 
+    def _pick_path(self, model_path: str, message: str) -> str:
+        """Deterministic check of the model's path: a file named in the user's own message
+        wins when the model's path doesn't exist (e.g. it gave the output name notes.docx
+        for "convert notes.md to Word")."""
+        named = _FILE_REF.findall(message)
+        if not named:
+            return model_path
+        def exists(p: str) -> bool:
+            try:
+                return self.guard.resolve(p).is_file()
+            except PermissionDenied:
+                return False
+        if model_path and exists(model_path):
+            return model_path
+        return next((p for p in named if exists(p)), named[0])
+
     @staticmethod
     def _brief(req: DocRequest, recent: list[AnyMessage]) -> str:
         asked = str(recent[-1].content) if recent else ""
         parts = [f"Request: {asked}"]
         if req.title:
             parts.append(f"Title: {req.title}")
-        if req.instructions and req.instructions.strip() != asked.strip():
-            parts.append(f"Details: {req.instructions}")
         return "\n".join(parts)
 
     def _saved(self, path, fmt: str) -> str:

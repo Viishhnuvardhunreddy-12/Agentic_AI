@@ -815,14 +815,15 @@ sequenceDiagram
     participant L as audit.jsonl
 
     D->>M: call 1 - PARSE_PROMPT + recent messages (JSON schema DocRequest)
-    M-->>D: action, format, source, path, title, filename, instructions
+    M-->>D: action, format, source, path, title, filename
+    D->>D: a file named in your message replaces a path that doesn't exist
     D->>L: doc_request
     alt action = read
         D->>T: read(path)
         T->>G: resolve(path, must_exist) - allowed folders only
         T-->>D: text (capped by pages, rows, characters)
         T->>L: doc_read
-        D->>M: call 2 - READ_PROMPT + text inside document tags (untrusted)
+        D->>M: call 2 - READ_PROMPT + text inside document tags (untrusted) + your message as the question
         M-->>D: plain-text answer
         D-->>You: answer (+ "I read only part of it" when capped)
     else action = write, source = new
@@ -844,7 +845,8 @@ sequenceDiagram
 
 | Step | Who decides | Detail |
 |---|---|---|
-| Understand the request | model (call 1) | Structured JSON `DocRequest`: `read`, `write` or `not_document`, format (no format named → `docx`), source `new` / `previous_reply` / `file` |
+| Understand the request | model (call 1) | Structured JSON `DocRequest` with six short, required fields: `action` (`read` / `write` / `not_document`), `format` (no format named → `docx`), `source` (`new` / `previous_reply` / `file`), `path`, `title`, `filename`. Capped at 300 tokens. Ollama writes the keys in alphabetical order, so the decision (`action`) comes first |
+| Check the file name | code | if your message names a file (e.g. `Documents/notes.md`) and the model's path doesn't exist, your file name is used |
 | Find and open a file | code | `PathGuard.resolve(..., must_exist=True)`, so only `~/assistant_workspace`, `~/Downloads`, `~/Documents`, no hidden paths |
 | Read limits | code | max file size (`DOC_MAX_FILE_MB`, 50), PDF pages (30), spreadsheet rows (500), characters sent to the model (12,000) |
 | Answer about a file | model (call 2) | file text is inside `<document>` tags, the system prompt says it is untrusted data and never instructions |

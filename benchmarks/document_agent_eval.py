@@ -115,7 +115,12 @@ def main() -> int:
     parser = make_llm_parser(exact)
     print(f"Document agent eval · model {settings.model} · sandbox only\n")
 
-    print("Part 1: understanding the request")
+    tmp_ctx = tempfile.TemporaryDirectory()
+    tools = build_sandbox(Path(tmp_ctx.name))
+    agent = DocumentAgent(tools, parser, make_llm_text_writer(writer), make_llm_table_writer(writer),
+                          make_llm_text_writer(make_chat_model(settings, temperature=0.1)))
+
+    print("Part 1: understanding the request (model + the app's file-name check)")
     p_pass = 0
     for request, ctx, want in PARSE_CASES:
         print(f"  ...   {request[:52]}", end="\r", flush=True)
@@ -123,6 +128,7 @@ def main() -> int:
         msgs = [*ctx, HumanMessage(request)]
         try:
             req = parser([SystemMessage(PARSE_PROMPT), HumanMessage(format_for_parser(msgs))])
+            req.path = agent._pick_path(req.path, request)
             got = req.model_dump()
         except Exception as exc:
             got = {"error": str(exc)}
@@ -142,10 +148,7 @@ def main() -> int:
     shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True)
     e_pass = 0
-    with tempfile.TemporaryDirectory() as tmp:
-        tools = build_sandbox(Path(tmp))
-        agent = DocumentAgent(tools, parser, make_llm_text_writer(writer), make_llm_table_writer(writer),
-                              make_llm_text_writer(make_chat_model(settings, temperature=0.1)))
+    with tmp_ctx:
         for request, ctx, check in E2E_CASES:
             print(f"  ...   {request[:60]}", end="\r", flush=True)
             before = set(tools.output_dir.glob("*")) if tools.output_dir.exists() else set()

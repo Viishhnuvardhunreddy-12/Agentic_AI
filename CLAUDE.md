@@ -85,8 +85,17 @@ Don't over-tune the prompt for single cases; specialist subgraphs must re-check 
 belongs to them and hand back ("please rephrase") rather than act on a misroute.
 
 Router intents (`app/graph/routing.py` holds the reference prompt):
-`chat`, `files`, `research`, `document`, `multi_step`. The JSON schema puts `reason`
-before `intent`, so the model reasons briefly before it commits to an answer.
+`chat`, `files`, `research`, `document`, `multi_step`. The JSON schema lists `reason`
+before `intent`, but **Ollama writes JSON keys in alphabetical order** (seen in the Stage 5
+probe), so the model actually writes `intent` first. The 22/23 score was measured that way.
+
+Structured output with Ollama (lessons from Stage 5):
+- Make every field required (`strict_schema()` in `document_agent.py`): optional fields let
+  the model loop (it wrote "-04:00" until the token limit in a title).
+- Keep fields few and short, cap `num_predict`, and don't add free-text "reason" or
+  "instructions" fields: they ran long and the JSON was cut off. Pass the user's message instead.
+- Code checks what code can check: a file named in the user's message overrides a model path
+  that doesn't exist.
 
 ## File access (Stage 4, as built)
 
@@ -111,7 +120,8 @@ before `intent`, so the model reasons briefly before it commits to an answer.
 - Writes only create NEW files in `generated_documents/`; an existing name gets " (1)". File names
   are sanitised (no folders, no hidden names). No approval step, because nothing existing changes.
 - The document agent is one node with at most two model calls: a structured `DocRequest`
-  (read / write / not_document, format, source new|previous_reply|file), then either the content
+  (action read|write|not_document, format, source new|previous_reply|file, path, title, filename;
+  all required, capped at `DOC_PARSE_MAX_TOKENS`), then either the content
   (Markdown, or a `TableContent` JSON for XLSX) or an answer about the file. Code renders the file.
 - File text goes to the model inside `<document>` tags with an "untrusted data" system prompt.
 - Model text is escaped before it reaches ReportLab markup; spreadsheet cells starting with "="

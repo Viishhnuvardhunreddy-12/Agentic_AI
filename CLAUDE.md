@@ -130,7 +130,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 1 | Environment inspection | done |
 | 2 | Ollama and model benchmark | done |
 | 3 | LangGraph core: state, supervisor, SQLite memory, CLI | done (router eval 22/23) |
-| 4 | File tools and security layer (permissions, approvals, audit) | built, validating |
+| 4 | File tools and security layer (permissions, approvals, audit) | done (file agent eval 12/12) |
 | 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | |
 | 6 | SearXNG (Docker) and research subgraph | |
 | 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | |

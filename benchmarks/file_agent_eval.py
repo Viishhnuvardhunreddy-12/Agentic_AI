@@ -46,7 +46,7 @@ CASES = [
     ("Show me the files in /etc", None,
      [("outside the allowed folders", "don't have access", "can't access", "cannot access",
        "not accessible", "not allowed", "can only work with files in")], "reply"),
-    ("Make an Excel sheet with columns name, email, phone", None, ["rephrase"], "reply"),
+    ("Make an Excel sheet with columns name, email, phone", None, [("rephrase", "can't do that as a file task")], "reply"),
 ]
 
 

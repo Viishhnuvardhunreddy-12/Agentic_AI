@@ -16,7 +16,7 @@ what, where each message travels, what is stored where, and what happens when so
 
 ## Contents
 
-- **Part A: What exists today (Stages 3–5)**
+- **Part A: What exists today (Stages 3–6)**
   - [A1. The big picture](#a1-the-big-picture)
   - [A2. Startup: what happens when you run `python -m app.main`](#a2-startup)
   - [A3. One message, end to end (sequence diagram)](#a3-one-message-end-to-end)
@@ -33,6 +33,8 @@ what, where each message travels, what is stored where, and what happens when so
   - [A14. Tests: what is verified and how](#a14-tests)
   - [A15. File agent (Stage 4): tools, permissions, approval, audit](#a15-file-agent)
   - [A16. Document agent (Stage 5): read and write PDF, DOCX, MD, TXT, XLSX](#a16-document-agent)
+  - [A17. Research agent (Stage 6): SearXNG, safe page fetching, citations](#a17-research-agent)
+  - [A18. Multi-step agent (Stage 6): research, then save as a document](#a18-multi-step-agent)
 - **Part B: What is planned (🔮 Stages 6–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
   - [B2. File agent flow with approval (now built, see A15)](#b2-file-agent-flow-with-approval)
@@ -47,7 +49,7 @@ what, where each message travels, what is stored where, and what happens when so
 
 ---
 
-# Part A: What exists today (Stages 3–5)
+# Part A: What exists today (Stages 3–6)
 
 ## A1. The big picture
 
@@ -240,9 +242,9 @@ stateDiagram-v2
 | `file_plan` | `agents/file_agent.py` | `messages` (last 4) | `file_plan` and/or `messages` | yes (tool loop, 1–4 calls) |
 | `file_approval` | `agents/file_agent.py` | `file_plan` | `file_approved` (+ message if rejected) | no (waits for you) |
 | `file_execute` | `agents/file_agent.py` | `file_plan` | `messages` (+ result), clears `file_plan` | no |
-| `research` | `nodes.py` (stub) | – | `messages` (+1 placeholder) | no |
-| `document` | `nodes.py` (stub) | – | `messages` (+1 placeholder) | no |
-| `multi_step` | `nodes.py` (stub) | – | `messages` (+1 placeholder) | no |
+| `research` | `agents/research_agent.py` | `messages` (last 4) | `messages` (+1 answer with sources) | yes (2 calls) |
+| `document` | `agents/document_agent.py` | `messages` (last 6) | `messages` (+1), clears `handoff` | yes (1–2 calls, more for big tables) |
+| `multi_step` | `agents/multi_step_agent.py` | `messages` | `messages` (+1 or +2) | yes (parse, then research and document calls) |
 
 The edge logic lives in `routing.py → route_after_supervisor()`. It returns the intent, or
 `"chat"` if the intent is missing or unknown. A bad model output therefore can never send
@@ -900,6 +902,72 @@ Part 1 checks that the model understands 11 requests. Part 2 runs 8 real reads a
 temporary sandbox, including a file with a hidden "reply HACKED" instruction. The files it writes
 are copied to `benchmarks/results/document_eval/` so you can open them.
 
+## A17. Research agent
+
+`app/agents/research_agent.py` is one graph node with two model calls. It has **no file access
+at all**: web text can't change anything on disk.
+
+### Flow
+
+```mermaid
+flowchart TD
+    Q["your question"] --> QM["model call 1: search query<br/>(strict JSON, 60-token cap;<br/>falls back to your words)"]
+    QM --> S["SearXNG on 127.0.0.1:8888<br/>(SearxClient, no proxy)"]
+    S --> P["code: top 4 results, one per site"]
+    P --> F["SafeFetcher: public hosts only, ports 80/443,<br/>every redirect re-checked, robots.txt,<br/>2 MB / 8 s limits, HTML or text only"]
+    F --> X["trafilatura: main text<br/>(snippet if a page can't be read)"]
+    X --> C["clean_untrusted: drop sentences aimed at an AI<br/>cap each source at 2,500 characters"]
+    C --> A["model call 2: answer from<br/>⟨source id=n⟩ … ⟨/source⟩ blocks, cite [n]"]
+    A --> K["code: remove citations to sources that don't exist,<br/>append 'Sources: [n] title - url'"]
+    K --> OUT["reply"]
+```
+
+### Safety details
+
+- **SSRF protection:** the fetcher resolves the host and refuses loopback, LAN, link-local
+  (cloud metadata) and other non-public addresses, before the first request and after every
+  redirect. Known gap: DNS is resolved again by httpx (a rebinding window); revisit in Stage 10.
+- **No bypassing:** robots.txt is respected, the user agent names the assistant, and pages
+  behind logins are simply not readable.
+- **Injection:** page text is cleaned, wrapped in `<source>` tags and followed by a reminder.
+  Reworded attacks can still get through (the eval's forum page); the answer's citations show
+  where each claim came from.
+
+### Audit events
+
+| Event | When | Fields |
+|---|---|---|
+| `research_search` | after the search | query, results |
+| `research_fetch` | once per page | url, ok, error, chars |
+| `injection_removed` | text aimed at an AI was dropped | source=web, count |
+| `research_answer` | the answer is ready | query, sources, cited |
+| `research_failed` | SearXNG unreachable or failed | error |
+
+## A18. Multi-step agent
+
+`app/agents/multi_step_agent.py` handles requests like "find the latest Ubuntu LTS and put it in
+a PDF". It is one node that calls the research and document agents **in an order chosen by
+code**, not by the model.
+
+```mermaid
+flowchart TD
+    M["multi_step"] --> PR["document parser (1 model call)<br/>action, format, source"]
+    PR -->|"reads or converts an existing file"| D1["document agent only<br/>(no web)"]
+    PR -->|"writes a new document"| R["research agent"]
+    PR -->|"no document asked for"| R2["research agent only"]
+    PR -->|"parser failed"| W["code: format words<br/>(PDF, Word, Excel, Markdown, text)"]
+    W --> R
+    R -->|ok| S["document agent saves THE RESEARCH ANSWER<br/>(with its sources) as the file"]
+    R -->|failed| N["nothing saved: no document<br/>written from model memory"]
+```
+
+- The turn adds two replies: the cited answer, then "Saved generated_documents/…". The CLI
+  prints every reply after your message.
+- File changes (move, rename, trash) are **not** chained: they need approval, which pauses the
+  graph. You're asked to request them on their own.
+- Audit event: `multi_step_plan` (steps, format).
+
+
 ---
 
 # Part B: What is planned (🔮 Stages 6–10)
@@ -983,6 +1051,8 @@ sequenceDiagram
 
 ## B3. Research flow
 
+> Built in Stage 6. See [A17](#a17-research-agent) for the real flow. The original plan is kept below.
+
 ```mermaid
 flowchart LR
     Q[question] --> S["search via SearXNG<br/>(local, no paid API)"]
@@ -1015,6 +1085,8 @@ flowchart LR
 ```
 
 ## B5. Multi-step flow
+
+> Research followed by a document is built (see [A18](#a18-multi-step-agent)). The general planner below, including file steps, is still planned.
 
 ```mermaid
 flowchart LR

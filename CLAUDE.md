@@ -72,7 +72,7 @@ START → supervisor (structured-JSON router, no tools)
           ├─ files       → file subgraph:     plan → validate → APPROVAL → execute → log
           ├─ research    → research subgraph: search → fetch → extract → cite (untrusted)
           ├─ document    → document subgraph: outline → write → render
-          └─ multi_step  → planner → runs the subgraphs above in sequence
+          └─ multi_step  → research, then document (code picks the steps)
         → respond → END
 State: SQLite checkpointer (threads). Long-term memory: SQLite store.
 ```
@@ -159,6 +159,11 @@ Structured output with Ollama (lessons from Stage 5):
   Code removes citations to sources that don't exist and appends the source list with URLs.
   No file access at all: to save research, the user says "put that into a PDF" (document agent).
 - Eval: `benchmarks/research_eval.py` (fixed pages with planted injections + live questions).
+- `app/agents/multi_step_agent.py`: "find X and put it in a PDF". The document parser runs first;
+  code then picks the steps: existing file -> document only; new document -> research, then the
+  document agent saves the research answer (`handle(req=..., previous_text=...)`, no new model
+  text); no document -> research only. Failed research saves nothing. File changes are never
+  chained (approval pauses the graph). The CLI prints every AI message after the user's message.
 
 ## Directory layout (grows stage by stage)
 

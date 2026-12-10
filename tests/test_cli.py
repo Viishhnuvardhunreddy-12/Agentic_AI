@@ -23,3 +23,19 @@ def test_approval_eof_means_no(monkeypatch):
         raise EOFError
     monkeypatch.setattr("builtins.input", eof)
     assert main.ask_approval({"summary": "plan"}) is False
+
+
+def test_run_turn_prints_every_new_reply(capsys):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from app.main import run_turn
+
+    class Graph:
+        def invoke(self, payload, config):
+            return {"messages": [HumanMessage("old"), AIMessage("old reply"), HumanMessage("new"),
+                                 AIMessage("Research answer [1]"), AIMessage("Saved x.pdf")]}
+
+    run_turn(Graph(), {"messages": []}, {}, debug=False)
+    out = capsys.readouterr().out
+    assert "old reply" not in out
+    assert "assistant> Research answer [1]" in out and "assistant> Saved x.pdf" in out

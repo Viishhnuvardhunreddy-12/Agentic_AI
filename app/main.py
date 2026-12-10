@@ -25,6 +25,7 @@ from app.agents.document_agent import (
     make_llm_text_writer,
 )
 from app.agents.file_agent import FileAgent, make_llm_tool_caller
+from app.agents.multi_step_agent import MultiStepAgent
 from app.agents.research_agent import ResearchAgent, make_llm_answerer, make_llm_query_maker
 from app.config import Settings, get_settings
 from app.graph.nodes import make_llm_router
@@ -172,9 +173,13 @@ def run_turn(graph, payload, config: dict, debug: bool) -> None:
         result = graph.invoke(Command(resume={"approved": approved}), config)
     if debug and isinstance(payload, dict):
         print(f"  [route: {result.get('intent')} | {result.get('route_reason')}]")
-    reply = result["messages"][-1]
-    if isinstance(reply, AIMessage):
-        print(f"assistant> {reply.content}")
+    # a multi-step turn adds several replies (the research answer, then "Saved ..."):
+    # print every assistant message after the user's last message
+    msgs = result["messages"]
+    last_user = max((i for i, m in enumerate(msgs) if isinstance(m, HumanMessage)), default=-1)
+    for reply in msgs[last_user + 1:]:
+        if isinstance(reply, AIMessage):
+            print(f"assistant> {reply.content}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -213,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
             file_agent=file_agent,
             document_agent=document_agent,
             research_agent=research_agent,
+            multi_step_agent=MultiStepAgent(research_agent, document_agent, audit),
             max_history_messages=settings.max_history_messages,
             router_context_messages=settings.router_context_messages,
         )

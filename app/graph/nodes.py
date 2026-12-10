@@ -34,7 +34,7 @@ STUB_REPLIES: dict[str, str] = {
     "files": "File tools are not configured in this run.",
     "research": "Web research isn't built yet (Stage 6). I understood this as a research task.",
     "document": "Document tools aren't built yet (Stage 5). I understood this as a document task.",
-    "multi_step": "Multi-step workflows arrive once files, documents and research exist.",
+    "multi_step": "Multi-step requests are not configured in this run. Please ask one step at a time.",
 }
 
 

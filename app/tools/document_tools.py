@@ -108,6 +108,9 @@ def parse_markdown(md: str) -> list[Block]:
                 i += 1
             blocks.append(Block("table", rows=rows))
             continue
+        elif re.match(r"^\[\d{1,2}\]\s", s):
+            flush()  # a source line "[1] title - url" (research answers) stays on its own line
+            blocks.append(Block("para", s))
         elif m := re.match(r"^[-*+•]\s+(.*)$", s):
             flush()
             blocks.append(Block("bullet", m.group(1).strip()))

@@ -72,7 +72,9 @@ sudo docker compose up -d
 Stop it with `sudo docker compose down` (in `deploy/searxng`).
 
 Ask research questions in the chat ("What is the latest LTS release of Ubuntu?"): the assistant
-searches, reads the top pages and answers with numbered sources. To check it on the real model:
+searches, reads the top pages and answers with numbered sources. One message can also research
+and save: "Find the latest Ubuntu LTS release and put it in a PDF" answers with sources, then
+saves that answer (sources included) in `generated_documents/`. To check it on the real model:
 
 ```bash
 python -m benchmarks.research_eval

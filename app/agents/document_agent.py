@@ -243,19 +243,38 @@ class DocumentAgent:
         self.context_messages = context_messages
 
     def node(self, state: dict, config: RunnableConfig) -> dict[str, Any]:
-        thread = config.get("configurable", {}).get("thread_id", "")
+        return self.handle(state, config)
+
+    def _recent(self, state: dict) -> list[AnyMessage]:
         recent = [m for m in state["messages"] if isinstance(m, (HumanMessage, AIMessage))]
-        recent = recent[-self.context_messages:]
-        try:
-            req = self.parse([SystemMessage(PARSE_PROMPT), HumanMessage(format_for_parser(recent))])
-        except ValueError as exc:  # includes pydantic ValidationError: bad or cut-off JSON
-            log.error("Document request JSON was invalid: %s", exc)
-            return self._reply("I couldn't work out that document request. Could you rephrase it, "
-                               "naming the format (PDF, Word, Excel, Markdown or text)?")
-        except Exception as exc:
-            log.error("Document request parsing failed: %s", exc)
-            return self._reply("I couldn't reach the local model to understand that. Is Ollama running?")
+        return recent[-self.context_messages:]
+
+    def parse_request(self, state: dict) -> DocRequest:
+        """One structured model call. Raises ValueError for bad JSON, other errors if the model fails."""
+        recent = self._recent(state)
+        req = self.parse([SystemMessage(PARSE_PROMPT), HumanMessage(format_for_parser(recent))])
         req.path = self._pick_path(req.path, str(recent[-1].content) if recent else "")
+        return req
+
+    def handle(self, state: dict, config: RunnableConfig, *, req: DocRequest | None = None,
+               previous_text: str | None = None) -> dict[str, Any]:
+        """Run a document request. The multi-step agent passes a request it already parsed and
+        `previous_text` (e.g. a research answer) to save instead of an earlier chat reply."""
+        thread = config.get("configurable", {}).get("thread_id", "")
+        recent = self._recent(state)
+        if req is None:
+            try:
+                req = self.parse_request(state)
+            except ValueError as exc:  # includes pydantic ValidationError: bad or cut-off JSON
+                log.error("Document request JSON was invalid: %s", exc)
+                return self._reply("I couldn't work out that document request. Could you rephrase it, "
+                                   "naming the format (PDF, Word, Excel, Markdown or text)?")
+            except Exception as exc:
+                log.error("Document request parsing failed: %s", exc)
+                return self._reply("I couldn't reach the local model to understand that. Is Ollama running?")
+        if previous_text is not None and recent:
+            # the given text sits just before the user's request, like an earlier answer would
+            recent = [*recent[:-1], AIMessage(previous_text), recent[-1]]
         log.info("doc request: %s", req.model_dump())
         self.audit.record("doc_request", thread_id=thread, action=req.action, format=req.format,
                           source=req.source, path=req.path)
@@ -264,7 +283,7 @@ class DocumentAgent:
                 asked = str(recent[-1].content) if recent else ""
                 return self._reply(self._read(req, thread, asked))
             if req.action == "write":
-                return self._reply(self._write(req, recent, state["messages"], thread))
+                return self._reply(self._write(req, recent, state["messages"], thread, previous_text))
             return self._reply(NOT_A_DOCUMENT_REPLY)
         except (PermissionDenied, DocumentError) as exc:
             self.audit.record("denied", thread_id=thread, tool=f"doc_{req.action}", reason=str(exc))
@@ -307,17 +326,20 @@ class DocumentAgent:
 
     # ---------------------------------------------------------------- write
     def _write(self, req: DocRequest, recent: list[AnyMessage], history: list[AnyMessage],
-               thread: str) -> str:
+               thread: str, previous_text: str | None = None) -> str:
         fmt = req.format if req.format in WRITABLE else "docx"
         title = req.title.strip()
         common = {"title": title, "filename": req.filename, "thread_id": thread}
 
         if req.source == "previous_reply":
-            earlier = next((m for m in reversed(history[:-1]) if isinstance(m, AIMessage)
-                            and str(m.content).strip()), None)
-            if earlier is None:
-                return "There is no earlier answer of mine to save yet."
-            text = str(earlier.content)
+            if previous_text is not None:
+                text = previous_text
+            else:
+                earlier = next((m for m in reversed(history[:-1]) if isinstance(m, AIMessage)
+                                and str(m.content).strip()), None)
+                if earlier is None:
+                    return "There is no earlier answer of mine to save yet."
+                text = str(earlier.content)
             if fmt == "xlsx" and not first_table(text):
                 return self._write_table_from_model(req, recent, **common)
             path = self.tools.write_markdown_doc(fmt, text, **common)

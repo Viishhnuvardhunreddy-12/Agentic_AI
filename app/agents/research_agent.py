@@ -121,18 +121,24 @@ class ResearchAgent:
         self.today = today
 
     def node(self, state: dict, config: RunnableConfig) -> dict[str, Any]:
+        text, _ = self.run(state, config)
+        return self._reply(text)
+
+    def run(self, state: dict, config: RunnableConfig) -> tuple[str, bool]:
+        """Research the last user message. Returns (reply, ok); ok is False when nothing was
+        found or the web could not be reached, so a following step (saving a PDF) can stop."""
         thread = config.get("configurable", {}).get("thread_id", "")
         recent = [m for m in state["messages"] if isinstance(m, (HumanMessage, AIMessage))]
         recent = recent[-self.context_messages:]
         asked = str(recent[-1].content) if recent else ""
         try:
-            return self._reply(self._research(recent, asked, thread))
+            return self._research(recent, asked, thread)
         except WebError as exc:
             self.audit.record("research_failed", thread_id=thread, error=str(exc))
-            return self._reply(str(exc))
+            return str(exc), False
         except Exception as exc:
             log.exception("Research failed")
-            return self._reply(f"Sorry, the research didn't work: {exc}")
+            return f"Sorry, the research didn't work: {exc}", False
 
     # ------------------------------------------------------------------ steps
     def _query(self, recent: list[AnyMessage], asked: str) -> str:
@@ -146,12 +152,12 @@ class ResearchAgent:
             q = ""
         return (q or asked)[:200]
 
-    def _research(self, recent: list[AnyMessage], asked: str, thread: str) -> str:
+    def _research(self, recent: list[AnyMessage], asked: str, thread: str) -> tuple[str, bool]:
         query = self._query(recent, asked)
         results = self.search.search(query)
         self.audit.record("research_search", thread_id=thread, query=query, results=len(results))
         if not results:
-            return f"The web search for \"{query}\" found nothing. Could you phrase it differently?"
+            return f"The web search for \"{query}\" found nothing. Could you phrase it differently?", False
 
         chosen = pick_results(results, self.max_sources)
         pages = self.fetcher.fetch_many([r.url for r in chosen])
@@ -170,7 +176,7 @@ class ResearchAgent:
         if removed:
             self.audit.record("injection_removed", thread_id=thread, source="web", count=removed)
         if not sources:
-            return "I found search results but couldn't read any of the pages. Please try again later."
+            return "I found search results but couldn't read any of the pages. Please try again later.", False
 
         blocks = []
         for i, (r, page, text, full) in enumerate(sources, 1):
@@ -196,7 +202,7 @@ class ResearchAgent:
                       "assistant. I left it out and did not follow it.)")
         self.audit.record("research_answer", thread_id=thread, query=query, sources=len(sources),
                           cited=cited)
-        return reply
+        return reply, True
 
     @staticmethod
     def _reply(text: str) -> dict[str, Any]:

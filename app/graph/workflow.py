@@ -8,7 +8,7 @@
                         │                     └──────────────────────────────────┤
                         ├─ document  (read / write documents) ───────────────────├─→ END
                         ├─ research  (search, read pages, answer with sources) ──┤
-                        └─ multi_step  (stub) ───────────────────────────────────┘
+                        └─ multi_step  (research, then save as a document) ─────┘
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from app.graph.state import INTENTS, AssistantState
 if TYPE_CHECKING:
     from app.agents.document_agent import DocumentAgent
     from app.agents.file_agent import FileAgent
+    from app.agents.multi_step_agent import MultiStepAgent
     from app.agents.research_agent import ResearchAgent
 
 
@@ -38,6 +39,7 @@ def build_graph(
     file_agent: "FileAgent | None" = None,
     document_agent: "DocumentAgent | None" = None,
     research_agent: "ResearchAgent | None" = None,
+    multi_step_agent: "MultiStepAgent | None" = None,
     max_history_messages: int = 20,
     router_context_messages: int = 4,
 ) -> CompiledStateGraph:
@@ -56,6 +58,8 @@ def build_graph(
             fn = document_agent.node
         if name == "research" and research_agent is not None:
             fn = research_agent.node
+        if name == "multi_step" and multi_step_agent is not None:
+            fn = multi_step_agent.node
         graph.add_node(name, fn)
 
     destinations = {intent: intent for intent in INTENTS}

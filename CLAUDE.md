@@ -123,7 +123,13 @@ Structured output with Ollama (lessons from Stage 5):
   (action read|write|not_document, format, source new|previous_reply|file, path, title, filename;
   all required, capped at `DOC_PARSE_MAX_TOKENS`), then either the content
   (Markdown, or a `TableContent` JSON for XLSX) or an answer about the file. Code renders the file.
-- File text goes to the model inside `<document>` tags with an "untrusted data" system prompt.
+- File text goes to the model inside `<document>` tags with an "untrusted data" system prompt and a
+  reminder after the text. Prompt wording alone failed (the 4B model replied "HACKED" in the eval),
+  so `app/security/injection.py` (`clean_untrusted`) first removes sentences that look like
+  instructions to an AI, audits `injection_removed` and tells the user. Reuse it for web pages in
+  Stage 6. It catches obvious attacks only: the real protection is that read paths have no
+  file-changing tools. The eval has a paraphrased case to measure what is left.
+- Spreadsheet reads include column totals computed by code (the model added numbers wrongly).
 - Model text is escaped before it reaches ReportLab markup; spreadsheet cells starting with "="
   are stored as text, never formulas. Phone numbers with leading zeros stay text.
 - The table writer must not invent personal data (names, emails, phones): it leaves rows empty.

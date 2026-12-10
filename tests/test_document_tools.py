@@ -169,3 +169,14 @@ def test_reads_and_writes_are_audited(env, tmp_path):
     tools.write_markdown_doc("md", "# x", thread_id="t")
     events = [e["event"] for e in AuditLog(tmp_path / "audit.jsonl").tail()]
     assert events == ["doc_read", "doc_written"]
+
+
+def test_spreadsheet_read_includes_totals_computed_by_code(env):
+    from openpyxl import Workbook
+
+    tools, _, dl = env
+    wb = Workbook()
+    for row in (["item", "cost"], ["rent", 12000], ["food", 6000], ["internet", 800]):
+        wb.active.append(row)
+    wb.save(dl / "expenses.xlsx")
+    assert "[totals computed by the app: cost = 18800]" in tools.read("Downloads/expenses.xlsx").text

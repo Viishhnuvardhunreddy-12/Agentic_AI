@@ -250,13 +250,18 @@ class DocumentTools:
             out, cut = [], False
             for ws in wb.worksheets:
                 out.append(f"[sheet {ws.title}]")
+                rows: list[tuple] = []
                 for n, row in enumerate(ws.iter_rows(values_only=True)):
                     if n >= self.max_table_rows:
                         cut = True
                         break
                     if all(v is None for v in row):
                         continue
+                    rows.append(row)
                     out.append("\t".join("" if v is None else str(v) for v in row))
+                totals = column_totals(rows)
+                if totals:
+                    out.append("[totals computed by the app: " + ", ".join(totals) + "]")
             note = f"first {self.max_table_rows} rows per sheet" if cut else ""
             return "\n".join(out), note
         finally:
@@ -362,6 +367,22 @@ def safe_stem(name: str) -> str:
     stem = re.sub(r"[^\w\- ]+", "", stem).strip(" ._-")
     stem = re.sub(r"\s+", "_", stem)
     return stem[:60]
+
+
+def column_totals(rows: list[tuple]) -> list[str]:
+    """Sums of numeric columns, so the model never has to add up numbers itself
+    (in the laptop eval it first answered 12000 instead of 18800)."""
+    if len(rows) < 3:
+        return []
+    header, body = rows[0], rows[1:]
+    out = []
+    for i, name in enumerate(header):
+        nums = [r[i] for r in body if i < len(r) and isinstance(r[i], (int, float))
+                and not isinstance(r[i], bool)]
+        if len(nums) >= 2 and isinstance(name, str) and name.strip():
+            total = sum(nums)
+            out.append(f"{name.strip()} = {round(total, 2) if isinstance(total, float) else total}")
+    return out
 
 
 def safe_sheet_name(name: str) -> str:

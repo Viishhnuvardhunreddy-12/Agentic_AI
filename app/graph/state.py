@@ -23,3 +23,6 @@ class AssistantState(TypedDict, total=False):
     # Set by a specialist that received a request meant for another one (e.g. the file
     # agent got "make an Excel sheet"): the graph sends the turn there instead.
     handoff: str | None
+    # Document agent: a pending update of an existing document and the user's decision.
+    doc_plan: dict | None
+    doc_approved: bool

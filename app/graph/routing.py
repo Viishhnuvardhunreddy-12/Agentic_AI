@@ -6,6 +6,9 @@ one validated in benchmarks/model_benchmark.py (5/5 correct on qwen3:4b-instruct
 
 from __future__ import annotations
 
+import re
+
+from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
 from app.graph.state import INTENTS, AssistantState, Intent
@@ -40,3 +43,22 @@ def route_after_supervisor(state: AssistantState) -> Intent:
     """Conditional-edge function: pick the next node from the supervisor's decision."""
     intent = state.get("intent", "chat")
     return intent if intent in INTENTS else "chat"
+
+
+# A research request that also names a document format ("check X and put it in the PDF") needs
+# research AND a document. The 4B router sometimes says research (seen on the laptop), and then
+# nothing would be saved. Code corrects it; the multi-step agent falls back to research only
+# when the parser finds no document request after all.
+_DOCUMENT_WORDS = re.compile(
+    r"\b(pdf|docx|word (?:file|document|doc)|excel|xlsx|spreadsheet|markdown|text file)\b", re.I)
+
+
+def upgrade_route(decision: dict, state: AssistantState) -> dict:
+    """research + a document format in the last user message -> multi_step."""
+    if decision.get("intent") != "research":
+        return decision
+    last = next((m for m in reversed(state.get("messages", [])) if isinstance(m, HumanMessage)), None)
+    if last is None or not _DOCUMENT_WORDS.search(str(last.content)):
+        return decision
+    reason = f"{decision.get('route_reason', '')} (code: it also asks for a document, so multi_step)"
+    return {**decision, "intent": "multi_step", "route_reason": reason.strip()}

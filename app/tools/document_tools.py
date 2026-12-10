@@ -7,13 +7,19 @@ Pure Python, no model calls. Safety rules enforced here, not by the model:
   * text read from a file is DATA; callers must present it to the model as untrusted
   * writing only creates NEW files inside the generated-documents folder. An existing
     file is never replaced: a clash gets " (1)", " (2)", ... added to the name
+  * the one exception is `replace_document`, called only after the user approved an update
+    of a document the assistant made itself: the old version is moved to the trash first
+  * each Markdown-based document keeps its Markdown source in generated_documents/.sources/
+    (hidden, so PathGuard keeps the model away from it), so updates keep the formatting
   * spreadsheet cells that start with "=" are stored as text, never as formulas
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -325,20 +331,87 @@ class DocumentTools:
             markdown = f"# {title}\n\n{markdown}"
         path = self._reserve(self._new_path(filename, title or _first_heading(blocks), fmt))
         try:
-            if fmt == "md":
-                path.write_text(markdown + "\n", encoding="utf-8")
-            elif fmt == "txt":
-                path.write_text(render_text(blocks), encoding="utf-8")
-            elif fmt == "docx":
-                render_docx(blocks, path)
-            elif fmt == "pdf":
-                render_pdf(blocks, path, title=title or _first_heading(blocks))
+            self._render(fmt, blocks, markdown, path, title or _first_heading(blocks))
         except Exception as exc:
             path.unlink(missing_ok=True)  # our own just-created file; nothing of the user's
             log.exception("Writing %s failed", path)
             raise DocumentError(f"Writing the {fmt.upper()} file failed: {exc}") from exc
+        self._save_source(path, markdown)
         self._audit_written(path, fmt, thread_id)
         return path
+
+    @staticmethod
+    def _render(fmt: str, blocks: list[Block], markdown: str, path: Path, title: str) -> None:
+        if fmt == "md":
+            path.write_text(markdown + "\n", encoding="utf-8")
+        elif fmt == "txt":
+            path.write_text(render_text(blocks), encoding="utf-8")
+        elif fmt == "docx":
+            render_docx(blocks, path)
+        elif fmt == "pdf":
+            render_pdf(blocks, path, title=title)
+        else:
+            raise DocumentError(f"I can't write .{fmt} files this way.")
+
+    # ------------------------------------------------------------------ updating
+    def is_own_document(self, path: Path) -> bool:
+        """True for files the assistant wrote itself (directly in generated_documents)."""
+        return path.parent == self.output_dir
+
+    def _source_path(self, path: Path) -> Path:
+        return self.output_dir / ".sources" / f"{path.name}.md"
+
+    def _save_source(self, path: Path, markdown: str) -> None:
+        try:
+            src = self._source_path(path)
+            src.parent.mkdir(parents=True, exist_ok=True)
+            src.write_text(markdown.strip() + "\n", encoding="utf-8")
+        except OSError as exc:  # the document itself is fine; updates fall back to its text
+            log.warning("Couldn't keep the Markdown source of %s: %s", path.name, exc)
+
+    def editable_text(self, path: Path, thread_id: str = "") -> str:
+        """The document as Markdown: its saved source if we made it, else its text."""
+        src = self._source_path(path)
+        if self.is_own_document(path) and src.is_file():
+            return src.read_text(encoding="utf-8")
+        res = self.read(str(path), thread_id=thread_id)
+        if res.truncated:
+            raise DocumentError(f"{path.name} is too long for me to change safely "
+                                f"(I could read only part of it: {res.note}).")
+        if path.suffix.lower() != ".pdf":
+            return res.text.strip()
+        text = re.sub(r"^\[page \d+\]\s*$", "", res.text, flags=re.M)
+        text = re.sub(r"^Page \d+\s*$", "", text, flags=re.M)  # our PDF footer
+        return pdf_text_to_markdown(text)
+
+    def replace_document(self, path: Path, markdown: str, *, thread_id: str = "") -> Path:
+        """Replace one of the assistant's own documents (after the user approved it).
+        The old version goes to the workspace trash, never deleted. Returns its trash path."""
+        path = self.guard.resolve(path, must_exist=True)
+        if not self.is_own_document(path):
+            raise PermissionDenied(f"{path.name} wasn't made by the assistant, so it isn't replaced.")
+        fmt = path.suffix.lower().lstrip(".")
+        if fmt not in ("pdf", "docx", "md", "txt"):
+            raise DocumentError(f"I can't update .{fmt} files yet.")
+        markdown = markdown.strip()
+        if not markdown:
+            raise DocumentError("There was no content to write.")
+        blocks = parse_markdown(markdown)
+        tmp = path.with_name(f".{path.stem}.new{path.suffix}")
+        try:
+            self._render(fmt, blocks, markdown, tmp, _first_heading(blocks))
+        except Exception as exc:
+            tmp.unlink(missing_ok=True)
+            log.exception("Rendering the update of %s failed", path)
+            raise DocumentError(f"Writing the {fmt.upper()} file failed: {exc}") from exc
+        self.guard.trash.mkdir(parents=True, exist_ok=True)
+        trashed = _unique(self.guard.trash / f"{time.strftime('%Y%m%d-%H%M%S')}_{path.name}", set())
+        os.replace(path, trashed)   # same filesystem: an atomic rename
+        os.replace(tmp, path)
+        self._save_source(path, markdown)
+        self.audit.record("doc_replaced", thread_id=thread_id, path=path, format=fmt,
+                          bytes=path.stat().st_size, old_version=trashed)
+        return trashed
 
     def write_table(self, columns: list[str], rows: list[list[str]], *, title: str = "",
                     filename: str = "", sheet_name: str = "", thread_id: str = "") -> Path:
@@ -377,6 +450,39 @@ class DocumentTools:
 
 
 # --------------------------------------------------------------------------- helpers
+
+
+def pdf_text_to_markdown(text: str) -> str:
+    """Rebuild simple Markdown from text extracted from a PDF (one line per visual line):
+    the first line is the title, short lines followed by a capitalised line are headings,
+    bullets and "[n]" source lines stay separate, and wrapped lines are joined again."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    out: list[str] = []
+    para: list[str] = []
+
+    def flush() -> None:
+        if para:
+            out.append(" ".join(para))
+            para.clear()
+
+    for i, ln in enumerate(lines):
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if i == 0:
+            out.append(f"# {ln}")
+        elif m := re.match(r"^[•\-*]\s+(.*)$", ln):
+            flush()
+            out.append(f"- {m.group(1)}")
+        elif re.match(r"^(\[\d{1,2}\]|\d+[.)])\s", ln):
+            flush()
+            out.append(ln)
+        elif not para and len(ln) < 70 and not re.search(r"[.!?,;]$", ln) and nxt[:1].isupper():
+            out.append(f"## {ln.rstrip(':')}" if not ln.endswith(":") else ln)
+        else:
+            para.append(ln)
+            if re.search(r"[.!?:]$", ln) and (not nxt or nxt[:1].isupper() or nxt[:1] in "•-["):
+                flush()
+    flush()
+    return "\n\n".join(out)
 
 
 def safe_stem(name: str) -> str:

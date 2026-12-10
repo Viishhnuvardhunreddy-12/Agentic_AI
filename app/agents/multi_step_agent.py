@@ -5,6 +5,8 @@
 1. Plan:     the document agent's parser reads the message (one small structured call).
              - reads a file, or converts an existing file  -> document agent only, no web
              - writes a new document                       -> research, then save the answer
+             - adds to an existing document                -> research, then update it
+                                                              (after the user approves)
              - no document asked for                       -> research only
              If the parser fails, code looks for a format word (PDF, Word, Excel, ...).
 2. Research: the research agent searches, reads pages and answers with numbered sources.
@@ -87,9 +89,13 @@ class MultiStepAgent:
                 out.append(AIMessage("I didn't save a document because the research didn't work."))
             else:
                 assert req is not None
-                save = req.model_copy(update={"action": "write", "source": "previous_reply", "path": ""})
-                out.extend(self.document.handle(state, config, req=save,
-                                                previous_text=answer)["messages"])
+                # "write" makes a new file; "update" adds the answer to an existing one,
+                # which then pauses for approval (doc_plan in the result)
+                action = "update" if req.action == "update" else "write"
+                save = req.model_copy(update={"action": action, "source": "previous_reply",
+                                              "path": req.path if action == "update" else ""})
+                result = self.document.handle(state, config, req=save, previous_text=answer)
+                return {**result, "messages": out + result.get("messages", []), "handoff": None}
         return {"messages": out, "handoff": None}
 
     # ------------------------------------------------------------------ planning
@@ -100,7 +106,7 @@ class MultiStepAgent:
         except Exception as exc:  # bad JSON or model down: code decides from the words
             log.warning("Multi-step parse failed (%s); using format words", exc)
             req = None
-        if req is not None and req.action == "write" and req.format == "none":
+        if req is not None and req.action in ("write", "update") and req.format == "none":
             fmt = format_from_words(asked)
             req = req.model_copy(update={"format": fmt or "docx"})
         if req is None or req.action == "not_document":

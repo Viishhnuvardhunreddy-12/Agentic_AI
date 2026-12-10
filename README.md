@@ -74,7 +74,10 @@ Stop it with `sudo docker compose down` (in `deploy/searxng`).
 Ask research questions in the chat ("What is the latest LTS release of Ubuntu?"): the assistant
 searches, reads the top pages and answers with numbered sources. One message can also research
 and save: "Find the latest Ubuntu LTS release and put it in a PDF" answers with sources, then
-saves that answer (sources included) in `generated_documents/`. To check it on the real model:
+saves that answer (sources included) in `generated_documents/`. To change a document later, say so:
+"add this to the PDF" or "change the title of report.docx". The assistant shows what will
+change and asks for approval; the old version goes to the trash. Asking for a "new PDF"
+always makes a new file. To check it on the real model:
 
 ```bash
 python -m benchmarks.research_eval

@@ -71,7 +71,7 @@ START → supervisor (structured-JSON router, no tools)
           ├─ chat        → direct answer
           ├─ files       → file subgraph:     plan → validate → APPROVAL → execute → log
           ├─ research    → research subgraph: search → fetch → extract → cite (untrusted)
-          ├─ document    → document subgraph: outline → write → render
+          ├─ document    → document subgraph: read | write → render | update → APPROVAL → replace
           └─ multi_step  → research, then document (code picks the steps)
         → respond → END
 State: SQLite checkpointer (threads). Long-term memory: SQLite store.
@@ -117,7 +117,7 @@ Structured output with Ollama (lessons from Stage 5):
 - `app/tools/document_tools.py` (no model): reads PDF (pypdf), DOCX (python-docx), XLSX (openpyxl),
   MD, TXT, CSV; writes PDF (reportlab, DejaVu font for Unicode), DOCX, MD, TXT, XLSX.
 - Reads are capped (`ASSISTANT_DOC_MAX_*`: file size, PDF pages, rows, characters) to fit the 8K context.
-- Writes only create NEW files in `generated_documents/`; an existing name gets " (1)". File names
+- Writes only create NEW files in `generated_documents/`; an existing name gets " (1)" (updates: below). File names
   are sanitised (no folders, no hidden names). No approval step, because nothing existing changes.
 - The document agent is one node with at most two model calls: a structured `DocRequest`
   (action read|write|not_document, format, source new|previous_reply|file, path, title, filename;
@@ -140,6 +140,15 @@ Structured output with Ollama (lessons from Stage 5):
 - Big tables: "100 rows" in one JSON answer was cut off at the token cap. Code reads the row count
   from the message (max 300), asks for 10 rows, then batches of up to 40, drops repeats, and
   stops after two batches with nothing new. Cut-off table JSON keeps its complete rows.
+- Updates (action `update`): "add this to the PDF", "change the title of report.docx". Target =
+  the file named (a bare name also looks in generated_documents/), else the last "Saved/Updated
+  <path> (FMT," reply in the conversation. Previous answer -> appended as a `## heading` section
+  (no model text); otherwise the model rewrites the Markdown (`EDIT_PROMPT`, max 4500 chars).
+  The assistant's OWN documents are replaced only after approval (`doc_approval` interrupt, no
+  model call; `doc_execute`), and the old version goes to `.trash`. Files the assistant didn't
+  make are never replaced: the edit becomes "<name> edited" in generated_documents/. Each
+  Markdown document keeps its source in `generated_documents/.sources/` (hidden from the model);
+  PDFs without one are rebuilt from their text (`pdf_text_to_markdown`). XLSX updates: not yet.
 - Handoff: when the file agent's model answers NOT_A_FILE_TASK, `file_plan` sets `handoff`
   and the graph goes to `document`, which clears it. The document agent never hands back (no loops).
 
@@ -162,8 +171,12 @@ Structured output with Ollama (lessons from Stage 5):
 - `app/agents/multi_step_agent.py`: "find X and put it in a PDF". The document parser runs first;
   code then picks the steps: existing file -> document only; new document -> research, then the
   document agent saves the research answer (`handle(req=..., previous_text=...)`, no new model
-  text); no document -> research only. Failed research saves nothing. File changes are never
+  text); update -> research, then the answer is added to the existing document (approval);
+  no document -> research only. Failed research saves nothing. File changes are never
   chained (approval pauses the graph). The CLI prints every AI message after the user's message.
+- Route fix in code (`routing.upgrade_route`): router says research but the message names a
+  document format (pdf, word document, excel, ...) -> multi_step. Seen on the laptop: "check
+  these models and put the info in the PDF" went to research and nothing was saved.
 
 ## Directory layout (grows stage by stage)
 

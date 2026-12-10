@@ -6,9 +6,12 @@
                         │                     ├─ file_execute (safe, workspace) ─┤
                         │                     ├─ document (not a file task) ─────┤
                         │                     └──────────────────────────────────┤
-                        ├─ document  (read / write documents) ───────────────────├─→ END
+                        ├─ document ─┬─ (read / write) ──────────────────────├─→ END
+                        │            └─ doc_approval ─ doc_execute (update) ──┤
                         ├─ research  (search, read pages, answer with sources) ──┤
-                        └─ multi_step  (research, then save as a document) ─────┘
+                        └─ multi_step  (research, then document; may update) ───┘
+                           (code moves "research" to multi_step when the message
+                            also names a document format)
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from app.graph.nodes import Router, build_nodes
-from app.graph.routing import route_after_supervisor
+from app.graph.routing import route_after_supervisor, upgrade_route
 from app.graph.state import INTENTS, AssistantState
 
 if TYPE_CHECKING:
@@ -49,6 +52,14 @@ def build_graph(
         max_history_messages=max_history_messages,
         router_context_messages=router_context_messages,
     )
+
+    if multi_step_agent is not None:
+        routed = nodes["supervisor"]
+
+        def supervisor(state: AssistantState) -> dict:
+            return upgrade_route(routed(state), state)
+
+        nodes["supervisor"] = supervisor
 
     graph = StateGraph(AssistantState)
     for name, fn in nodes.items():
@@ -80,10 +91,25 @@ def build_graph(
         )
         graph.add_edge("file_execute", END)
 
+    # an update of an existing document pauses for approval after "document" or "multi_step"
+    conditional: set[str] = set()
+    if document_agent is not None:
+        graph.add_node("doc_approval", document_agent.approval_node)
+        graph.add_node("doc_execute", document_agent.execute_node)
+        for name in ("document", "multi_step"):
+            if name == "multi_step" and multi_step_agent is None:
+                continue
+            graph.add_conditional_edges(name, document_agent.after_document,
+                                        {"approve": "doc_approval", "end": END})
+            conditional.add(name)
+        graph.add_conditional_edges("doc_approval", document_agent.after_approval,
+                                    {"execute": "doc_execute", "end": END})
+        graph.add_edge("doc_execute", END)
+
     graph.add_edge(START, "supervisor")
     graph.add_conditional_edges("supervisor", route_after_supervisor, destinations)
     for intent in INTENTS:
-        if destinations[intent] == intent:
+        if destinations[intent] == intent and intent not in conditional:
             graph.add_edge(intent, END)
 
     return graph.compile(checkpointer=checkpointer)

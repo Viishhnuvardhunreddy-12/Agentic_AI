@@ -243,7 +243,9 @@ stateDiagram-v2
 | `file_approval` | `agents/file_agent.py` | `file_plan` | `file_approved` (+ message if rejected) | no (waits for you) |
 | `file_execute` | `agents/file_agent.py` | `file_plan` | `messages` (+ result), clears `file_plan` | no |
 | `research` | `agents/research_agent.py` | `messages` (last 4) | `messages` (+1 answer with sources) | yes (2 calls) |
-| `document` | `agents/document_agent.py` | `messages` (last 6) | `messages` (+1), clears `handoff` | yes (1–2 calls, more for big tables) |
+| `document` | `agents/document_agent.py` | `messages` (last 6) | `messages` (+1) or `doc_plan`, clears `handoff` | yes (1–2 calls, more for big tables) |
+| `doc_approval` | `agents/document_agent.py` | `doc_plan` | `doc_approved` (+ message if rejected) | no (waits for you) |
+| `doc_execute` | `agents/document_agent.py` | `doc_plan` | `messages` (+ result), clears `doc_plan` | no |
 | `multi_step` | `agents/multi_step_agent.py` | `messages` | `messages` (+1 or +2) | yes (parse, then research and document calls) |
 
 The edge logic lives in `routing.py → route_after_supervisor()`. It returns the intent, or
@@ -892,6 +894,27 @@ sequenceDiagram
 | `handoff` | the file agent passed a request on | to |
 | `injection_removed` | text aimed at an AI was removed from a file before the model saw it | path, count, samples |
 
+### Updating an existing document
+
+"Add this to the PDF", "put this info in the above created pdf", "change the title of
+report.docx". The parser's `update` action triggers it; "make a new PDF" is still `write` and
+always creates a new file.
+
+```mermaid
+flowchart TD
+    U["update request"] --> T["target: the file named,<br/>else the last 'Saved …' reply<br/>+ its current Markdown"]
+    T -->|"add your previous answer"| A["code appends a ## section"]
+    T -->|"an edit"| E["model rewrites the Markdown"]
+    A & E --> O{"made by the<br/>assistant?"}
+    O -->|no| N["new file '… edited'<br/>yours is untouched"]
+    O -->|yes| AP["doc_approval<br/>shows the changes"]
+    AP -->|y| X["old version → .trash<br/>new one, same name"]
+    AP -->|n| C["Cancelled"]
+```
+
+Audit events: `doc_update_planned` (path, source, old_chars, new_chars), `approved` /
+`rejected`, `doc_replaced` (path, format, bytes, old_version).
+
 ### Checking it on the real model
 
 ```bash
@@ -965,6 +988,10 @@ flowchart TD
   prints every reply after your message.
 - File changes (move, rename, trash) are **not** chained: they need approval, which pauses the
   graph. You're asked to request them on their own.
+- "Check X and add it to the PDF" researches, then adds the answer to that existing document,
+  which pauses for your approval like any update (see A16).
+- If the router says `research` but the message names a document format, code sends it to
+  `multi_step` instead (`routing.upgrade_route`).
 - Audit event: `multi_step_plan` (steps, format).
 
 

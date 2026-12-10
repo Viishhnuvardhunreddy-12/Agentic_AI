@@ -25,6 +25,7 @@ from app.agents.document_agent import (
     make_llm_text_writer,
 )
 from app.agents.file_agent import FileAgent, make_llm_tool_caller
+from app.agents.research_agent import ResearchAgent, make_llm_answerer, make_llm_query_maker
 from app.config import Settings, get_settings
 from app.graph.nodes import make_llm_router
 from app.graph.workflow import build_graph
@@ -34,6 +35,7 @@ from app.security.audit import AuditLog
 from app.security.permissions import PathGuard, PermissionDenied
 from app.tools.document_tools import DocumentTools
 from app.tools.file_tools import FileTools
+from app.tools.web_tools import SafeFetcher, SearxClient
 
 log = logging.getLogger("app")
 
@@ -105,6 +107,23 @@ def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog) 
         text_writer=make_llm_text_writer(writer),
         table_writer=make_llm_table_writer(writer),
         answerer=make_llm_text_writer(make_chat_model(settings, temperature=0.1)),
+    )
+
+
+def build_research_agent(settings: Settings, audit: AuditLog) -> ResearchAgent:
+    fetcher = SafeFetcher(timeout_s=settings.research_fetch_timeout_s,
+                          max_bytes=settings.research_max_page_mb * 2**20,
+                          respect_robots=settings.research_respect_robots)
+    return ResearchAgent(
+        SearxClient(settings.searxng_url),
+        fetcher,
+        audit,
+        query_maker=make_llm_query_maker(make_chat_model(settings, temperature=0.0, max_tokens=60)),
+        answerer=make_llm_answerer(make_chat_model(settings, temperature=0.1,
+                                                   max_tokens=settings.doc_max_output_tokens)),
+        max_sources=settings.research_max_sources,
+        chars_per_source=settings.research_chars_per_source,
+        context_messages=settings.router_context_messages,
     )
 
 
@@ -181,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         audit = AuditLog(settings.audit_log)
         file_agent = build_file_agent(settings, guard, audit)
         document_agent = build_document_agent(settings, guard, audit)
+        research_agent = build_research_agent(settings, audit)
     except (ValueError, PermissionDenied) as exc:  # e.g. a dangerous root in .env
         print(f"❌ File access settings rejected: {exc}")
         return 1
@@ -192,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
             checkpointer,
             file_agent=file_agent,
             document_agent=document_agent,
+            research_agent=research_agent,
             max_history_messages=settings.max_history_messages,
             router_context_messages=settings.router_context_messages,
         )

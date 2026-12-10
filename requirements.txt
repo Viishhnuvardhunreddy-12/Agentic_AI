@@ -22,9 +22,8 @@ python-docx~=1.2.0                  # read/write Word .docx (pulls in lxml)
 openpyxl~=3.1.5                     # read/write Excel .xlsx
 
 # --- Stage 6: web research ---------------------------------------------------
-# httpx~=0.29.0                     # HTTP client for SearXNG and page fetches
-# trafilatura~=2.4.0                # extract main article text from web pages
-# beautifulsoup4~=4.15.0            # HTML parsing fallback
+httpx~=0.29.0                       # HTTP client for SearXNG and page downloads (already pulled in by ollama)
+trafilatura~=2.4.0                  # pulls the main article text out of a web page (no menus/ads)
 
 # --- Stage 7: voice ----------------------------------------------------------
 # faster-whisper~=1.2.1             # speech-to-text (runs on CPU, int8)

@@ -12,7 +12,7 @@ No cloud LLMs and no paid APIs. Target hardware: 16 GB RAM, RTX 3050 with 4 GB V
 | 3 | LangGraph core (supervisor, memory) | ✅ done: router 22/23 on laptop |
 | 4 | File tools and security layer | ✅ done (file agent eval 12/12, laptop chat test passed) |
 | 5 | Document read/write (PDF, DOCX, MD, TXT, XLSX) | ✅ done (document eval 11/11 and 8/9) |
-| 6 | SearXNG web research | 🚧 in progress: Docker installed, SearXNG next |
+| 6 | SearXNG web research | 🧪 built, validating on laptop |
 | 7 | Voice (faster-whisper and Piper) | ⏳ |
 | 8 | Web UI (FastAPI) | ⏳ |
 | 9 | Docker Compose | ⏳ |
@@ -70,6 +70,13 @@ sudo docker compose up -d
 ```
 
 Stop it with `sudo docker compose down` (in `deploy/searxng`).
+
+Ask research questions in the chat ("What is the latest LTS release of Ubuntu?"): the assistant
+searches, reads the top pages and answers with numbered sources. To check it on the real model:
+
+```bash
+python -m benchmarks.research_eval
+```
 
 ## Stage 2 results (RTX 3050 4 GB, 16 GB RAM)
 

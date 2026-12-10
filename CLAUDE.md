@@ -143,6 +143,23 @@ Structured output with Ollama (lessons from Stage 5):
 - Handoff: when the file agent's model answers NOT_A_FILE_TASK, `file_plan` sets `handoff`
   and the graph goes to `document`, which clears it. The document agent never hands back (no loops).
 
+## Web research (Stage 6, as built)
+
+- SearXNG runs in Docker from `deploy/searxng/` on 127.0.0.1:8888 only; secret key in the
+  git-ignored `deploy/searxng/.env`; JSON format enabled; capabilities dropped.
+- `app/tools/web_tools.py` (no model): `SearxClient` (local only, no proxy) and `SafeFetcher`:
+  http/https on ports 80/443 only, host must resolve to public addresses (blocks loopback, LAN,
+  link-local/cloud metadata), every redirect re-checked, robots.txt respected, honest user agent,
+  2 MB / 8 s limits, HTML or plain text only, main text extracted with trafilatura.
+  Known gap: DNS is resolved for the check and again by httpx (rebinding window); acceptable
+  for a personal laptop, revisit in Stage 10.
+- `app/agents/research_agent.py`: one node, two model calls (search query as strict JSON with a
+  60-token cap, falls back to the user's words; then the answer). Top 4 results, one per site,
+  2500 characters each, `clean_untrusted` on every page, sources inside `<source id=n>` tags.
+  Code removes citations to sources that don't exist and appends the source list with URLs.
+  No file access at all: to save research, the user says "put that into a PDF" (document agent).
+- Eval: `benchmarks/research_eval.py` (fixed pages with planted injections + live questions).
+
 ## Directory layout (grows stage by stage)
 
 ```

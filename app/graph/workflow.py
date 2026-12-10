@@ -7,7 +7,7 @@
                         │                     ├─ document (not a file task) ─────┤
                         │                     └──────────────────────────────────┤
                         ├─ document  (read / write documents) ───────────────────├─→ END
-                        ├─ research    (stub)                                    │
+                        ├─ research  (search, read pages, answer with sources) ──┤
                         └─ multi_step  (stub) ───────────────────────────────────┘
 """
 
@@ -27,6 +27,7 @@ from app.graph.state import INTENTS, AssistantState
 if TYPE_CHECKING:
     from app.agents.document_agent import DocumentAgent
     from app.agents.file_agent import FileAgent
+    from app.agents.research_agent import ResearchAgent
 
 
 def build_graph(
@@ -36,6 +37,7 @@ def build_graph(
     *,
     file_agent: "FileAgent | None" = None,
     document_agent: "DocumentAgent | None" = None,
+    research_agent: "ResearchAgent | None" = None,
     max_history_messages: int = 20,
     router_context_messages: int = 4,
 ) -> CompiledStateGraph:
@@ -52,6 +54,8 @@ def build_graph(
             continue  # replaced by the real file agent below
         if name == "document" and document_agent is not None:
             fn = document_agent.node
+        if name == "research" and research_agent is not None:
+            fn = research_agent.node
         graph.add_node(name, fn)
 
     destinations = {intent: intent for intent in INTENTS}

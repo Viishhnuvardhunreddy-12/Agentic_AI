@@ -60,6 +60,14 @@ class Settings(BaseSettings):
     doc_max_output_tokens: int = Field(1500, ge=200, description="length cap for a written document")
     doc_parse_max_tokens: int = Field(300, ge=100, description="length cap for the request-JSON call")
 
+    # --- Web research (Stage 6) ---
+    searxng_url: str = "http://127.0.0.1:8888"
+    research_max_sources: int = Field(4, ge=1, le=8, description="pages read per question")
+    research_chars_per_source: int = Field(2500, ge=500, description="text per page sent to the model")
+    research_fetch_timeout_s: float = Field(8.0, gt=0)
+    research_max_page_mb: int = Field(2, ge=1)
+    research_respect_robots: bool = True
+
     # --- Logging ---
     log_level: str = "INFO"
 

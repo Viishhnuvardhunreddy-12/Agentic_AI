@@ -26,7 +26,7 @@ CHAT_SYSTEM_PROMPT = (
     "Be concise and friendly. Write plain conversational text: no emojis, no decorative "
     "symbols, and avoid markdown formatting unless the user asks for a list or code, because "
     "your replies may be read aloud. If you do not know something current (news, prices, "
-    "latest versions), say so instead of guessing; web research will be available later."
+    "latest versions), say so instead of guessing and suggest asking you to search the web."
 )
 
 # Placeholder replies until each capability is built in its stage.

@@ -13,7 +13,7 @@ No cloud LLMs and no paid APIs. Target hardware: 16 GB RAM, RTX 3050 with 4 GB V
 | 4 | File tools and security layer | ✅ done (file agent eval 12/12, laptop chat test passed) |
 | 5 | Document read/write (PDF, DOCX, MD, TXT, XLSX) | ✅ done (document eval 11/11 and 8/9) |
 | 6 | SearXNG web research | ✅ done |
-| 7 | Voice (faster-whisper and Piper) | ⏳ |
+| 7 | Voice (faster-whisper and Piper) | 🧪 push-to-talk built, validating on laptop |
 | 8 | Web UI (FastAPI) | ⏳ |
 | 9 | Docker Compose | ⏳ |
 | 10 | OpenShell / NemoClaw sandboxing | ⏳ |
@@ -82,6 +82,22 @@ always makes a new file. To check it on the real model:
 ```bash
 python -m benchmarks.research_eval
 ```
+
+## Voice (Stage 7)
+
+Speak instead of typing (English, Telugu, Hindi). Everything runs on the CPU; the models are
+downloaded once into `data/voice_models/`:
+
+```bash
+sudo apt install libportaudio2
+pip install -r requirements.txt
+python -m app.voice.download
+python -m benchmarks.voice_check
+python -m app.main --voice
+```
+
+In the chat: press Enter on an empty line to talk, Enter again to stop. `/lang te` fixes the
+language, `/voice off` goes back to typing, Ctrl+C stops the speech. Approvals are always typed.
 
 ## Stage 2 results (RTX 3050 4 GB, 16 GB RAM)
 

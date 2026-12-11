@@ -14,6 +14,7 @@ import argparse
 import logging
 import sys
 import uuid
+from collections.abc import Callable
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
@@ -45,6 +46,8 @@ HELP = """Commands:
   /threads   list saved conversations
   /folders   show which folders the assistant may access (and where new documents go)
   /audit     show the last 10 file and document operations
+  /voice     talk instead of typing: press Enter on an empty line to speak (/voice off to stop)
+  /lang      speech language: /lang auto (default), /lang en, /lang te, /lang hi
   /help      show this help
   /quit      exit (conversation is saved)"""
 
@@ -165,21 +168,54 @@ def ask_approval(payload: dict) -> bool:
         print("Please type y (yes) or n (no).")  # empty Enter no longer counts as an answer
 
 
-def run_turn(graph, payload, config: dict, debug: bool) -> None:
-    """Invoke the graph and keep resolving approval pauses until the turn is finished."""
+def run_turn(graph, payload, config: dict, debug: bool, *,
+             on_reply: Callable[[str], None] | None = None,
+             on_approval: Callable[[], None] | None = None) -> list[str]:
+    """Invoke the graph and keep resolving approval pauses until the turn is finished.
+    Prints each new assistant reply as soon as it exists (a research answer appears before
+    the approval question that follows it) and returns them all."""
+    shown: list[str] = []
+
+    def show(result: dict) -> None:
+        # a multi-step turn adds several replies (the research answer, then "Saved ..."):
+        # show every assistant message after the user's last message
+        msgs = result.get("messages", [])
+        last_user = max((i for i, m in enumerate(msgs) if isinstance(m, HumanMessage)), default=-1)
+        replies = [str(m.content) for m in msgs[last_user + 1:] if isinstance(m, AIMessage)]
+        for reply in replies[len(shown):]:
+            print(f"assistant> {reply}")
+            shown.append(reply)
+            if on_reply:
+                on_reply(reply)
+
     result = graph.invoke(payload, config)
-    while result.get("__interrupt__"):
-        approved = ask_approval(result["__interrupt__"][0].value)
-        result = graph.invoke(Command(resume={"approved": approved}), config)
     if debug and isinstance(payload, dict):
         print(f"  [route: {result.get('intent')} | {result.get('route_reason')}]")
-    # a multi-step turn adds several replies (the research answer, then "Saved ..."):
-    # print every assistant message after the user's last message
-    msgs = result["messages"]
-    last_user = max((i for i, m in enumerate(msgs) if isinstance(m, HumanMessage)), default=-1)
-    for reply in msgs[last_user + 1:]:
-        if isinstance(reply, AIMessage):
-            print(f"assistant> {reply.content}")
+    show(result)
+    while result.get("__interrupt__"):
+        if on_approval:
+            on_approval()
+        approved = ask_approval(result["__interrupt__"][0].value)
+        result = graph.invoke(Command(resume={"approved": approved}), config)
+        show(result)
+    return shown
+
+
+def build_voice(settings: Settings, audit: AuditLog, thread_id: Callable[[], str]):
+    """Create the voice session (imports the audio libraries only when voice is used)."""
+    from app.voice.audio_io import AudioIO
+    from app.voice.speech_to_text import SpeechToText, whisper_model_dir
+    from app.voice.text_to_speech import TextToSpeech
+    from app.voice.voice_interface import VoiceSession
+
+    stt = SpeechToText(whisper_model_dir(settings.voice_models_dir, settings.voice_stt_model),
+                       languages=settings.voice_languages, language=settings.voice_language,
+                       threads=settings.voice_stt_threads)
+    stt.model()  # load now (a few seconds) so the first question isn't slow; fails early if missing
+    tts = TextToSpeech(settings.voice_tts_voices, settings.piper_voices_dir,
+                       max_chars=settings.voice_max_spoken_chars)
+    io = AudioIO(settings.voice_input_device, settings.voice_output_device, settings.voice_max_record_s)
+    return VoiceSession(stt, tts, io, audit, thread_id=thread_id)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -187,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--thread", help="conversation id to use or continue")
     ap.add_argument("--new", action="store_true", help="start a new conversation")
     ap.add_argument("--debug", action="store_true", help="show routing decisions")
+    ap.add_argument("--voice", action="store_true", help="start with voice on (push-to-talk)")
     args = ap.parse_args(argv)
 
     settings = get_settings()
@@ -246,13 +283,29 @@ def main(argv: list[str] | None = None) -> int:
                 log.exception("Resuming pending plan failed")
                 print(f"⚠️ Could not resume the pending plan: {exc}")
 
+        voice = None
+        if args.voice:
+            voice = start_voice(settings, audit, lambda: thread_id)
+
         while True:
             try:
-                text = input("\nyou> ").strip()
+                text = input("\nyou (Enter = talk)> " if voice else "\nyou> ").strip()
             except (EOFError, KeyboardInterrupt):
                 print("\n👋 Saved. Bye!")
                 return 0
+            if not text and voice:
+                text = listen(voice)
             if not text:
+                continue
+            if text in ("/voice", "/voice on"):
+                voice = voice or start_voice(settings, audit, lambda: thread_id)
+                continue
+            if text == "/voice off":
+                voice = None
+                print("🔇 Voice off. Type your messages.")
+                continue
+            if text.startswith("/lang"):
+                set_language(voice, settings, text)
                 continue
             if text in ("/quit", "/exit"):
                 print("👋 Saved. Bye!")
@@ -283,10 +336,65 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             try:
-                run_turn(graph, {"messages": [HumanMessage(text)]}, config, args.debug)
+                run_turn(graph, {"messages": [HumanMessage(text)]}, config, args.debug,
+                         on_reply=(lambda r: voice.say([r])) if voice else None,
+                         on_approval=voice.notify_approval if voice else None)
             except Exception as exc:  # last-resort guard so the CLI never crashes
                 log.exception("Graph run failed")
                 print(f"⚠️ Something went wrong: {exc}")
+
+
+def start_voice(settings: Settings, audit: AuditLog, thread_id: Callable[[], str]):
+    from app.voice import VoiceError
+
+    print("🎙️ Loading the speech model (a few seconds)...")
+    try:
+        voice = build_voice(settings, audit, thread_id)
+    except VoiceError as exc:
+        print(f"⚠️ Voice isn't available: {exc}")
+        return None
+    except Exception as exc:
+        log.exception("Starting voice failed")
+        print(f"⚠️ Voice isn't available: {exc}")
+        return None
+    print("🎙️ Voice on. Press Enter on an empty line to talk, press Enter again to stop. "
+          "You can still type. Ctrl+C stops the speech. /voice off turns it off.")
+    return voice
+
+
+def listen(voice) -> str:
+    from app.voice import VoiceError
+
+    try:
+        heard = voice.listen()
+    except VoiceError as exc:
+        print(f"⚠️ {exc}")
+        return ""
+    if not heard.text:
+        print("  (I didn't hear anything. Check the microphone, or speak a little louder.)")
+        return ""
+    print(f"you said> {heard.text}")
+    print(f"  [{voice.describe(heard)}]")
+    return heard.text
+
+
+def set_language(voice, settings: Settings, text: str) -> None:
+    from app.voice import VoiceError
+
+    parts = text.split()
+    choice = parts[1] if len(parts) > 1 else ""
+    if voice is None:
+        print("Turn voice on first with /voice.")
+        return
+    if not choice:
+        print(f"Speech language: {voice.stt.language} (choices: auto, {', '.join(settings.voice_languages)})")
+        return
+    try:
+        voice.stt.set_language(choice)
+    except VoiceError as exc:
+        print(f"⚠️ {exc}")
+        return
+    print(f"Speech language: {choice}")
 
 
 if __name__ == "__main__":

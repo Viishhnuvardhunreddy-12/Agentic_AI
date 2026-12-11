@@ -68,6 +68,19 @@ class Settings(BaseSettings):
     research_max_page_mb: int = Field(2, ge=1)
     research_respect_robots: bool = True
 
+    # --- Voice (Stage 7): runs on the CPU, models downloaded once into data/voice_models ---
+    # Whisper size: tiny, base, small (default), medium. Bigger = more accurate and slower.
+    voice_stt_model: str = "small"
+    voice_stt_threads: int = Field(6, ge=1, le=16, description="CPU threads for speech-to-text")
+    voice_languages: list[str] = ["en", "te", "hi"]  # first one is the fallback
+    voice_language: str = "auto"  # or a fixed language, e.g. "te"
+    # Piper voice per language (names from: python -m app.voice.download --list)
+    voice_tts_voices: dict[str, str] = {"en": "en_US-lessac-medium", "hi": "", "te": ""}
+    voice_input_device: str = ""   # "" = system default; or a device number/name
+    voice_output_device: str = ""
+    voice_max_record_s: int = Field(60, ge=5, le=300)
+    voice_max_spoken_chars: int = Field(700, ge=100, description="longer replies are cut when spoken")
+
     # --- Logging ---
     log_level: str = "INFO"
 
@@ -86,6 +99,14 @@ class Settings(BaseSettings):
     @property
     def documents_dir(self) -> Path:
         return self.workspace_dir.expanduser() / self.documents_subdir
+
+    @property
+    def voice_models_dir(self) -> Path:
+        return self.data_dir / "voice_models"
+
+    @property
+    def piper_voices_dir(self) -> Path:
+        return self.voice_models_dir / "piper"
 
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)

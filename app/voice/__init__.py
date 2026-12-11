@@ -1,0 +1,5 @@
+"""Voice (Stage 7): speech in (faster-whisper) and speech out (Piper), both on the CPU."""
+
+
+class VoiceError(Exception):
+    """A voice problem with a message the user can act on (missing model, no microphone...)."""

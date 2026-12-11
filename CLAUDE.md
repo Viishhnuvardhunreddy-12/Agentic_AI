@@ -178,6 +178,28 @@ Structured output with Ollama (lessons from Stage 5):
   document format (pdf, word document, excel, ...) -> multi_step. Seen on the laptop: "check
   these models and put the info in the PDF" went to research and nothing was saved.
 
+## Voice (Stage 7, push-to-talk built)
+
+- `app/voice/`: `speech_to_text.py` (faster-whisper, CPU int8, `local_files_only`),
+  `text_to_speech.py` (Piper), `audio_io.py` (sounddevice; needs apt `libportaudio2`),
+  `voice_interface.py` (`VoiceSession`), `download.py` (the only step that downloads:
+  `python -m app.voice.download`, into `data/voice_models/`).
+- Languages: English, Telugu, Hindi (`ASSISTANT_VOICE_LANGUAGES`). Code takes Whisper's language
+  scores and picks the best ALLOWED language (small models mistake Hindi for Urdu, Telugu for
+  Tamil/Kannada), then transcribes with it fixed. `/lang te` pins it.
+- Spoken replies: the voice is chosen by script (Telugu letters, Devanagari, else English).
+  Sources, links, citations and Markdown are not spoken; long replies are cut at a sentence.
+  A missing Telugu/Hindi voice is never used to mangle that script: the English voice says
+  "read it on the screen" instead. Hindi/Telugu voice names are empty by default: the user picks
+  them from `--list` (couldn't be verified from the cloud: Hugging Face is blocked there).
+- Push-to-talk in the terminal only (Enter to start and stop); no global hotkey (would need
+  keyboard access for the whole desktop). The mic is open only while recording; audio stays in
+  memory, never on disk. Audit `voice_input` logs seconds, language and length, not the words.
+- Approvals stay typed y/n, never spoken: a misheard "yes" must not change files. In voice mode
+  the assistant says "I need your approval..." and the CLI shows replies before the approval box.
+- Check without the chat: `python -m benchmarks.voice_check` (devices, level, language scores,
+  real-time factor, peak memory). Hands-free (VAD, `silero-vad`) comes after push-to-talk works.
+
 ## Directory layout (grows stage by stage)
 
 ```
@@ -211,7 +233,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 4 | File tools and security layer (permissions, approvals, audit) | done (file agent eval 12/12) |
 | 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | done (document eval 11/11, 8/9) |
 | 6 | SearXNG (Docker) and research subgraph | done (research eval live 3/3, fixed 2/3; multi-step and document updates checked on the laptop) |
-| 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | next (inspecting audio first) |
+| 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | in progress (push-to-talk built; laptop check next) |
 | 8 | FastAPI web UI: chat, approvals, history, logs | |
 | 9 | Docker Compose: app and SearXNG; Ollama stays on the host | |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |

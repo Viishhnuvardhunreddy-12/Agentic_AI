@@ -16,7 +16,7 @@ what, where each message travels, what is stored where, and what happens when so
 
 ## Contents
 
-- **Part A: What exists today (Stages 3–6)**
+- **Part A: What exists today (Stages 3–7)**
   - [A1. The big picture](#a1-the-big-picture)
   - [A2. Startup: what happens when you run `python -m app.main`](#a2-startup)
   - [A3. One message, end to end (sequence diagram)](#a3-one-message-end-to-end)
@@ -35,6 +35,7 @@ what, where each message travels, what is stored where, and what happens when so
   - [A16. Document agent (Stage 5): read and write PDF, DOCX, MD, TXT, XLSX](#a16-document-agent)
   - [A17. Research agent (Stage 6): SearXNG, safe page fetching, citations](#a17-research-agent)
   - [A18. Multi-step agent (Stage 6): research, then save as a document](#a18-multi-step-agent)
+  - [A19. Voice (Stage 7): push-to-talk, speech in and out](#a19-voice)
 - **Part B: What is planned (🔮 Stages 6–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
   - [B2. File agent flow with approval (now built, see A15)](#b2-file-agent-flow-with-approval)
@@ -49,7 +50,7 @@ what, where each message travels, what is stored where, and what happens when so
 
 ---
 
-# Part A: What exists today (Stages 3–6)
+# Part A: What exists today (Stages 3–7)
 
 ## A1. The big picture
 
@@ -995,6 +996,33 @@ flowchart TD
 - Audit event: `multi_step_plan` (steps, format).
 
 
+## A19. Voice
+
+Voice is a layer around the CLI, not a graph node: a spoken request becomes the same
+`HumanMessage` a typed one would, and goes through the same router, agents and approvals.
+
+```mermaid
+flowchart TD
+    E["Enter on an empty line"] --> R["AudioIO: mic open until Enter<br/>(in memory, 16 kHz mono)"]
+    R --> L["Whisper language scores<br/>→ best of English / Telugu / Hindi"]
+    L --> W["faster-whisper (CPU, int8)<br/>text in that language"]
+    W --> G["same graph as typing"]
+    G --> P["each reply printed"]
+    P --> S["speakable(): no sources, links,<br/>citations or Markdown; long → cut"]
+    S --> V["Piper voice chosen by script<br/>(Telugu / Devanagari / English)"]
+    V --> O["speaker (Ctrl+C stops it)"]
+    G -.->|"approval needed"| A["spoken notice; answer typed y/n"]
+```
+
+| Part | Runs on | Loaded | Notes |
+|---|---|---|---|
+| faster-whisper `small` | CPU, int8, 6 threads | when voice starts, stays loaded | `local_files_only`: never downloads during use |
+| Piper voice | CPU (ONNX) | on first use per language | missing Telugu/Hindi voice: the English voice says "read it on the screen" |
+| sounddevice | PortAudio via PipeWire | when voice starts | default device unless `ASSISTANT_VOICE_INPUT_DEVICE` is set |
+
+Privacy: the microphone is open only between the two Enter presses; audio is never written to
+disk; the audit event `voice_input` has seconds, language, length and timing, not the words.
+
 ---
 
 # Part B: What is planned (🔮 Stages 6–10)
@@ -1137,7 +1165,7 @@ flowchart LR
     MIC -.->|you speak while it talks| STOP[stop playback<br/>= interrupt]
 ```
 
-Version 1 is push-to-talk. Interrupting while it talks comes later, tested with headphones
+Version 1 is push-to-talk (built, see [A19](#a19-voice)). Hands-free with silero-vad and interrupting while it talks come later, tested with headphones
 first, because laptop speakers feed back into the microphone.
 
 ## B7. Web UI flow

@@ -23,3 +23,20 @@ search:
 outgoing:
   request_timeout: 4.0    # seconds per search engine
   max_request_timeout: 8.0
+
+# Web engines. SearXNG's defaults turn on only two real web search engines (DuckDuckGo and
+# Google CSE) plus Wikipedia/Wikidata title lookups. Seen on the laptop: when DuckDuckGo and
+# Google CSE stopped answering (rate limit / CAPTCHA), "Nipha virus" found nothing at all.
+# More engines = a search still works when one of them blocks us for a while. They are all
+# free (no API keys). If an engine shows a CAPTCHA, SearXNG pauses it; we never bypass that.
+engines:
+  - name: bing
+    disabled: false
+  - name: brave
+    disabled: false
+  - name: google
+    disabled: false
+  - name: yahoo
+    disabled: false
+  - name: qwant
+    disabled: false

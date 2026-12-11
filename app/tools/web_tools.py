@@ -95,7 +95,8 @@ class SearxClient:
             raise WebError("Web search returned something that isn't JSON. Is format json enabled?") from exc
         # engines that timed out or were blocked, e.g. [["google", "timeout"]]: an empty result
         # then means "try again", not "nothing exists"
-        self.unresponsive = [str(e[0]) for e in data.get("unresponsive_engines") or [] if e]
+        self.unresponsive = [f"{e[0]}: {e[1]}" if len(e) > 1 and e[1] else str(e[0])
+                             for e in data.get("unresponsive_engines") or [] if e]
         if self.unresponsive:
             log.info("Search engines that didn't respond: %s", data.get("unresponsive_engines"))
         out, seen = [], set()

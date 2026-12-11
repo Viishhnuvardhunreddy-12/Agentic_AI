@@ -163,6 +163,12 @@ Structured output with Ollama (lessons from Stage 5):
 
 - SearXNG runs in Docker from `deploy/searxng/` on 127.0.0.1:8888 only; secret key in the
   git-ignored `deploy/searxng/.env`; JSON format enabled; capabilities dropped.
+  Engines: SearXNG's current defaults enable only DuckDuckGo and Google CSE as web engines
+  (plus Wikipedia/Wikidata, which now refuse to load without `general.contact_url`; left unset
+  so no contact address goes out). Seen on the laptop: both were blocked (CAPTCHA/suspended)
+  and "Nipha virus" found nothing. `config/settings.yml` also enables bing, brave, google,
+  yahoo and qwant (checked with SearXNG's own settings loader: all load). The reply names
+  engines that didn't answer, with SearXNG's reason.
 - `app/tools/web_tools.py` (no model): `SearxClient` (local only, no proxy) and `SafeFetcher`:
   http/https on ports 80/443 only, host must resolve to public addresses (blocks loopback, LAN,
   link-local/cloud metadata), every redirect re-checked, robots.txt respected, honest user agent,

@@ -130,3 +130,25 @@ def test_page_date_comes_from_the_header():
             f'</script></head><body><article>{body}</article><footer><li id="footer-info-lastmod"> This page '
             'was last edited on 10 December 2026, at 08:12 (UTC).</li></footer></body></html>')
     assert extract_main_text(wiki, "https://en.wikipedia.org/wiki/X")[2:] == ("2005-06-26", "2026-12-10")
+
+
+def test_searx_client_remembers_engines_that_did_not_answer():
+    # seen on the laptop: DuckDuckGo and Google CSE blocked, so "Nipha virus" found nothing
+    def handler(request):
+        return httpx.Response(200, json={"results": [], "unresponsive_engines": [
+            ["duckduckgo", "CAPTCHA"], ["google cse", "Suspended: access denied"], ["qwant", ""]]})
+
+    client = SearxClient("http://127.0.0.1:8888", transport=httpx.MockTransport(handler))
+    assert client.search("Nipha virus") == []
+    assert client.unresponsive == ["duckduckgo: CAPTCHA", "google cse: Suspended: access denied", "qwant"]
+
+
+def test_searxng_settings_enable_several_web_engines():
+    import yaml
+    from pathlib import Path
+
+    settings = yaml.safe_load((Path(__file__).parents[1] / "deploy/searxng/config/settings.yml").read_text())
+    enabled = {e["name"] for e in settings["engines"] if e.get("disabled") is False}
+    assert {"bing", "brave", "google", "yahoo", "qwant"} <= enabled
+    assert settings["server"]["limiter"] is False and "json" in settings["search"]["formats"]
+    assert "secret_key" not in settings.get("server", {})        # the secret stays in .env

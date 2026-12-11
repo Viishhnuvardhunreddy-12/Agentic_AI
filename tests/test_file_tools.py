@@ -185,3 +185,11 @@ def test_move_matching_destination_must_be_allowed(ft):
     tools, _ = ft
     with pytest.raises(PermissionDenied):
         tools.plan_move_matching("Downloads", "pdf", "/etc/stolen")
+
+
+def test_create_title_names_the_new_folder_not_the_existing_base(ft):
+    # Seen on the laptop: "Done: Create ~/assistant_workspace" when only gen_ai was created.
+    tools, home = ft
+    plan = tools.plan_create_folders("/assistant_workspace", ["gen_ai"])
+    assert [o.dst for o in plan.operations] == [str(home / "assistant_workspace" / "gen_ai")]
+    assert plan.title.startswith("Create ") and plan.title.endswith("assistant_workspace/gen_ai")

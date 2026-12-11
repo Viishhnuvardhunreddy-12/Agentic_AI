@@ -78,3 +78,23 @@ def test_empty_path_rejected(env):
     _, g = env
     with pytest.raises(PermissionDenied):
         g.resolve("  ")
+
+
+@pytest.mark.parametrize("raw, where", [
+    # seen on the laptop: the user writes folder names with a slash
+    ("/Downloads", "Downloads"),
+    ("/Downloads/a.pdf", "Downloads/a.pdf"),
+    ("/assistant_workspace/gen_ai", "assistant_workspace/gen_ai"),
+    ("/gen_ai", "assistant_workspace/gen_ai"),
+])
+def test_slash_folder_names_mean_the_folder(env, raw, where):
+    home, g = env
+    assert g.resolve(raw) == home / where
+
+
+@pytest.mark.parametrize("raw", ["/etc/passwd", "/tmp/x", "/usr", "/.ssh/id_rsa", "/../etc/passwd",
+                                 "/Downloads/../../Private/diary.txt"])
+def test_real_system_paths_are_still_refused(env, raw):
+    _, g = env
+    with pytest.raises(PermissionDenied):
+        g.resolve(raw)

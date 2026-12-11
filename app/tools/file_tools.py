@@ -258,6 +258,9 @@ class FileTools:
             plan.operations.append(Operation(kind, str(p)))
         if not plan.operations:
             plan.notes.append("Everything already exists. Nothing to do.")
+        else:  # name what is created, not the base folder that may already exist
+            made = [self.guard.display(Path(o.dst)) for o in plan.operations]
+            plan.title = "Create " + ", ".join(made[:3]) + (f" and {len(made) - 3} more" if len(made) > 3 else "")
         return plan
 
     def _check_source(self, raw: str) -> Path:

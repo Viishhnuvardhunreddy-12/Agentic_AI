@@ -103,6 +103,12 @@ Structured output with Ollama (lessons from Stage 5):
 - Roots: `~/assistant_workspace` (own folder) plus `~/Downloads` and `~/Documents`
   (`ASSISTANT_EXTRA_ROOTS`). The whole home folder or `/` is refused as a root.
 - `PathGuard.resolve()` is the only way a path from the model becomes a real path.
+  The user writes folder names with a slash ("/Downloads", "/gen_ai"); an absolute path whose
+  top-level folder doesn't exist on the computer is read as if the slash weren't there (seen on
+  the laptop: "move it to /Downloads" was refused). Real system paths (/etc, /tmp, /home/...)
+  exist, so they stay absolute and are refused as before.
+- A create plan's title names what is created ("Create ~/assistant_workspace/gen_ai"), not the
+  base folder (it said "Create ~/assistant_workspace" although that already existed).
 - The file agent is three nodes: `file_plan` (all model calls: a tool loop of at most 4 rounds,
   read results fed back, stops once a move/rename/organize/trash is planned or the model says DONE) → `file_approval`
   (`interrupt()`, no model call) → `file_execute`. Never put a model call in the approval or

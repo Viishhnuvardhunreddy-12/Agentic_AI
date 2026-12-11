@@ -6,6 +6,10 @@ Rules (deterministic; the LLM cannot change them):
   * the assistant's own trash folder is reachable only through the guard's trash API
   * relative paths from the model resolve against the workspace, except that a leading
     root name such as "Downloads" or "Documents" maps to that allowed root
+  * people write folder names with a slash ("/Downloads", "/gen_ai"). An absolute path whose
+    top-level folder does not exist on this computer is read the same way as without the
+    slash. Real system paths ("/etc", "/home/...") exist, so they stay absolute and are refused
+    as before; the mapped path still has to pass every check below.
 """
 
 from __future__ import annotations
@@ -46,7 +50,10 @@ class PathGuard:
             raise PermissionDenied("Invalid path.")
         p = Path(os.path.expanduser(text))
         if p.is_absolute():
-            return p
+            parts = p.parts
+            if len(parts) < 2 or Path(p.anchor, parts[1]).exists():
+                return p
+            p = Path(*parts[1:])  # "/Downloads/x" -> "Downloads/x" (no such top-level folder)
         first, *rest = p.parts
         for root in self.roots:
             if first.lower() == root.name.lower():

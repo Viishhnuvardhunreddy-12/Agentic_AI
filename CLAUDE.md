@@ -72,7 +72,8 @@ START → supervisor (structured-JSON router, no tools)
           ├─ files       → file subgraph:     plan → validate → APPROVAL → execute → log
           ├─ research    → research subgraph: search → fetch → extract → cite (untrusted)
           ├─ document    → document subgraph: read | write → render | update → APPROVAL → replace
-          └─ multi_step  → research, then document (code picks the steps)
+          ├─ multi_step  → research, then document (code picks the steps)
+          └─ clock       → time/date from the laptop clock (chosen by code, before the router)
         → respond → END
 State: SQLite checkpointer (threads). Long-term memory: SQLite store.
 ```
@@ -217,6 +218,22 @@ Structured output with Ollama (lessons from Stage 5):
   the assistant says "I need your approval..." and the CLI shows replies before the approval box.
 - Check without the chat: `python -m benchmarks.voice_check` (devices, level, language scores,
   real-time factor, peak memory). Hands-free (VAD, `silero-vad`) comes after push-to-talk works.
+
+## Time and date (clock)
+
+- Seen on the laptop: the 4B model said the date was "after 2024", and "what is the time right
+  now" went to web research, which listed other cities' times. Code now handles it:
+- `app/tools/clock.py` (no model, no internet): `parse_clock_question` spots time/date questions in
+  English, Hindi and Telugu (English only when the rest of the sentence is "now", "today" or a
+  place, so "what is the time complexity of..." is not one). Places map to IANA time zones
+  (Ubuntu's tz database plus an alias table: Indian cities, countries, Hindi/Telugu names with
+  fuzzy matching for misheard words; typed English names must match exactly). Countries with
+  several zones (USA, Canada, Australia) list the main ones. Answers come in the user's language.
+- `app/agents/clock_agent.py`: the supervisor wrapper asks it FIRST; a clock question never
+  reaches the router model (instant, always right). A place the database doesn't know goes to
+  research. Audit event `clock`.
+- `now_line()` puts the laptop's date and time in the chat, document-writing and research
+  prompts, so no answer assumes an old year. Chat replies (and spoken text) lose emojis.
 
 ## Directory layout (grows stage by stage)
 

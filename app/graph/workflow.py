@@ -28,6 +28,7 @@ from app.graph.routing import route_after_supervisor, upgrade_route
 from app.graph.state import INTENTS, AssistantState
 
 if TYPE_CHECKING:
+    from app.agents.clock_agent import ClockAgent
     from app.agents.document_agent import DocumentAgent
     from app.agents.file_agent import FileAgent
     from app.agents.multi_step_agent import MultiStepAgent
@@ -43,6 +44,7 @@ def build_graph(
     document_agent: "DocumentAgent | None" = None,
     research_agent: "ResearchAgent | None" = None,
     multi_step_agent: "MultiStepAgent | None" = None,
+    clock_agent: "ClockAgent | None" = None,
     max_history_messages: int = 20,
     router_context_messages: int = 4,
 ) -> CompiledStateGraph:
@@ -51,15 +53,18 @@ def build_graph(
         router,
         max_history_messages=max_history_messages,
         router_context_messages=router_context_messages,
-    )
+    )  # the chat node reads the laptop clock itself (app.tools.clock.now_line)
 
-    if multi_step_agent is not None:
-        routed = nodes["supervisor"]
+    model_router = nodes["supervisor"]
 
-        def supervisor(state: AssistantState) -> dict:
-            return upgrade_route(routed(state), state)
+    def supervisor(state: AssistantState) -> dict:
+        # code decides first where it can: time/date questions never reach the router model
+        decided = clock_agent.route(state) if clock_agent is not None else None
+        if decided is None:
+            decided = model_router(state)
+        return upgrade_route(decided, state) if multi_step_agent is not None else decided
 
-        nodes["supervisor"] = supervisor
+    nodes["supervisor"] = supervisor
 
     graph = StateGraph(AssistantState)
     for name, fn in nodes.items():
@@ -73,7 +78,11 @@ def build_graph(
             fn = multi_step_agent.node
         graph.add_node(name, fn)
 
-    destinations = {intent: intent for intent in INTENTS}
+    destinations: dict[str, str] = {intent: intent for intent in INTENTS}
+    if clock_agent is not None:
+        graph.add_node("clock", clock_agent.node)
+        graph.add_edge("clock", END)
+        destinations["clock"] = "clock"
     if file_agent is not None:
         graph.add_node("file_plan", file_agent.plan_node)
         graph.add_node("file_approval", file_agent.approval_node)
@@ -107,7 +116,12 @@ def build_graph(
         graph.add_edge("doc_execute", END)
 
     graph.add_edge(START, "supervisor")
-    graph.add_conditional_edges("supervisor", route_after_supervisor, destinations)
+    def route(state: AssistantState) -> str:
+        if state.get("intent") == "clock" and "clock" in destinations:
+            return "clock"
+        return route_after_supervisor(state)
+
+    graph.add_conditional_edges("supervisor", route, destinations)
     for intent in INTENTS:
         if destinations[intent] == intent and intent not in conditional:
             graph.add_edge(intent, END)

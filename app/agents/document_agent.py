@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.security.injection import clean_untrusted
 from app.security.permissions import PermissionDenied
+from app.tools.clock import now_line
 from app.tools.document_tools import READABLE, WRITABLE, DocumentError, DocumentTools, first_table
 from app.tools.file_tools import _human_size
 
@@ -429,7 +430,7 @@ class DocumentAgent:
             return self._write_table_from_model(req, recent, **common)
         else:
             md = _clean_markdown(self.write_text([
-                SystemMessage(WRITE_PROMPT), *recent[:-1],
+                SystemMessage(f"{WRITE_PROMPT}\n{now_line()}"), *recent[:-1],
                 HumanMessage(self._brief(req, recent)),
             ]))
             path = self.tools.write_markdown_doc(fmt, md, **common)
@@ -440,7 +441,7 @@ class DocumentAgent:
         target = requested_row_count(str(recent[-1].content) if recent else "")
         first = target if target is None else min(target, 10)
         ask = brief if first is None else f"{brief}\nWrite exactly {first} rows now (more follow later)."
-        table = self.write_table([SystemMessage(TABLE_PROMPT), *recent[:-1], HumanMessage(ask)])
+        table = self.write_table([SystemMessage(f"{TABLE_PROMPT}\n{now_line()}"), *recent[:-1], HumanMessage(ask)])
         columns, rows = table.columns, [r for r in table.rows if len(r) == len(table.columns)]
 
         if target and columns:
@@ -451,7 +452,7 @@ class DocumentAgent:
             while len(rows) < target and stalls < 2:
                 want = min(batch, target - len(rows))
                 sample = "\n".join(" | ".join(r) for r in rows[-5:])
-                more = self.write_table([SystemMessage(TABLE_PROMPT), HumanMessage(
+                more = self.write_table([SystemMessage(f"{TABLE_PROMPT}\n{now_line()}"), HumanMessage(
                     f"{brief}\nColumns: {json.dumps(columns)}\n"
                     f"{len(rows)} rows are done; the last ones were:\n{sample}\n"
                     f"Write the next {want} rows, all different from earlier ones. "
@@ -496,7 +497,7 @@ class DocumentAgent:
                     f"({len(existing):,} characters, limit {self.max_edit_chars:,}). "
                     "I can add new information to it instead.")
             new_md = _clean_markdown(self.write_text([
-                SystemMessage(EDIT_PROMPT),
+                SystemMessage(f"{EDIT_PROMPT}\n{now_line()}"),
                 HumanMessage(f"<document>\n{existing}\n</document>\n\nRequest: {asked}\n\n"
                              "Apply the request to the document above and output the whole "
                              "updated document."),

@@ -88,6 +88,8 @@ Type these at the `you>` prompt.
 | `Write a one-page trip plan as a Word document` | Creates a new DOCX in `generated_documents/`. |
 | `Make an Excel sheet with 50 rows of dummy names and cities` | Creates an XLSX (made-up data only when you ask for dummy data). |
 | `Put that into a PDF` | Saves the assistant's previous answer as a new PDF. |
+| `What is the time right now?` / `What's the date today?` | Answered instantly from the laptop clock (also in Hindi and Telugu). |
+| `What time is it in Tokyo?` | Uses the time-zone database (offline, exact); unknown places are searched on the web. |
 | `What is the latest LTS release of Ubuntu?` | Searches the web and answers with numbered sources. |
 | `Find the latest Google AI model and put it in a PDF` | Researches, then saves the cited answer as a PDF (two replies). |
 | `Add this to the above created PDF` | Updates that PDF after you approve; the old version goes to the trash. |

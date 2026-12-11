@@ -48,6 +48,7 @@ def speakable(text: str, max_chars: int = 700, language: str = "en") -> str:
     text = re.sub(r"^\s*#+\s*", "", text, flags=re.M)               # headings
     text = re.sub(r"^\s*[-*•]\s+", "", text, flags=re.M)            # bullets
     text = re.sub(r"[*_`|]+", " ", text)
+    text = re.sub("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]", "", text)  # emojis
     text = re.sub(r"\s+", " ", text).strip()
     if len(text) <= max_chars:
         return text

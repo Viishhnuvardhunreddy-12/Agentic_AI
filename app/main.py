@@ -19,6 +19,7 @@ from collections.abc import Callable
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
 
+from app.agents.clock_agent import ClockAgent
 from app.agents.document_agent import (
     DocumentAgent,
     make_llm_parser,
@@ -257,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
             document_agent=document_agent,
             research_agent=research_agent,
             multi_step_agent=MultiStepAgent(research_agent, document_agent, audit),
+            clock_agent=ClockAgent(audit),
             max_history_messages=settings.max_history_messages,
             router_context_messages=settings.router_context_messages,
         )

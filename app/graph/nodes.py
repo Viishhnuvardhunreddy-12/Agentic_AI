@@ -7,6 +7,7 @@ can pass fake models and run without Ollama.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -14,6 +15,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 
 from app.graph.routing import ROUTER_PROMPT, RouteDecision
+from app.tools.clock import Now, laptop_now, now_line
 from app.graph.state import AssistantState
 
 log = logging.getLogger(__name__)
@@ -40,6 +42,15 @@ STUB_REPLIES: dict[str, str] = {
 
 
 _STUB_TEXTS = frozenset(STUB_REPLIES.values())
+
+# Pictographs and symbols the prompt forbids but the model still adds ("😊"); they are also
+# read out oddly by the voice. Letters of every script, digits and punctuation are kept.
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]")
+
+
+def strip_emoji(text: str) -> str:
+    cleaned = _EMOJI.sub("", text)
+    return re.sub(r"[ \t]+\n", "\n", re.sub(r" {2,}", " ", cleaned)).strip()
 
 
 def format_for_router(messages: Sequence[AnyMessage]) -> str:
@@ -86,6 +97,7 @@ def build_nodes(
     *,
     max_history_messages: int = 20,
     router_context_messages: int = 4,
+    now: Now = laptop_now,
 ) -> dict[str, Callable[[AssistantState], dict[str, Any]]]:
     """Return the node functions keyed by node name."""
 
@@ -103,7 +115,10 @@ def build_nodes(
     def chat(state: AssistantState) -> dict[str, Any]:
         history = state["messages"][-max_history_messages:]
         try:
-            reply = chat_model.invoke([SystemMessage(CHAT_SYSTEM_PROMPT), *history])
+            # the model's own idea of "now" is its training date (it said "after 2024"):
+            # give it the laptop's date and time on every call
+            reply = chat_model.invoke([SystemMessage(f"{CHAT_SYSTEM_PROMPT}\n{now_line(now)}"), *history])
+            reply = AIMessage(strip_emoji(str(reply.content)))
         except Exception as exc:
             log.error("Chat model failed: %s", exc)
             reply = AIMessage(

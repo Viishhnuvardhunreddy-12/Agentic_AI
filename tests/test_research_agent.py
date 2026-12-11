@@ -8,7 +8,8 @@ from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
-from app.agents.research_agent import ResearchAgent, SearchQuery, check_citations, pick_results
+from app.agents.research_agent import (ResearchAgent, SearchQuery, check_citations, claimed_dates,
+                                      dates_in, drop_unsupported_dates, pick_results)
 from app.graph.routing import RouteDecision
 from app.graph.workflow import build_graph
 from app.security.audit import AuditLog
@@ -133,3 +134,45 @@ def test_answer_without_citations_is_flagged(tmp_path):
 def test_helpers():
     assert check_citations("a [1] b [3][2] c [7]", 3) == ("a [1] b [3][2] c ", [1, 2, 3])
     assert [r.url for r in pick_results(RESULTS, 2)] == ["https://a.org/solar", "https://b.com/cost"]
+
+
+def test_dates_found_in_sources():
+    known = dates_in("Founded 5 April 1993. Released on April 25, 2024 and 2025-03-11. In June 2022 too.")
+    assert {(1993, 4, 5), (2024, 4, 25), (2025, 3, 11), (2022, 6), (2025, 3), (1993,)} <= known
+    assert claimed_dates("He resigned on 8 Dec. 2026 and came back in March 2027.") == {(2026, 12, 8), (2027, 3)}
+    assert claimed_dates("It costs 2050 rupees and 1999 dollars.") == set()     # amounts, not years
+    assert claimed_dates("It started in 2019.") == {(2019,)}
+
+
+def test_sentences_with_made_up_dates_are_dropped():
+    # Seen on the laptop: the model put today's date (from the prompt) on an old event.
+    answer = ("Jensen Huang is the CEO of NVIDIA [1]. The board reinstated him on 11 December 2026 [1]. "
+              "He has led it since 1993 [2].")
+    text, dropped = drop_unsupported_dates(answer, dates_in("Huang co-founded Nvidia in 1993."))
+    assert text == "Jensen Huang is the CEO of NVIDIA [1]. He has led it since 1993 [2]."
+    assert dropped == ["The board reinstated him on 11 December 2026 [1]."]
+    assert drop_unsupported_dates("Out on 11 December 2026.", dates_in("published 2026-12-11")) == \
+        ("Out on 11 December 2026.", [])
+
+
+def test_research_reply_drops_unsupported_date_and_shows_page_date(tmp_path):
+    results = [SearchResult("Nvidia CEO", "https://a.org/ceo", "Jensen Huang has been CEO since 1993.",
+                            published="2025-06-02T00:00:00")]
+    answer = Recorder("Jensen Huang is the CEO [1]. He returned on 10 December 2026 [1].")
+    graph, audit = make(tmp_path, FakeSearch(results), FakeFetcher({}),
+                        Recorder(SearchQuery(query="nvidia ceo")), answer)
+    reply = ask(graph, "who is the CEO of NVIDIA, i think it changed?")
+    assert reply.startswith("Jensen Huang is the CEO [1].\n\nSources:")
+    assert "10 December 2026" not in reply.split("Sources:")[0]
+    assert "[1] Nvidia CEO (2 June 2025) - https://a.org/ceo" in reply
+    assert "may have been made up" in reply
+    assert "unsupported_removed" in [e["event"] for e in audit.tail(10)]
+    system = answer.seen[0][0].content
+    assert "never as the date of something" in system and "guesses" in system
+
+
+def test_answer_with_only_unsupported_dates_says_so(tmp_path):
+    results = [SearchResult("Nvidia", "https://a.org/n", "Nvidia makes GPUs.")]
+    graph, _ = make(tmp_path, FakeSearch(results), FakeFetcher({}), Recorder(SearchQuery(query="q")),
+                    Recorder("A new CEO started on 9 December 2026 [1]."))
+    assert ask(graph, "did the nvidia CEO change?").startswith("The pages I found don't give a clear answer")

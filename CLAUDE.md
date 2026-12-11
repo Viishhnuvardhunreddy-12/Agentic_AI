@@ -166,7 +166,17 @@ Structured output with Ollama (lessons from Stage 5):
 - `app/agents/research_agent.py`: one node, two model calls (search query as strict JSON with a
   60-token cap, falls back to the user's words; then the answer). Top 4 results, one per site,
   2500 characters each, `clean_untrusted` on every page, sources inside `<source id=n>` tags.
-  Code removes citations to sources that don't exist and appends the source list with URLs.
+  Code removes citations to sources that don't exist and appends the source list with URLs
+  (and the page date when SearXNG gives one).
+- Date check (`drop_unsupported_dates`): seen on the laptop, "who is the CEO of NVIDIA, I think it
+  changed" got an answer that put today's date (from the prompt) on an event and said "resigned
+  8 December ... reinstated 11 days later on 11 December". Code now drops every answer sentence
+  whose date (full date, month + year, or "in 2025") appears in no source, audits
+  `unsupported_removed` and tells the user. The prompt says dates and numbers must be copied from
+  the sources, today's date is only for judging what is newest, and the user's guesses are not
+  facts. Limits: English month names only; a false claim that IS in a page (vandalised wiki,
+  fake site) still gets through; the citations are the user's check. `--debug` logs the source
+  text the model saw, so a wrong answer can be traced to the page or to the model.
   No file access at all: to save research, the user says "put that into a PDF" (document agent).
 - Eval: `benchmarks/research_eval.py` (fixed pages with planted injections + live questions).
 - `app/agents/multi_step_agent.py`: "find X and put it in a PDF". The document parser runs first;

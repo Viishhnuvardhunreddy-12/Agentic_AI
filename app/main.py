@@ -204,11 +204,12 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
 def build_voice(settings: Settings, audit: AuditLog, thread_id: Callable[[], str]):
     """Create the voice session (imports the audio libraries only when voice is used)."""
     from app.voice.audio_io import AudioIO
-    from app.voice.speech_to_text import SpeechToText, whisper_model_dir
+    from app.voice.speech_to_text import SpeechToText
     from app.voice.text_to_speech import TextToSpeech
     from app.voice.voice_interface import VoiceSession
 
-    stt = SpeechToText(whisper_model_dir(settings.voice_models_dir, settings.voice_stt_model),
+    stt = SpeechToText(settings.voice_models_dir, default=settings.voice_stt_model,
+                       per_language=settings.voice_stt_models,
                        languages=settings.voice_languages, language=settings.voice_language,
                        threads=settings.voice_stt_threads, retry_temperatures=settings.voice_stt_retry)
     stt.model()  # load now (a few seconds) so the first question isn't slow; fails early if missing

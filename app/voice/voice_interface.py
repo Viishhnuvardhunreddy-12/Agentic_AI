@@ -54,4 +54,5 @@ class VoiceSession:
     @staticmethod
     def describe(t: Transcript) -> str:
         name = LANGUAGE_NAMES.get(t.language, t.language or "?")
-        return f"{name}, {t.audio_s:.1f} s of audio, understood in {t.took_s:.1f} s"
+        model = f" by Whisper {t.model}" if t.model else ""
+        return f"{name}, {t.audio_s:.1f} s of audio, understood in {t.took_s:.1f} s{model}"

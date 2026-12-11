@@ -70,7 +70,10 @@ class Settings(BaseSettings):
 
     # --- Voice (Stage 7): runs on the CPU, models downloaded once into data/voice_models ---
     # Whisper size: tiny, base, small (default), medium. Bigger = more accurate and slower.
-    voice_stt_model: str = "small"
+    voice_stt_model: str = "small"  # also picks the language (good at it, and fast)
+    # Languages written by a bigger model (laptop: "small" failed on Telugu, turbo worked).
+    # Remove an entry to use voice_stt_model for that language too.
+    voice_stt_models: dict[str, str] = {"te": "large-v3-turbo", "hi": "large-v3-turbo"}
     voice_stt_threads: int = Field(6, ge=1, le=16, description="CPU threads for speech-to-text")
     voice_stt_retry: bool = False  # Whisper's slow retries at higher temperatures (off: see STT)
     voice_languages: list[str] = ["en", "te", "hi"]  # first one is the fallback

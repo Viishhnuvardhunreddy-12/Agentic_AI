@@ -198,9 +198,18 @@ Structured output with Ollama (lessons from Stage 5):
   Second check: Hindi detected (0.94) and understood roughly (colloquial words wrong);
   Telugu detected (0.92) but 0/2 recognised: once ",-." after 23.5 s of temperature retries,
   once nothing. Fix: one pass at temperature 0 (`ASSISTANT_VOICE_STT_RETRY=false`), text without
-  letters counts as "couldn't make out the words". Next: try `large-v3-turbo` for Telugu
-  (`--whisper large-v3-turbo`); if still poor, a Telugu fine-tuned Whisper converted to CTranslate2.
-  Piper Telugu/Hindi: about 6 s of speech made in 0.7 s.
+  letters counts as "couldn't make out the words". Piper Telugu/Hindi: about 6 s of speech made
+  in 0.7 s.
+  Third check, `large-v3-turbo` (CPU int8, about 2 GB peak, loads in 2 s): with Telugu fixed it
+  wrote recognisable but misspelt Telugu in 5.2-5.6 s ("నమాస్కారం మిరి అలా ఉనారి"); "small" with
+  Telugu fixed looped ("లులులు..."). But turbo's language detection is poor: a Telugu sentence
+  scored Telugu 0.00 (became English text) and detection added about 4 s (9.5 s per sentence).
+- So two sizes work together (`ASSISTANT_VOICE_STT_MODEL=small`, `ASSISTANT_VOICE_STT_MODELS`):
+  "small" detects the language; English is written by small (about 2 s), Telugu and Hindi by
+  large-v3-turbo (about 5 s), loaded on first use. A missing bigger model falls back to small.
+  Repetition loops (compression ratio > 2.4, Whisper's own test) count as "couldn't make out".
+  Still to try if Telugu stays weak: a Telugu fine-tuned Whisper converted to CTranslate2
+  (needs a one-time transformers/torch install for the conversion).
 - Push-to-talk in the terminal only (Enter to start and stop); no global hotkey (would need
   keyboard access for the whole desktop). The mic is open only while recording; audio stays in
   memory, never on disk. Audit `voice_input` logs seconds, language and length, not the words.

@@ -45,11 +45,16 @@ def main(argv: list[str] | None = None) -> int:
     from faster_whisper import download_model
     from piper_tts.download_voices import download_voice
 
-    size = args.whisper or s.voice_stt_model
-    target = whisper_model_dir(s.voice_models_dir, size)
-    print(f"Speech-to-text: Whisper '{size}' -> {target}")
-    download_model(size, output_dir=str(target))
-    print("  ok")
+    sizes = [args.whisper] if args.whisper else list(dict.fromkeys([s.voice_stt_model,
+                                                                      *s.voice_stt_models.values()]))
+    for size in sizes:
+        target = whisper_model_dir(s.voice_models_dir, size)
+        if (target / "model.bin").is_file():
+            print(f"Speech-to-text: Whisper '{size}' already downloaded")
+            continue
+        print(f"Speech-to-text: Whisper '{size}' -> {target}")
+        download_model(size, output_dir=str(target))
+        print("  ok")
 
     s.piper_voices_dir.mkdir(parents=True, exist_ok=True)
     available = {n for names in list_voices(langs).values() for n in names}

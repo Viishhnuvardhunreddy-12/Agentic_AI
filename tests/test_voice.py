@@ -32,12 +32,17 @@ class FakeWhisper:
         return iter([SimpleNamespace(text=f" {self.text} ")]), None
 
 
+def add_model(models_dir, size):
+    d = models_dir / f"whisper-{size}"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "model.bin").write_bytes(b"x")
+
+
 @pytest.fixture
 def model_dir(tmp_path):
-    d = tmp_path / "whisper-small"
-    d.mkdir()
-    (d / "model.bin").write_bytes(b"x")
-    return d
+    """The voice models folder with only Whisper "small" downloaded."""
+    add_model(tmp_path / "models", "small")
+    return tmp_path / "models"
 
 
 def stt_with(model_dir, fake, **kw):
@@ -168,3 +173,44 @@ def test_one_pass_at_temperature_zero_by_default(model_dir):
     fake2 = FakeWhisper([("en", 0.9)])
     stt_with(model_dir, fake2, retry_temperatures=True).transcribe(speech())
     assert fake2.calls[0]["temperature"] == [0.0, 0.2, 0.4]
+
+
+class Named(FakeWhisper):
+    def __init__(self, name, scores, text):
+        super().__init__(scores, text)
+        self.name = name
+
+
+def test_small_detects_and_turbo_writes_telugu(model_dir):
+    add_model(model_dir, "large-v3-turbo")
+    small = Named("small", [("te", 0.92), ("en", 0.01)], ",-.")
+    turbo = Named("turbo", [("en", 0.36)], "నమస్కారం మీరు ఎలా ఉన్నారు")
+    loaded = []
+
+    def loader(path, _threads):
+        loaded.append(path.name)
+        return turbo if "turbo" in path.name else small
+
+    stt = SpeechToText(model_dir, per_language={"te": "large-v3-turbo"}, loader=loader)
+    t = stt.transcribe(speech())
+    assert t.language == "te" and t.text.startswith("నమస్కారం") and t.model == "large-v3-turbo"
+    assert turbo.calls[0]["language"] == "te" and small.calls == []   # small only detected
+    # English stays on small, and turbo is loaded once
+    small.scores, small.text = [("en", 0.8)], "hello"
+    assert stt.transcribe(speech()).model == "small"
+    assert loaded == ["whisper-small", "whisper-large-v3-turbo"]
+
+
+def test_missing_bigger_model_falls_back_to_default(model_dir):
+    fake = FakeWhisper([("hi", 0.9)], "नमस्ते")
+    stt = stt_with(model_dir, fake, per_language={"hi": "large-v3-turbo"})
+    assert stt.transcribe(speech()).model == "small"
+
+
+def test_repetition_loop_is_unclear(model_dir):
+    # "small" on Telugu, seen on the laptop
+    fake = FakeWhisper([("te", 0.9)], "వార్లు" + "లు" * 60)
+    t = stt_with(model_dir, fake).transcribe(speech())
+    assert t.text == "" and t.unclear
+    ok = FakeWhisper([("en", 0.9)], "Is there anything else that you can say to me about optimization theory?")
+    assert stt_with(model_dir, ok).transcribe(speech()).text.startswith("Is there")

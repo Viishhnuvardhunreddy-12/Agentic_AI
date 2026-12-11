@@ -22,7 +22,7 @@ import numpy as np
 
 from app.config import get_settings
 from app.voice import VoiceError
-from app.voice.speech_to_text import LANGUAGE_NAMES, SAMPLE_RATE, SpeechToText, whisper_model_dir
+from app.voice.speech_to_text import LANGUAGE_NAMES, SAMPLE_RATE, SpeechToText
 from app.voice.text_to_speech import TextToSpeech
 
 SAMPLES = {
@@ -79,9 +79,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\nPeak memory: {peak_mb():.0f} MB")
         return 0
 
+    # --model: one size for everything (to compare sizes); else the app's own setup
     size = args.model or s.voice_stt_model
-    print(f"\n=== Speech to text (Whisper '{size}', CPU int8, {s.voice_stt_threads} threads) ===")
-    stt = SpeechToText(whisper_model_dir(s.voice_models_dir, size), languages=s.voice_languages,
+    per_language = {} if args.model else s.voice_stt_models
+    setup = ", ".join(f"{LANGUAGE_NAMES.get(l, l)}: {m}" for l, m in per_language.items())
+    print(f"\n=== Speech to text (Whisper '{size}'{' + ' + setup if setup else ''}, "
+          f"CPU int8, {s.voice_stt_threads} threads) ===")
+    stt = SpeechToText(s.voice_models_dir, default=size, per_language=per_language,
+                       languages=s.voice_languages,
                        language=args.lang or s.voice_language, threads=s.voice_stt_threads,
                        retry_temperatures=s.voice_stt_retry)
     try:
@@ -114,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
         scores = ", ".join(f"{LANGUAGE_NAMES.get(l, l)} {p:.2f}" for l, p in t.scores) or "fixed"
         print(f"  language: {LANGUAGE_NAMES.get(t.language, t.language)} (scores: {scores})")
         print(f"  text: {t.text}")
-        print(f"  took {t.took_s:.1f} s, real-time factor {rtf:.2f}")
+        print(f"  took {t.took_s:.1f} s, real-time factor {rtf:.2f}, written by Whisper {t.model}")
         if not args.skip_voices:
             audio_out, rate, _ = tts.synthesize(t.text)
             io.play(audio_out, rate)

@@ -9,6 +9,10 @@
 # - All Linux capabilities dropped except the three the image needs to switch to its own
 #   unprivileged user; no-new-privileges blocks privilege escalation inside the container.
 # - Logs are size-capped so they can't fill the disk.
+# - The config folder is mounted read-only and FORCE_OWNERSHIP=false stops the image's start-up
+#   script from running "chown -R" on it: SearXNG only reads settings.yml. (Seen on the laptop:
+#   the chown made deploy/searxng/config owned by the container, and "git pull" then failed
+#   with "unable to unlink old 'deploy/searxng/config/settings.yml': Permission denied".)
 services:
   searxng:
     image: docker.io/searxng/searxng:latest
@@ -19,8 +23,10 @@ services:
     env_file: .env                   # SEARXNG_SECRET=... (create it once, see README)
     environment:
       - SEARXNG_BASE_URL=http://127.0.0.1:8888/
+      - FORCE_OWNERSHIP=false        # keep the config files owned by you (see above)
+      - GRANIAN_HOST=0.0.0.0         # IPv4 inside the container (the image's "::" fails without IPv6)
     volumes:
-      - ./config:/etc/searxng:rw
+      - ./config:/etc/searxng:ro     # read-only: the container can't change its own settings
     cap_drop:
       - ALL
     cap_add:

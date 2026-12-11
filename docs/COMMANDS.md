@@ -112,6 +112,7 @@ Run these from `~/Agentic_AI/deploy/searxng`. Docker needs `sudo` on this laptop
 | `sudo docker compose ps` | Shows whether it's running (`Up`) and on `127.0.0.1:8888`. |
 | `sudo docker compose logs --tail 50` | Shows SearXNG's last 50 log lines. |
 | `sudo docker compose restart` | Restarts SearXNG, e.g. after changing `config/settings.yml`. |
+| `sudo docker compose up -d` (again) | After a change to `docker-compose.yml`: recreates the container with the new setup. |
 | `sudo docker compose down` | Stops SearXNG. Web research then fails with a clear message. |
 | `sudo docker compose pull && sudo docker compose up -d` | Updates SearXNG to the newest image and restarts it. |
 | `curl -s 'http://127.0.0.1:8888/search?q=ubuntu&format=json' \| head -c 300` | Test search without the assistant; prints the start of the JSON results. |
@@ -220,6 +221,7 @@ Settings live in `~/Agentic_AI/.env` (private, never committed). `.env.example` 
 | Problem | Command to check | Usual fix |
 |---|---|---|
 | "Is Ollama running?" | `systemctl status ollama` | `sudo systemctl restart ollama` |
+| `git pull`: "unable to unlink old 'deploy/searxng/config/settings.yml': Permission denied" | `ls -l deploy/searxng/config` | `sudo chown -R "$USER:$USER" deploy/searxng/config`, then `git stash`, `git pull`, `git stash drop` |
 | "Web search isn't reachable" | `cd deploy/searxng && sudo docker compose ps` | `sudo docker compose up -d` |
 | "found nothing … didn't respond (duckduckgo: CAPTCHA …)" | The direct search test in section 6 | Wait a while (engines pause after a CAPTCHA), or `sudo docker compose restart` after a settings change. |
 | Very slow answers | `ollama ps`, `free -h` | Close Chrome tabs; check the model is mostly on the GPU. |

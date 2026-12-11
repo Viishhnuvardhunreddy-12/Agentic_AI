@@ -169,6 +169,12 @@ Structured output with Ollama (lessons from Stage 5):
   and "Nipha virus" found nothing. `config/settings.yml` also enables bing, brave, google,
   yahoo and qwant (checked with SearXNG's own settings loader: all load). The reply names
   engines that didn't answer, with SearXNG's reason.
+  The image's entrypoint runs as root and `chown -R`s /etc/searxng on every start: on the laptop
+  this made `deploy/searxng/config` the container's and `git pull` failed ("unable to unlink old
+  settings.yml"). Compose now sets `FORCE_OWNERSHIP=false` and mounts the config `:ro` (SearXNG
+  only reads it), plus `GRANIAN_HOST=0.0.0.0` (the image's "::" fails on hosts without IPv6).
+  Tested with the real image: starts, file ownership unchanged, 7 web engines enabled, the
+  container can't write its config.
 - `app/tools/web_tools.py` (no model): `SearxClient` (local only, no proxy) and `SafeFetcher`:
   http/https on ports 80/443 only, host must resolve to public addresses (blocks loopback, LAN,
   link-local/cloud metadata), every redirect re-checked, robots.txt respected, honest user agent,

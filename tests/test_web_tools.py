@@ -152,3 +152,16 @@ def test_searxng_settings_enable_several_web_engines():
     assert {"bing", "brave", "google", "yahoo", "qwant"} <= enabled
     assert settings["server"]["limiter"] is False and "json" in settings["search"]["formats"]
     assert "secret_key" not in settings.get("server", {})        # the secret stays in .env
+
+
+def test_searxng_container_cannot_take_over_its_config():
+    # seen on the laptop: the image's start-up "chown -R" made the config folder the
+    # container's, and "git pull" failed with "unable to unlink old ... settings.yml"
+    import yaml
+    from pathlib import Path
+
+    compose = yaml.safe_load((Path(__file__).parents[1] / "deploy/searxng/docker-compose.yml").read_text())
+    svc = compose["services"]["searxng"]
+    assert "./config:/etc/searxng:ro" in svc["volumes"]
+    assert "FORCE_OWNERSHIP=false" in svc["environment"]
+    assert svc["ports"] == ["127.0.0.1:8888:8080"]                # still local only

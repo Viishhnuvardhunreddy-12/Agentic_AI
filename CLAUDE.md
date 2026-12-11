@@ -174,7 +174,10 @@ Structured output with Ollama (lessons from Stage 5):
   settings.yml"). Compose now sets `FORCE_OWNERSHIP=false` and mounts the config `:ro` (SearXNG
   only reads it), plus `GRANIAN_HOST=0.0.0.0` (the image's "::" fails on hosts without IPv6).
   Tested with the real image: starts, file ownership unchanged, 7 web engines enabled, the
-  container can't write its config.
+  container can't write its config. Check: `python -m benchmarks.search_check` (waits for
+  /healthz: right after a start SearXNG resets connections for a few seconds, which made a curl
+  test print a JSONDecodeError on the laptop; then lists enabled web engines via /config and
+  runs a test search).
 - `app/tools/web_tools.py` (no model): `SearxClient` (local only, no proxy) and `SafeFetcher`:
   http/https on ports 80/443 only, host must resolve to public addresses (blocks loopback, LAN,
   link-local/cloud metadata), every redirect re-checked, robots.txt respected, honest user agent,

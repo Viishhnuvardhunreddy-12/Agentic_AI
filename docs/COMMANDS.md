@@ -116,7 +116,7 @@ Run these from `~/Agentic_AI/deploy/searxng`. Docker needs `sudo` on this laptop
 | `sudo docker compose down` | Stops SearXNG. Web research then fails with a clear message. |
 | `sudo docker compose pull && sudo docker compose up -d` | Updates SearXNG to the newest image and restarts it. |
 | `curl -s 'http://127.0.0.1:8888/search?q=ubuntu&format=json' \| head -c 300` | Test search without the assistant; prints the start of the JSON results. |
-| `curl -s 'http://127.0.0.1:8888/search?q=Nipah+virus&format=json' \| python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d['results']), 'results; not answering:', d['unresponsive_engines'])"` | Tests a search directly: how many results, and which engines didn't answer (CAPTCHA, timeout). |
+| `python -m benchmarks.search_check` | Waits for SearXNG to start (it needs a few seconds after `up -d`), lists the web engines switched on, runs a test search ("Nipah virus"; give another query in quotes) and names engines that didn't answer and why. |
 | `ss -tlnp \| grep 8888` | Confirms SearXNG listens on `127.0.0.1` only (not reachable from other devices). |
 
 ## 7. Voice
@@ -223,7 +223,7 @@ Settings live in `~/Agentic_AI/.env` (private, never committed). `.env.example` 
 | "Is Ollama running?" | `systemctl status ollama` | `sudo systemctl restart ollama` |
 | `git pull`: "unable to unlink old 'deploy/searxng/config/settings.yml': Permission denied" | `ls -l deploy/searxng/config` | `sudo chown -R "$USER:$USER" deploy/searxng/config`, then `git stash`, `git pull`, `git stash drop` |
 | "Web search isn't reachable" | `cd deploy/searxng && sudo docker compose ps` | `sudo docker compose up -d` |
-| "found nothing … didn't respond (duckduckgo: CAPTCHA …)" | The direct search test in section 6 | Wait a while (engines pause after a CAPTCHA), or `sudo docker compose restart` after a settings change. |
+| "found nothing … didn't respond (duckduckgo: CAPTCHA …)" | `python -m benchmarks.search_check` | Wait a while (engines pause after a CAPTCHA), or `sudo docker compose restart` after a settings change. |
 | Very slow answers | `ollama ps`, `free -h` | Close Chrome tabs; check the model is mostly on the GPU. |
 | "The audio library is missing" | `dpkg -l libportaudio2` | `sudo apt install libportaudio2` |
 | "Model isn't downloaded yet" (voice) | `ls data/voice_models/` | `python -m app.voice.download` |

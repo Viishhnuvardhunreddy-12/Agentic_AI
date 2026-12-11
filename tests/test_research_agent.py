@@ -202,3 +202,50 @@ def test_wiki_page_shows_its_last_update(tmp_path):
     reply = ask(graph, "is he CEO again?")
     assert "[1] Jensen Huang (26 June 2005, updated 10 December 2026) - https://w.org/jh" in reply
     assert 'published="2005-06-26" updated="2026-12-10"' in answer.seen[0][1].content
+
+
+# ---------------------------------------------------------------- laptop run: Nipah virus PDF
+from app.agents.research_agent import claimed_numbers, drop_task_talk, numbers_in, topic_question  # noqa: E402
+
+NIPAH = ("create a folder /reports inside /assistant_workspace and research on Nipha virus and put the info "
+         "in a pdf and save that pdf inside the /reports folder")
+
+
+def test_topic_question_keeps_only_the_research_part():
+    assert topic_question(NIPAH) == "research on Nipha virus"
+    assert topic_question("compare Bihar and Kerala and put it in a PDF") == "compare Bihar and Kerala"
+    assert topic_question("what is a PDF file") == "what is a PDF file"           # the topic IS files
+    assert topic_question("who is the CEO of NVIDIA") == "who is the CEO of NVIDIA"
+
+
+def test_talk_about_files_is_removed():
+    answer = ("The requested action—creating a folder and saving a PDF—is not feasible within this "
+              "interaction. Nipah virus is carried by fruit bats [1].\n\nTherefore, no PDF or folder can be "
+              "created or saved as per the request.")
+    text, talk = drop_task_talk(answer)
+    assert text == "Nipah virus is carried by fruit bats [1]." and len(talk) == 2
+
+
+def test_numbers_must_come_from_the_sources():
+    assert claimed_numbers("BSL-4, m102.4, mRNA-1215, PHV02 and ChAdOx1 [12]") == set()
+    assert claimed_numbers("about 6.5% of 2,047 people, on 11 December 2026, in 9 states") == {"6.5", "2047"}
+    known = numbers_in("first seen in 1998; the 2018 Kerala outbreak had 19 cases; 25 years of research")
+    text, dropped = drop_unsupported_dates(
+        "It appeared in 1998 [1]. In May 2018 there were over 2000 cases [2]. 25 years of study [3].",
+        dates_in("1998 May 2018"), known)
+    assert text == "It appeared in 1998 [1]. 25 years of study [3]."
+    assert dropped == ["In May 2018 there were over 2000 cases [2]."]
+
+
+def test_research_model_sees_only_the_topic_and_the_reply_is_clean(tmp_path):
+    results = [SearchResult("Nipah virus", "https://who.example/nipah", "Nipah is carried by fruit bats since 1998."),
+               SearchResult("bad link", "http:///go/v1/AbUGJ7", "no site name")]
+    answer = Recorder("Creating a folder and saving a PDF is not feasible in this interaction. "
+                      "Nipah is carried by fruit bats [1]. Kerala had over 2000 cases [1].")
+    graph, audit = make(tmp_path, FakeSearch(results), FakeFetcher({}), Recorder(SearchQuery(query="Nipah virus")),
+                        answer)
+    reply = ask(graph, NIPAH)
+    sent = answer.seen[0][1].content
+    assert "Question: research on Nipha virus\n" in sent and "pdf" not in sent.split("Question:")[1].lower()
+    assert reply.startswith("Nipah is carried by fruit bats [1].\n\nSources:")
+    assert "statement with a date or number" in reply

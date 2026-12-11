@@ -165,3 +165,14 @@ def test_searxng_container_cannot_take_over_its_config():
     assert "./config:/etc/searxng:ro" in svc["volumes"]
     assert "FORCE_OWNERSHIP=false" in svc["environment"]
     assert svc["ports"] == ["127.0.0.1:8888:8080"]                # still local only
+
+
+def test_searx_client_skips_links_without_a_site():
+    # seen on the laptop: a source "http:///go/v1/AbUGJ7..." ended up in the PDF
+    def handler(request):
+        return httpx.Response(200, json={"results": [
+            {"url": "http:///go/v1/AbUGJ7DK", "title": "broken"},
+            {"url": "https://www.who.int/nipah", "title": "WHO"}]})
+
+    results = SearxClient("http://127.0.0.1:8888", transport=httpx.MockTransport(handler)).search("q")
+    assert [r.url for r in results] == ["https://www.who.int/nipah"]

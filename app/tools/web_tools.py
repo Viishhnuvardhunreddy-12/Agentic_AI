@@ -102,7 +102,8 @@ class SearxClient:
         out, seen = [], set()
         for r in data.get("results", []):
             url = str(r.get("url") or "")
-            if not url.startswith(("http://", "https://")) or url in seen:
+            # an engine once returned "http:///go/v1/..." (no site name): useless as a source
+            if not url.startswith(("http://", "https://")) or not urlsplit(url).hostname or url in seen:
                 continue
             seen.add(url)
             out.append(SearchResult(title=str(r.get("title") or url)[:200], url=url,

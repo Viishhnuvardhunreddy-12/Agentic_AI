@@ -226,6 +226,16 @@ Structured output with Ollama (lessons from Stage 5):
   year the user didn't ask for; if nothing is found, one shorter query without filler words
   ("research", "report", "on", ...) is tried. Engines SearXNG lists as unresponsive are named in
   the reply ("try again in a minute") instead of "found nothing".
+- Laptop run of that request (research worked, PDF saved and moved after approval), three faults:
+  (1) the answer model got the whole message and wrote "creating a folder and saving a PDF is not
+  feasible" into the answer AND the PDF. Code now gives it only `topic_question()` (clauses with
+  file/folder/save words removed; unchanged when the topic itself is about files) and, in that
+  case, `drop_task_talk()` removes sentences about files/folders + "cannot/not feasible".
+  (2) A source link "http:///go/v1/..." (no host): `SearxClient` skips URLs without a hostname.
+  (3) "over 2000 recorded cases" (Kerala 2018 had about 19): the date check now also checks
+  numbers (`claimed_numbers`: stand-alone numbers >= 10, not BSL-4/m102.4/mRNA-1215; known =
+  every digit run in the text the model saw). Sentences now also split after "[2]." / "1998."
+  before a digit, so one bad number doesn't take the next sentence with it.
 - Route fix in code (`routing.upgrade_route`): router says research but the message names a
   document format (pdf, word document, excel, ...) -> multi_step. Seen on the laptop: "check
   these models and put the info in the PDF" went to research and nothing was saved.

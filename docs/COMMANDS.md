@@ -95,6 +95,7 @@ Type these at the `you>` prompt.
 | `What is the time in Africa?` / `in USA?` | One short sentence with the main time zones (up to 4) and the date. |
 | `What is the latest LTS release of Ubuntu?` | Searches the web and answers with numbered sources. |
 | `Find the latest Google AI model and put it in a PDF` | Researches, then saves the cited answer as a PDF (two replies). |
+| `Research Nipah virus, put it in a PDF and save it in /reports` | Same, then asks `y`/`n` to move the new PDF into `~/assistant_workspace/reports` (created if needed). |
 | `Add this to the above created PDF` | Updates that PDF after you approve; the old version goes to the trash. |
 | `Change the title of that PDF to ...` | The model edits the document; you see the changes and approve. |
 | `Put this in a new PDF` | Always makes a new file, even if one exists. |

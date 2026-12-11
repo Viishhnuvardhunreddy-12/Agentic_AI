@@ -14,7 +14,9 @@
              research failed, nothing is saved (no document written from the model's memory).
 
 File operations (move, rename, trash) are not chained here: they need the user's approval,
-which pauses the graph. The user is asked to request them separately.
+which pauses the graph. The user is asked to request them separately. The one exception is
+"...and save it in /reports": the document agent saves the new file as usual and then offers
+the move into that folder as its last step (the normal file approval).
 Steps run inside this node with plain code, so the order is decided by code, not the model.
 """
 

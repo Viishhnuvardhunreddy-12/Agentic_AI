@@ -108,8 +108,10 @@ def build_graph(
         for name in ("document", "multi_step"):
             if name == "multi_step" and multi_step_agent is None:
                 continue
+            # "files": a new document the user wants in a folder -> the usual move approval
             graph.add_conditional_edges(name, document_agent.after_document,
-                                        {"approve": "doc_approval", "end": END})
+                                        {"approve": "doc_approval", "end": END,
+                                         "files": "file_approval" if file_agent is not None else END})
             conditional.add(name)
         graph.add_conditional_edges("doc_approval", document_agent.after_approval,
                                     {"execute": "doc_execute", "end": END})

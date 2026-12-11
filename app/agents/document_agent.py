@@ -39,7 +39,7 @@ from app.security.injection import clean_untrusted
 from app.security.permissions import PermissionDenied
 from app.tools.clock import now_line
 from app.tools.document_tools import READABLE, WRITABLE, DocumentError, DocumentTools, first_table
-from app.tools.file_tools import _human_size
+from app.tools.file_tools import FileTools, _human_size
 
 log = logging.getLogger(__name__)
 
@@ -300,11 +300,45 @@ def _approved(decision: Any) -> bool:
 # --------------------------------------------------------------------------- agent
 
 
+# "...and save it in /reports", "put the PDF in the reports folder", "store it in Documents/notes"
+_SAVE_VERB = re.compile(r"\b(save|saved|put|store|keep|place|move)\b", re.I)
+_PREP = r"\b(?:in|inside|into|to|under)\s+(?:the\s+|my\s+)?"
+_FOLDER_PATTERNS = [
+    re.compile(_PREP + r"((?:~/|/)[\w.-]+(?:/[\w.-]+)*)"),                 # in /reports, in ~/Documents/x
+    re.compile(_PREP + r"([\w.-]+(?:/[\w.-]+)+)"),                         # in Documents/reports
+    re.compile(_PREP + r"['\"]?(?!(?:a|an|the|my|this|that)\s)([\w.-]+)['\"]?\s+folder\b", re.I),  # in the reports folder
+    re.compile(_PREP + r"(?:a\s+|the\s+)?folder\s+(?:called|named)\s+['\"]?([\w.-]+)", re.I),  # in a folder called x
+]
+_IT = re.compile(_PREP + r"(it|there|that folder|this folder)\b", re.I)
+_CREATED = re.compile(r"\bcreate\s+(?:a\s+|the\s+)?(?:new\s+)?folder\s+(?:called\s+|named\s+)?['\"]?((?:~/|/)?[\w.-]+(?:/[\w.-]+)*)", re.I)
+
+
+def requested_folder(message: str) -> str | None:
+    """The folder the user wants a new document saved in, or None. Only words after the last
+    "save/put/store" count, so "create a folder X inside Y and ... save it in Z" gives Z.
+    "in it" / "there" points back to a folder created earlier in the same message.
+    Code (PathGuard) still checks the folder, and the move is shown for approval."""
+    verbs = list(_SAVE_VERB.finditer(message))
+    if not verbs:
+        return None
+    tail = message[verbs[-1].end():]
+    found = [(m.start(), m.group(1)) for pat in _FOLDER_PATTERNS for m in pat.finditer(tail)]
+    if found:
+        return min(found)[1].rstrip(".")
+    created = _CREATED.search(message)
+    if _IT.search(tail) and created:
+        return created.group(1).rstrip(".")
+    return None
+
+
 class DocumentAgent:
     def __init__(self, tools: DocumentTools, parser: Parser, text_writer: TextWriter,
                  table_writer: TableWriter, answerer: TextWriter, *, context_messages: int = 6,
-                 max_edit_chars: int = 4500) -> None:
+                 max_edit_chars: int = 4500, file_tools: "FileTools | None" = None) -> None:
         self.tools = tools
+        # to offer moving a new document into a folder the user named (needs approval)
+        self.file_tools = file_tools
+        self._last_saved: Path | None = None
         self.guard = tools.guard
         self.audit = tools.audit
         self.parse = parser
@@ -334,6 +368,12 @@ class DocumentAgent:
                previous_text: str | None = None) -> dict[str, Any]:
         """Run a document request. The multi-step agent passes a request it already parsed and
         `previous_text` (e.g. a research answer) to save instead of an earlier chat reply."""
+        result = self._handle(state, config, req=req, previous_text=previous_text)
+        result.setdefault("file_plan", None)
+        return result
+
+    def _handle(self, state: dict, config: RunnableConfig, *, req: DocRequest | None,
+                previous_text: str | None) -> dict[str, Any]:
         thread = config.get("configurable", {}).get("thread_id", "")
         recent = self._recent(state)
         if req is None:
@@ -357,7 +397,12 @@ class DocumentAgent:
                 asked = str(recent[-1].content) if recent else ""
                 return self._reply(self._read(req, thread, asked))
             if req.action == "write":
-                return self._reply(self._write(req, recent, state["messages"], thread, previous_text))
+                self._last_saved = None
+                result = self._reply(self._write(req, recent, state["messages"], thread, previous_text))
+                if self._last_saved is not None:
+                    asked = str(recent[-1].content) if recent else ""
+                    result = self._offer_move(result, self._last_saved, asked, thread)
+                return result
             if req.action == "update":
                 return self._update(req, recent, state["messages"], thread, previous_text)
             return self._reply(NOT_A_DOCUMENT_REPLY)
@@ -573,7 +618,9 @@ class DocumentAgent:
 
     @staticmethod
     def after_document(state: dict) -> str:
-        return "approve" if state.get("doc_plan") else "end"
+        if state.get("doc_plan"):
+            return "approve"
+        return "files" if state.get("file_plan") else "end"
 
     @staticmethod
     def after_approval(state: dict) -> str:
@@ -603,7 +650,26 @@ class DocumentAgent:
             parts.append(f"Title: {req.title}")
         return "\n".join(parts)
 
+    def _offer_move(self, result: dict[str, Any], saved: Path, asked: str, thread: str) -> dict[str, Any]:
+        """"...and save it in /reports": new documents are always written to generated_documents/
+        (the research path may only create files there), then code plans a move into the
+        folder the user named. Moving needs the user's approval like any other move."""
+        folder = requested_folder(asked)
+        if not folder or self.file_tools is None:
+            return result
+        try:
+            plan = self.file_tools.plan_move(str(saved), folder)
+        except PermissionDenied as exc:
+            self.audit.record("denied", thread_id=thread, tool="doc_save_folder", reason=str(exc))
+            return {**result, "messages": [*result["messages"], AIMessage(
+                f"I kept it there and didn't put it in {folder}: {exc}")]}
+        if not plan.operations:
+            return result
+        log.info("offering to move %s into %s", saved, folder)
+        return {**result, "file_plan": {**plan.to_dict(), "needs_approval": True}}
+
     def _saved(self, path, fmt: str) -> str:
+        self._last_saved = path
         size = _human_size(path.stat().st_size)
         return f"Saved {self.guard.display(path)} ({fmt.upper()}, {size})."
 
@@ -612,5 +678,5 @@ class DocumentAgent:
         return {"handoff": None, "messages": [AIMessage(text)]}
 
 
-__all__ = ["DocumentAgent", "DocRequest", "describe_update", "last_answer", "last_saved_document", "TableContent", "READABLE", "NOT_A_DOCUMENT_REPLY",
+__all__ = ["DocumentAgent", "DocRequest", "requested_folder", "describe_update", "last_answer", "last_saved_document", "TableContent", "READABLE", "NOT_A_DOCUMENT_REPLY",
            "make_llm_parser", "make_llm_text_writer", "make_llm_table_writer"]

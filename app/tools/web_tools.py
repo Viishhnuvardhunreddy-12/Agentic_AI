@@ -76,6 +76,7 @@ class SearxClient:
         # trust_env=False: SearXNG is local, so never send its traffic through a system proxy
         self.client = httpx.Client(timeout=timeout_s, transport=transport, trust_env=False,
                                    headers={"User-Agent": USER_AGENT})
+        self.unresponsive: list[str] = []  # engines that didn't answer the last search
 
     def search(self, query: str, *, limit: int = 8) -> list[SearchResult]:
         try:
@@ -92,6 +93,11 @@ class SearxClient:
             data = resp.json()
         except ValueError as exc:
             raise WebError("Web search returned something that isn't JSON. Is format json enabled?") from exc
+        # engines that timed out or were blocked, e.g. [["google", "timeout"]]: an empty result
+        # then means "try again", not "nothing exists"
+        self.unresponsive = [str(e[0]) for e in data.get("unresponsive_engines") or [] if e]
+        if self.unresponsive:
+            log.info("Search engines that didn't respond: %s", data.get("unresponsive_engines"))
         out, seen = [], set()
         for r in data.get("results", []):
             url = str(r.get("url") or "")

@@ -97,7 +97,8 @@ def build_file_agent(settings: Settings, guard: PathGuard, audit: AuditLog) -> F
                      handoff_to="document")
 
 
-def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog) -> DocumentAgent:
+def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog,
+                         file_tools: FileTools | None = None) -> DocumentAgent:
     tools = DocumentTools(
         guard,
         audit,
@@ -115,6 +116,7 @@ def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog) 
         text_writer=make_llm_text_writer(writer),
         table_writer=make_llm_table_writer(writer),
         answerer=make_llm_text_writer(make_chat_model(settings, temperature=0.1)),
+        file_tools=file_tools,
     )
 
 
@@ -247,7 +249,8 @@ def main(argv: list[str] | None = None) -> int:
         guard = PathGuard(settings.workspace_dir, settings.extra_roots)
         audit = AuditLog(settings.audit_log)
         file_agent = build_file_agent(settings, guard, audit)
-        document_agent = build_document_agent(settings, guard, audit)
+        # same FileTools as the file agent: "save it in /reports" becomes a move it approves
+        document_agent = build_document_agent(settings, guard, audit, file_agent.tools)
         research_agent = build_research_agent(settings, audit)
     except (ValueError, PermissionDenied) as exc:  # e.g. a dangerous root in .env
         print(f"❌ File access settings rejected: {exc}")

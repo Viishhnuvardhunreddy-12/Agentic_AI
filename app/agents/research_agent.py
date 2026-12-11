@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 QUERY_PROMPT = """You turn the user's LAST MESSAGE into one web search query.
 Use the earlier conversation only to resolve words like "it" or "that".
 Keep it short: the key words a person would type into a search engine, in the user's language.
+Leave out what the user wants done with the answer (saving it, PDF, Word, file or folder names).
 Add the current year only when the user asks for the latest or current information."""
 
 ANSWER_PROMPT = """You answer the user's question using ONLY the numbered web sources below.
@@ -218,6 +219,37 @@ def _day_words(iso: str) -> str:
         return ""
 
 
+# Words about what to do with the answer, not about the topic. Seen on the laptop: "research
+# Nipha virus and put it in a PDF in /reports" became "Nipha virus research report PDF 2026",
+# which found nothing.
+_FILE_WORDS = re.compile(r"\b(pdf|docx?|xlsx|excel|spreadsheet|word\s+(?:document|file)|markdown|"
+                         r"txt|text\s+file|file|folder|save|saved|saving)\b", re.I)
+_PATHS = re.compile(r"(?:~/|(?<!\w)/)[\w./-]+")
+_WANTS_NEW = re.compile(r"\b(latest|current|currently|newest|new|recent|recently|today|now|"
+                        r"this\s+year|upcoming|19\d\d|20\d\d)\b", re.I)
+_YEAR = re.compile(r"\b(?:19|20)\d\d\b")
+_FILLER = re.compile(r"\b(research|researching|report|reports|information|info|details?|articles?|"
+                     r"about|on|summary|overview|find|search|tell|me)\b", re.I)
+
+
+def tidy_query(query: str, asked: str) -> str:
+    """Remove file/saving words, folder paths and a year the user didn't ask for."""
+    q = _FILE_WORDS.sub(" ", _PATHS.sub(" ", query))
+    if not _WANTS_NEW.search(asked):
+        q = _YEAR.sub(lambda m: m.group(0) if m.group(0) in asked else " ", q)
+    return re.sub(r"\s+", " ", q).strip(" ,.-")
+
+
+def candidate_queries(query: str, asked: str) -> list[str]:
+    """The tidied query, then a shorter one without filler words ("research", "report", ...)."""
+    first = tidy_query(query, asked) or tidy_query(asked, asked)
+    out = [first] if first else [query]
+    short = re.sub(r"\s+", " ", _FILLER.sub(" ", first)).strip(" ,.-")
+    if short and short.lower() != first.lower():
+        out.append(short)
+    return out
+
+
 class ResearchAgent:
     def __init__(self, search: SearxClient, fetcher: SafeFetcher, audit: AuditLog,
                  query_maker: QueryMaker, answerer: Answerer, *, max_sources: int = 4,
@@ -266,11 +298,19 @@ class ResearchAgent:
         return (q or asked)[:200]
 
     def _research(self, recent: list[AnyMessage], asked: str, thread: str) -> tuple[str, bool]:
-        query = self._query(recent, asked)
-        results = self.search.search(query)
-        self.audit.record("research_search", thread_id=thread, query=query, results=len(results))
+        made = self._query(recent, asked)
+        results: list[SearchResult] = []
+        tried = candidate_queries(made, asked)
+        for query in tried:  # a shorter query when the first finds nothing
+            results = self.search.search(query)
+            self.audit.record("research_search", thread_id=thread, query=query, results=len(results))
+            if results:
+                break
         if not results:
-            return f"The web search for \"{query}\" found nothing. Could you phrase it differently?", False
+            busy = list(getattr(self.search, "unresponsive", []))[:4]
+            why = (f" Some search engines didn't respond ({', '.join(busy)}); please try again in a minute."
+                   if busy else " Could you phrase it differently, or check the spelling?")
+            return f"The web search for \"{tried[0]}\" found nothing.{why}", False
 
         chosen = pick_results(results, self.max_sources)
         pages = self.fetcher.fetch_many([r.url for r in chosen])

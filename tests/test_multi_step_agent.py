@@ -130,3 +130,114 @@ def test_format_words():
 def test_source_lines_stay_separate_in_documents():
     blocks = parse_markdown("Answer [1].\n\nSources:\n[1] A - https://a.org\n[2] B - https://b.org")
     assert [b.text for b in blocks][-2:] == ["[1] A - https://a.org", "[2] B - https://b.org"]
+
+
+# ---------------------------------------------------------------- "...and save it in /reports"
+from langgraph.types import Command  # noqa: E402
+
+from app.agents.document_agent import requested_folder  # noqa: E402
+from app.agents.file_agent import FileAgent  # noqa: E402
+from app.agents.research_agent import candidate_queries, tidy_query  # noqa: E402
+from app.tools.file_tools import FileTools  # noqa: E402
+
+NIPAH = ("create a folder /reports inside /assistant_workspace  and research on Nipha virus and put the info "
+         "in a pdf and save that pdf inside the /reports folder")
+
+
+@pytest.mark.parametrize("text, folder", [
+    (NIPAH, "/reports"),
+    ("write a trip plan as a PDF and save it in Documents/trips", "Documents/trips"),
+    ("put the summary in a word document and store it in the reports folder", "reports"),
+    ("save it in a folder called notes", "notes"),
+    ("create a folder reports and put the pdf in it", "reports"),
+    ("put that into a PDF in ~/Downloads", "~/Downloads"),
+    ("save it to my Downloads folder", "Downloads"),
+    ("research solar panels and put it in a PDF", None),
+    ("save the answer as a PDF", None),
+    ("what is in the reports folder?", None),            # no save verb: not a save target
+])
+def test_requested_folder(text, folder):
+    assert requested_folder(text) == folder
+
+
+def test_search_query_loses_file_words_and_unasked_year():
+    # seen on the laptop: this query found nothing
+    assert candidate_queries("Nipha virus research report PDF 2026", NIPAH) == \
+        ["Nipha virus research report", "Nipha virus"]
+    assert tidy_query("latest Ubuntu LTS 2026", "what is the latest ubuntu LTS") == "latest Ubuntu LTS 2026"
+    assert tidy_query("solar cost India 2024", "solar cost in India in 2024") == "solar cost India 2024"
+
+
+def test_empty_search_tries_a_shorter_query_and_names_busy_engines(home):
+    class Picky(FakeSearch):
+        unresponsive = ["google", "bing"]
+
+        def search(self, query, limit=8):
+            self.queries.append(query)
+            return RESULTS if query == "Nipha virus" else []
+
+    audit = AuditLog(home / "audit.jsonl")
+
+    def research(search):
+        return ResearchAgent(search, FakeFetcher(PAGES), audit,
+                             Recorder(SearchQuery(query="Nipha virus research report")),
+                             Recorder("It spreads from bats [1]."), today=lambda: date(2026, 12, 10))
+
+    picky = Picky()
+    text, ok = research(picky).run({"messages": [HumanMessage("research on Nipha virus")]}, CFG)
+    assert ok and picky.queries == ["Nipha virus research report", "Nipha virus"]
+
+    class Nothing(Picky):
+        def search(self, query, limit=8):
+            self.queries.append(query)
+            return []
+
+    text, ok = research(Nothing()).run({"messages": [HumanMessage("research on Nipha virus")]}, CFG)
+    assert not ok and "didn't respond (google, bing)" in text
+
+
+def make_with_files(home, parser):
+    guard = PathGuard(home / "assistant_workspace", [home / "Downloads"])
+    audit = AuditLog(home / "audit.jsonl")
+    out = home / "assistant_workspace" / "generated_documents"
+    files = FileTools(guard, audit)
+    document = DocumentAgent(DocumentTools(guard, audit, out), parser, Recorder(), Recorder(), Recorder(),
+                             file_tools=files)
+    research = ResearchAgent(FakeSearch(RESULTS), FakeFetcher(PAGES), audit,
+                             Recorder(SearchQuery(query="Nipha virus research report PDF 2026")),
+                             Recorder("Ubuntu 26.04 came out in April 2026 [1]."), today=lambda: date(2026, 12, 10))
+    graph = build_graph(FakeListChatModel(responses=["chat"]),
+                        lambda _m: RouteDecision(reason="t", intent="multi_step"), InMemorySaver(),
+                        file_agent=FileAgent(files, lambda _m: None), document_agent=document,
+                        research_agent=research, multi_step_agent=MultiStepAgent(research, document, audit))
+    return graph, out, research
+
+
+def test_research_pdf_saved_into_named_folder_after_approval(home):
+    parser = Recorder(DocRequest(action="write", format="pdf", source="new", path="", title="Nipah", filename="nipah"))
+    graph, out, research = make_with_files(home, parser)
+    first = graph.invoke({"messages": [HumanMessage(NIPAH)]}, CFG)
+    assert research.search.queries == ["Nipha virus research report"]       # no PDF, no 2026
+    pause = first["__interrupt__"][0].value
+    assert pause["type"] == "file_plan_approval"
+    assert (out / "nipah.pdf").exists()                                    # saved first, nothing moved yet
+    done = graph.invoke(Command(resume={"approved": True}), CFG)
+    target = home / "assistant_workspace" / "reports" / "nipah.pdf"
+    assert target.exists() and not (out / "nipah.pdf").exists()
+    assert done["messages"][-1].content.startswith("Done: Move")
+
+
+def test_declined_move_keeps_the_document(home):
+    parser = Recorder(DocRequest(action="write", format="pdf", source="new", path="", title="", filename="nipah"))
+    graph, out, _ = make_with_files(home, parser)
+    graph.invoke({"messages": [HumanMessage(NIPAH)]}, CFG)
+    graph.invoke(Command(resume={"approved": False}), CFG)
+    assert (out / "nipah.pdf").exists() and not (home / "assistant_workspace" / "reports").exists()
+
+
+def test_folder_outside_the_allowed_ones_keeps_the_document(home):
+    parser = Recorder(DocRequest(action="write", format="pdf", source="new", path="", title="", filename="n"))
+    graph, out, _ = make_with_files(home, parser)
+    replies = new_replies(graph, "research it, put it in a pdf and save it in /etc/reports")
+    assert (out / "n.pdf").exists()
+    assert "didn't put it in /etc/reports" in replies[-1] and "outside the allowed folders" in replies[-1]

@@ -199,6 +199,18 @@ Structured output with Ollama (lessons from Stage 5):
   text); update -> research, then the answer is added to the existing document (approval);
   no document -> research only. Failed research saves nothing. File changes are never
   chained (approval pauses the graph). The CLI prints every AI message after the user's message.
+- "...and save that PDF in /reports" (seen on the laptop): new documents are still written to
+  generated_documents/ (rule 6), then `requested_folder()` (code, words after the last
+  save/put/store verb: "/reports", "Documents/x", "the reports folder", "a folder called x",
+  "in it" = a folder created in the same message) and `FileTools.plan_move` give a `file_plan`;
+  `after_document` sends it to the normal `file_approval` -> `file_execute` (a move always needs
+  approval; the move creates the folder). Declined: the file stays in generated_documents/.
+  A folder outside the allowed roots is refused and the user is told. Also for plain document writes.
+- Search query tidying (code): the model made "Nipha virus research report PDF 2026" from that
+  message and SearXNG found nothing. `tidy_query` removes file/saving words, folder paths and a
+  year the user didn't ask for; if nothing is found, one shorter query without filler words
+  ("research", "report", "on", ...) is tried. Engines SearXNG lists as unresponsive are named in
+  the reply ("try again in a minute") instead of "found nothing".
 - Route fix in code (`routing.upgrade_route`): router says research but the message names a
   document format (pdf, word document, excel, ...) -> multi_step. Seen on the laptop: "check
   these models and put the info in the PDF" went to research and nothing was saved.

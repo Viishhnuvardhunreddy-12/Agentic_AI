@@ -1,0 +1,221 @@
+# Command Reference: Local AI Personal Assistant
+
+Every command used to run, check and maintain the assistant, with a short explanation.
+Run them in a terminal on the laptop. Unless a section says otherwise, start in the project
+folder with the virtual environment active (section 1).
+
+## Contents
+
+1. [Every time you start](#1-every-time-you-start)
+2. [Ollama (the local model server)](#2-ollama-the-local-model-server)
+3. [Running the assistant](#3-running-the-assistant)
+4. [Commands inside the chat](#4-commands-inside-the-chat)
+5. [Things you can ask (examples)](#5-things-you-can-ask-examples)
+6. [Web search (SearXNG in Docker)](#6-web-search-searxng-in-docker)
+7. [Voice](#7-voice)
+8. [Previous conversations (memory)](#8-previous-conversations-memory)
+9. [Logs: what the assistant did](#9-logs-what-the-assistant-did)
+10. [Files the assistant made, and the trash](#10-files-the-assistant-made-and-the-trash)
+11. [Tests and evaluations](#11-tests-and-evaluations)
+12. [Checking the laptop's resources](#12-checking-the-laptops-resources)
+13. [Getting updates (git)](#13-getting-updates-git)
+14. [Settings (.env)](#14-settings-env)
+15. [Quick troubleshooting](#15-quick-troubleshooting)
+
+---
+
+## 1. Every time you start
+
+| Command | What it does |
+|---|---|
+| `cd ~/Agentic_AI` | Go to the project folder. All other commands are run from here. |
+| `source .venv/bin/activate` | Turn on the project's Python environment. The prompt then starts with `(.venv)`. |
+| `deactivate` | Turn the Python environment off again (when you're done). |
+| `pip install -r requirements.txt` | Install or update the Python packages. Needed after a `git pull` that changed `requirements.txt`. |
+
+## 2. Ollama (the local model server)
+
+| Command | What it does |
+|---|---|
+| `systemctl status ollama` | Shows whether the Ollama service is running. Press `q` to leave. |
+| `sudo systemctl restart ollama` | Restarts Ollama, e.g. after changing its settings or if it stops answering. |
+| `ollama list` | Lists the models downloaded on this laptop and their sizes. |
+| `ollama ps` | Shows the model loaded right now, how much memory it uses and the GPU/CPU split. |
+| `ollama pull qwen3:4b-instruct-2507-q4_K_M` | Downloads the assistant's default model (only needed once). |
+| `ollama stop qwen3:4b-instruct-2507-q4_K_M` | Unloads the model from memory now, instead of waiting 5 minutes. |
+| `curl -s http://127.0.0.1:11434/api/tags` | Asks Ollama directly which models it has; a quick "is it alive?" check. |
+| `journalctl -u ollama -n 50 --no-pager` | Shows Ollama's last 50 log lines, useful when a model fails to load. |
+
+## 3. Running the assistant
+
+| Command | What it does |
+|---|---|
+| `python -m app.main` | Starts the chat and continues your most recent conversation. |
+| `python -m app.main --new` | Starts a brand-new conversation. |
+| `python -m app.main --thread work` | Uses (or creates) a conversation named `work`. Good for keeping topics apart. |
+| `python -m app.main --debug` | Also shows which agent handled each message (route and reason). |
+| `python -m app.main --voice` | Starts with voice on: press Enter on an empty line to speak. |
+| `python -m app.main --thread work --debug --voice` | Options can be combined. |
+| `Ctrl+C` (at the `you>` prompt) | Leaves the chat. The conversation is saved. |
+
+## 4. Commands inside the chat
+
+Type these at the `you>` prompt.
+
+| Command | What it does |
+|---|---|
+| `/help` | Lists these commands. |
+| `/new` | Starts a new conversation without leaving the app. |
+| `/threads` | Lists saved conversations; the current one is marked with `*`. |
+| `/folders` | Shows the folders the assistant may use and where new documents are saved. |
+| `/audit` | Shows the last 10 file, document and research operations. |
+| `/voice` | Turns voice on: Enter on an empty line starts recording, Enter again stops it. |
+| `/voice off` | Back to typing only. |
+| `/lang` | Shows the speech language. `/lang auto` detects it; `/lang en`, `/lang te`, `/lang hi` fix it. |
+| `/quit` | Leaves the chat (same as `/exit`). The conversation is saved. |
+| `y` / `n` | Answer to an approval question (move, rename, trash, or replacing a document). Only `y` or `n` count. |
+| `Ctrl+C` (while it speaks) | Stops the spoken reply; the text stays on screen. |
+
+## 5. Things you can ask (examples)
+
+| Example message | What happens |
+|---|---|
+| `What can you do?` | A normal chat answer from the local model. |
+| `List the files in Downloads` | The file agent reads the folder (no approval needed for reading). |
+| `Move all PDFs in Downloads to Documents/PDFs` | Shows a plan and asks `y`/`n` before moving anything. |
+| `Delete old.txt from Downloads` | Moves it to `~/assistant_workspace/.trash` (never deleted outright), after approval. |
+| `Summarize Downloads/report.pdf` | Reads the file and answers. Instructions hidden in the file are ignored. |
+| `Write a one-page trip plan as a Word document` | Creates a new DOCX in `generated_documents/`. |
+| `Make an Excel sheet with 50 rows of dummy names and cities` | Creates an XLSX (made-up data only when you ask for dummy data). |
+| `Put that into a PDF` | Saves the assistant's previous answer as a new PDF. |
+| `What is the latest LTS release of Ubuntu?` | Searches the web and answers with numbered sources. |
+| `Find the latest Google AI model and put it in a PDF` | Researches, then saves the cited answer as a PDF (two replies). |
+| `Add this to the above created PDF` | Updates that PDF after you approve; the old version goes to the trash. |
+| `Change the title of that PDF to ...` | The model edits the document; you see the changes and approve. |
+| `Put this in a new PDF` | Always makes a new file, even if one exists. |
+
+## 6. Web search (SearXNG in Docker)
+
+Run these from `~/Agentic_AI/deploy/searxng`. Docker needs `sudo` on this laptop.
+
+| Command | What it does |
+|---|---|
+| `cd ~/Agentic_AI/deploy/searxng` | Go to the SearXNG folder. |
+| `printf 'SEARXNG_SECRET=%s\n' "$(openssl rand -hex 32)" > .env && chmod 600 .env` | One-time setup: creates the private secret key file (git-ignored). |
+| `sudo docker compose up -d` | Starts SearXNG in the background. It restarts by itself after a reboot. |
+| `sudo docker compose ps` | Shows whether it's running (`Up`) and on `127.0.0.1:8888`. |
+| `sudo docker compose logs --tail 50` | Shows SearXNG's last 50 log lines. |
+| `sudo docker compose restart` | Restarts SearXNG, e.g. after changing `config/settings.yml`. |
+| `sudo docker compose down` | Stops SearXNG. Web research then fails with a clear message. |
+| `sudo docker compose pull && sudo docker compose up -d` | Updates SearXNG to the newest image and restarts it. |
+| `curl -s 'http://127.0.0.1:8888/search?q=ubuntu&format=json' \| head -c 300` | Test search without the assistant; prints the start of the JSON results. |
+| `ss -tlnp \| grep 8888` | Confirms SearXNG listens on `127.0.0.1` only (not reachable from other devices). |
+
+## 7. Voice
+
+| Command | What it does |
+|---|---|
+| `sudo apt install libportaudio2` | One-time: the system audio library Python needs for the microphone and speakers. |
+| `python -m app.voice.download --list` | Lists the Piper voices available for English, Telugu and Hindi. |
+| `python -m app.voice.download` | One-time: downloads the speech model and the configured voices into `data/voice_models/`. |
+| `python -m app.voice.download --whisper medium` | Downloads another Whisper size (more accurate, slower, more memory). |
+| `python -m benchmarks.voice_check` | Tests mic, recognition and voices outside the chat; shows speed and memory. |
+| `python -m benchmarks.voice_check --speak-only` | Only plays the sample sentence in each language. |
+| `python -m benchmarks.voice_check --lang te` | Tests with the language fixed to Telugu (`en`, `hi` also work). |
+| `python -m benchmarks.voice_check --model medium` | Tests a different Whisper size (download it first). |
+| `arecord -l` / `aplay -l` | Lists microphones / speakers the system sees. |
+| `arecord -d 3 -f cd /tmp/mic_test.wav && aplay /tmp/mic_test.wav` | Records 3 seconds and plays it back: a quick microphone test. |
+| `wpctl status` | Shows PipeWire's audio devices and which mic and speaker are the defaults. |
+
+## 8. Previous conversations (memory)
+
+Conversations are saved in `data/checkpoints.sqlite` on the laptop only.
+
+| Command | What it does |
+|---|---|
+| `/threads` (in the chat) | Lists saved conversations, newest first. |
+| `python -m app.main --thread <name>` | Opens that conversation; its earlier messages are printed when it starts. |
+| `python -c "from app.config import get_settings; from app.memory.checkpointer import list_threads; print(list_threads(get_settings().checkpoint_db))"` | Lists saved conversations without starting the chat. |
+| `ls -lh data/` | Shows the memory database and its size. |
+| `cp data/checkpoints.sqlite ~/checkpoints-backup.sqlite` | Makes a backup copy of all conversations. |
+
+## 9. Logs: what the assistant did
+
+| Command | What it does |
+|---|---|
+| `tail -n 50 logs/assistant.log` | The app's last 50 log lines: errors, model calls, timings. |
+| `tail -f logs/assistant.log` | Follows the log live while you chat in another terminal (`Ctrl+C` to stop). |
+| `grep -i error logs/assistant.log \| tail -n 20` | Only the recent errors. |
+| `tail -n 20 logs/audit.jsonl` | The audit log: every file, document, research and voice operation, one per line. |
+| `tail -n 5 logs/audit.jsonl \| python -m json.tool --json-lines` | The same, pretty-printed and easier to read. |
+| `grep '"event": "approved"' logs/audit.jsonl \| tail -n 10` | Only the operations you approved (`rejected`, `denied`, `doc_replaced`, `research_search` work the same way). |
+| `grep injection_removed logs/audit.jsonl` | Times when text aimed at an AI was removed from a file or web page. |
+
+## 10. Files the assistant made, and the trash
+
+| Command | What it does |
+|---|---|
+| `ls -lt ~/assistant_workspace/generated_documents/` | Lists the documents the assistant created, newest first. |
+| `xdg-open ~/assistant_workspace/generated_documents/` | Opens that folder in the file manager. |
+| `xdg-open ~/assistant_workspace/generated_documents/"<name>.pdf"` | Opens one document. |
+| `ls -lt ~/assistant_workspace/.trash/` | Lists "deleted" files and replaced document versions (names start with the date and time). |
+| `mv ~/assistant_workspace/.trash/<file> ~/Downloads/` | Restores a file from the trash by hand. |
+
+## 11. Tests and evaluations
+
+Unit tests use fake models: no Ollama or internet needed. Evaluations use the real model.
+
+| Command | What it does |
+|---|---|
+| `pytest -q` | Runs all unit tests; the last line shows how many passed. |
+| `pytest -q tests/test_voice.py` | Runs one test file only. |
+| `python -m benchmarks.router_eval` | Checks that the router sends 23 sample messages to the right agent. |
+| `python -m benchmarks.file_agent_eval` | Checks the file agent picks the right tools with sensible arguments. |
+| `python -m benchmarks.document_agent_eval` | Checks document reading and writing, incl. hidden-instruction files. |
+| `python -m benchmarks.doc_parse_probe` | Shows the raw JSON the model writes for document requests (diagnosis). |
+| `python -m benchmarks.research_eval` | Checks research on fixed pages (with planted attacks) and live questions. |
+| `python -m benchmarks.voice_check` | Checks the microphone, recognition speed and voices. |
+| `python3 benchmarks/model_benchmark.py qwen3:4b-instruct-2507-q4_K_M` | Compares models for tool use and speed; run before switching models. |
+
+## 12. Checking the laptop's resources
+
+| Command | What it does |
+|---|---|
+| `free -h` | Free memory (RAM) and swap. Watch the `available` column. |
+| `nvidia-smi` | GPU memory use and which programs use the GPU (Ollama should be listed). |
+| `ollama ps` | The loaded model and its GPU/CPU split. |
+| `df -h ~` | Free disk space. |
+| `htop` | Live CPU and memory per program (`q` to quit; install with `sudo apt install htop`). |
+
+## 13. Getting updates (git)
+
+| Command | What it does |
+|---|---|
+| `git pull` | Downloads the latest changes made in the cloud session. |
+| `git status` | Shows the branch and whether you changed any files. |
+| `git log --oneline -10` | The last 10 changes, one line each. |
+| `git branch --show-current` | Shows the current branch (work happens on `claude/pensive-brahmagupta-lf8jlo`). |
+
+## 14. Settings (.env)
+
+Settings live in `~/Agentic_AI/.env` (private, never committed). `.env.example` lists them all.
+
+| Command | What it does |
+|---|---|
+| `cp .env.example .env` | Creates your settings file from the example (only if you don't have one yet). |
+| `nano .env` | Edits settings, e.g. `ASSISTANT_MODEL`, `ASSISTANT_EXTRA_ROOTS`, voice names. Save: `Ctrl+O`, Enter; exit: `Ctrl+X`. |
+| `grep ASSISTANT_ .env` | Shows the settings you have changed. |
+| `python -c "from app.config import get_settings; print(get_settings().model_dump())"` | Prints every setting as the app sees it (useful to check a change took effect). |
+
+## 15. Quick troubleshooting
+
+| Problem | Command to check | Usual fix |
+|---|---|---|
+| "Is Ollama running?" | `systemctl status ollama` | `sudo systemctl restart ollama` |
+| "Web search isn't reachable" | `cd deploy/searxng && sudo docker compose ps` | `sudo docker compose up -d` |
+| Very slow answers | `ollama ps`, `free -h` | Close Chrome tabs; check the model is mostly on the GPU. |
+| "The audio library is missing" | `dpkg -l libportaudio2` | `sudo apt install libportaudio2` |
+| "Model isn't downloaded yet" (voice) | `ls data/voice_models/` | `python -m app.voice.download` |
+| "I didn't hear anything" | `python -m benchmarks.voice_check` | Check the peak level; raise the mic volume in Settings, Sound. |
+| A file seems gone | `ls -lt ~/assistant_workspace/.trash/` | Move it back with `mv`. |
+| Something else failed | `tail -n 50 logs/assistant.log` | Send the error lines to Claude. |

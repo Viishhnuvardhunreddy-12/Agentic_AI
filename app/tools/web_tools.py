@@ -48,7 +48,8 @@ class Page:
     text: str         # extracted main text (untrusted)
     ok: bool = True
     error: str = ""
-    published: str = ""  # the page's own date (YYYY-MM-DD) when it states one, else ""
+    published: str = ""  # the page's own first-published date (YYYY-MM-DD), else ""
+    updated: str = ""    # its last-updated date when later than published (wikis, live pages)
 
 
 Resolver = Callable[[str], list[str]]
@@ -197,10 +198,10 @@ class SafeFetcher:
         html = body.decode(_charset_guess(body), "replace")
         if ctype == "text/plain":
             return Page(final, "", html.strip())
-        title, text, published = extract_main_text(html, final)
+        title, text, published, updated = extract_main_text(html, final)
         if not text:
             return Page(final, title, "", ok=False, error="no readable text (the page may need JavaScript)")
-        return Page(final, title, text, published=published)
+        return Page(final, title, text, published=published, updated=updated)
 
     def fetch_many(self, urls: list[str], workers: int = 4) -> list[Page]:
         with ThreadPoolExecutor(max_workers=max(1, min(workers, len(urls) or 1))) as pool:
@@ -226,10 +227,12 @@ def _charset_guess(body: bytes) -> str:
     return "utf-8"
 
 
-def extract_main_text(html: str, url: str = "") -> tuple[str, str, str]:
+def extract_main_text(html: str, url: str = "") -> tuple[str, str, str, str]:
     """Main article text without menus, ads and footers (trafilatura).
-    Returns (title, text, published). The date matters: a press release's date often sits in
-    the page header, outside the main text, and without it the model guessed today's date."""
+    Returns (title, text, published, updated). The dates matter: a press release's date often
+    sits in the page header, outside the main text, and without it the model guessed today's
+    date. A wiki's "published" is when the article was created (Wikipedia gave 2005 for a page
+    edited this week), so the last-updated date is kept too."""
     import trafilatura
 
     text = trafilatura.extract(html, url=url or None, include_comments=False, include_tables=True,
@@ -242,4 +245,13 @@ def extract_main_text(html: str, url: str = "") -> tuple[str, str, str]:
             published = str(meta.date or "")[:10]
     except Exception:  # metadata is optional
         pass
-    return title.strip(), text.strip(), published
+    updated = ""
+    try:  # header/structured data only (no guessing from the body text)
+        import htmldate
+
+        updated = str(htmldate.find_date(html, original_date=False, extensive_search=False) or "")[:10]
+    except Exception:  # optional, like the metadata
+        pass
+    if not published or updated <= published:
+        updated = ""
+    return title.strip(), text.strip(), published, updated

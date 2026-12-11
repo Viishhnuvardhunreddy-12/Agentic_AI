@@ -191,3 +191,14 @@ def test_page_date_reaches_the_model_and_counts_as_known(tmp_path):
     assert reply.startswith("The board reinstated him on 23 November 2026 [1].")   # supported: kept
     assert "[1] Board reinstates CEO (23 November 2026) - https://a.org/r" in reply
     assert 'published="2026-11-23"' in answer.seen[0][1].content
+
+
+def test_wiki_page_shows_its_last_update(tmp_path):
+    results = [SearchResult("Jensen Huang", "https://w.org/jh", "")]
+    pages = {"https://w.org/jh": Page("https://w.org/jh", "Jensen Huang", "He was reinstated in November 2026.",
+                                      published="2005-06-26", updated="2026-12-10")}
+    answer = Recorder("He was reinstated in November 2026 [1].")
+    graph, _ = make(tmp_path, FakeSearch(results), FakeFetcher(pages), Recorder(SearchQuery(query="q")), answer)
+    reply = ask(graph, "is he CEO again?")
+    assert "[1] Jensen Huang (26 June 2005, updated 10 December 2026) - https://w.org/jh" in reply
+    assert 'published="2005-06-26" updated="2026-12-10"' in answer.seen[0][1].content

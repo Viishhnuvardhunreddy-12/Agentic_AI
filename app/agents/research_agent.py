@@ -49,7 +49,8 @@ The user's own guesses ("I think X changed") are not facts: check them against t
 say plainly when the sources don't support them.
 Every date, year and number you write must be copied from the sources. Never work out new dates
 or durations, and never use today's date as the date of an event. A source's published date is
-when the page came out; an event it reports as news happened around then, not today.
+when the page came out; an event it reports as news happened around then, not today. An
+updated date means the page (a wiki, for example) was edited since, so it can hold newer facts.
 Cite every fact with its source number in square brackets, like [1] or [2][3].
 Write in the language of the question. Match the length to the question: a simple fact (a
 time, a date, a number, a name, a yes or no) gets one or two sentences; only a request to
@@ -201,14 +202,20 @@ def page_date(r: SearchResult, page: Page) -> str:
 def source_line(k: int, r: SearchResult, page: Page) -> str:
     """One line of the source list; the page date helps the user see how old it is."""
     title = page.title or r.title
-    m = _ISO.search(page_date(r, page))
-    when = ""
-    if m:
-        try:
-            when = f" ({date(*(int(g) for g in m.groups())):%-d %B %Y})"
-        except ValueError:  # "2025-02-31" from a sloppy page: show no date
-            pass
+    first, last = _day_words(page_date(r, page)), _day_words(page.updated)
+    when = f" ({first}, updated {last})" if first and last else f" ({first})" if first else ""
     return f"[{k}] {title}{when} - {r.url}"
+
+
+def _day_words(iso: str) -> str:
+    """"2026-11-23" -> "23 November 2026"; "" for no date or an impossible one ("2025-02-31")."""
+    m = _ISO.search(iso or "")
+    if not m:
+        return ""
+    try:
+        return f"{date(*(int(g) for g in m.groups())):%-d %B %Y}"
+    except ValueError:
+        return ""
 
 
 class ResearchAgent:
@@ -290,6 +297,8 @@ class ResearchAgent:
             kind = "page text" if full else "search snippet only"
             when = page_date(r, page)
             date_note = f" published=\"{when}\"" if when else ""
+            if page.updated:
+                date_note += f" updated=\"{page.updated}\""
             blocks.append(f'<source id="{i}" title="{title}"{date_note} ({kind})>\n{text}\n</source>')
         answer = self.answer([
             SystemMessage(f"{ANSWER_PROMPT}\nToday is {self.today():%A, %d %B %Y} (laptop clock). "
@@ -302,7 +311,8 @@ class ResearchAgent:
         ]).strip()
         log.debug("Research sources given to the model:\n%s", "\n\n".join(blocks))
         log.debug("Research answer before checks: %s", answer)
-        known = set().union(*(dates_in(f"{text} {page_date(r, p)}") for r, p, text, _f in sources))
+        known = set().union(*(dates_in(f"{text} {page_date(r, p)} {p.updated}")
+                                for r, p, text, _f in sources))
         answer, dropped = drop_unsupported_dates(answer, known)
         if dropped:
             self.audit.record("unsupported_removed", thread_id=thread, count=len(dropped))

@@ -120,7 +120,13 @@ def test_page_date_comes_from_the_header():
     body = "<p>" + "The board today announced the change, effective immediately. " * 6 + "</p>"
     dated = ('<html><head><title>News</title><meta property="article:published_time" '
              f'content="2026-11-23T08:00:00Z"></head><body><article>{body}</article></body></html>')
-    title, text, published = extract_main_text(dated, "https://example.com/n")
-    assert (title, published) == ("News", "2026-11-23") and "effective immediately" in text
+    title, text, published, updated = extract_main_text(dated, "https://example.com/n")
+    assert (title, published, updated) == ("News", "2026-11-23", "") and "effective immediately" in text
     undated = f"<html><head><title>N</title></head><body><article>{body}</article></body></html>"
-    assert extract_main_text(undated, "https://example.com/n")[2] == ""
+    assert extract_main_text(undated, "https://example.com/n")[2:] == ("", "")
+    # a wiki: created in 2005, edited this week (Wikipedia reported only the 2005 date)
+    wiki = ('<html><head><title>Jensen Huang</title><script type="application/ld+json">'
+            '{"@type":"Article","datePublished":"2005-06-26T19:43:17Z","dateModified":"2026-12-10T08:12:44Z"}'
+            f'</script></head><body><article>{body}</article><footer><li id="footer-info-lastmod"> This page '
+            'was last edited on 10 December 2026, at 08:12 (UTC).</li></footer></body></html>')
+    assert extract_main_text(wiki, "https://en.wikipedia.org/wiki/X")[2:] == ("2005-06-26", "2026-12-10")

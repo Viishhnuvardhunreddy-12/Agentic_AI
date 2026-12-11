@@ -179,7 +179,10 @@ Structured output with Ollama (lessons from Stage 5):
   were wrong): the press release text said "today ... effective immediately" and its date was only
   in the page header, which the extractor threw away. `extract_main_text` now returns the page's
   own date (trafilatura metadata, "" when the page has none); it goes into `<source published=...>`,
-  the known dates and the source list. Limits: English month names only; a false claim that IS in a page (vandalised wiki,
+  the known dates and the source list. Wikipedia's "published" is the article's creation date
+  (2005 for a page edited this week), so the last-updated date is kept too (`htmldate`, already
+  installed with trafilatura, header/structured data only) and shown when later:
+  `updated="2026-12-10"`. Laptop recheck: the answer gave 11 November and 23 November 2026, right. Limits: English month names only; a false claim that IS in a page (vandalised wiki,
   fake site) still gets through; the citations are the user's check. `--debug` (which sets the `app` loggers to DEBUG;
   libraries stay quiet) saves the source text the model saw in `logs/assistant.log`, so a wrong answer can be traced to the page or to the model.
   No file access at all: to save research, the user says "put that into a PDF" (document agent).

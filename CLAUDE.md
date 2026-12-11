@@ -190,8 +190,11 @@ Structured output with Ollama (lessons from Stage 5):
 - Spoken replies: the voice is chosen by script (Telugu letters, Devanagari, else English).
   Sources, links, citations and Markdown are not spoken; long replies are cut at a sentence.
   A missing Telugu/Hindi voice is never used to mangle that script: the English voice says
-  "read it on the screen" instead. Hindi/Telugu voice names are empty by default: the user picks
-  them from `--list` (couldn't be verified from the cloud: Hugging Face is blocked there).
+  "read it on the screen" instead. Default voices (from the laptop's `--list`): en_US-lessac-medium,
+  te_IN-padmavathi-medium, hi_IN-priyamvada-medium (others: te maya/venkatesh, hi pratham/rohan).
+- Laptop check (Whisper small, CPU int8, 6 threads): English understood correctly in 3/3,
+  about 2.1-2.5 s per utterance whatever its length (real-time factor 0.22-0.95), model loads
+  in 0.6 s, peak memory about 1 GB. Piper English: 4.7 s of speech made in 0.6 s.
 - Push-to-talk in the terminal only (Enter to start and stop); no global hotkey (would need
   keyboard access for the whole desktop). The mic is open only while recording; audio stays in
   memory, never on disk. Audit `voice_input` logs seconds, language and length, not the words.

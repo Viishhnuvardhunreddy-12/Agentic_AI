@@ -75,7 +75,8 @@ class Settings(BaseSettings):
     voice_languages: list[str] = ["en", "te", "hi"]  # first one is the fallback
     voice_language: str = "auto"  # or a fixed language, e.g. "te"
     # Piper voice per language (names from: python -m app.voice.download --list)
-    voice_tts_voices: dict[str, str] = {"en": "en_US-lessac-medium", "hi": "", "te": ""}
+    voice_tts_voices: dict[str, str] = {
+        "en": "en_US-lessac-medium", "te": "te_IN-padmavathi-medium", "hi": "hi_IN-priyamvada-medium"}
     voice_input_device: str = ""   # "" = system default; or a device number/name
     voice_output_device: str = ""
     voice_max_record_s: int = Field(60, ge=5, le=300)

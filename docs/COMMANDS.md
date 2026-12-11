@@ -116,7 +116,7 @@ Run these from `~/Agentic_AI/deploy/searxng`. Docker needs `sudo` on this laptop
 | Command | What it does |
 |---|---|
 | `sudo apt install libportaudio2` | One-time: the system audio library Python needs for the microphone and speakers. |
-| `python -m app.voice.download --list` | Lists the Piper voices available for English, Telugu and Hindi. |
+| `python -m app.voice.download --list` | Lists the Piper voices available for English, Telugu and Hindi (to choose others, set `ASSISTANT_VOICE_TTS_VOICES` in `.env`). |
 | `python -m app.voice.download` | One-time: downloads the speech model and the configured voices into `data/voice_models/`. |
 | `python -m app.voice.download --whisper medium` | Downloads another Whisper size (more accurate, slower, more memory). |
 | `python -m benchmarks.voice_check` | Tests mic, recognition and voices outside the chat; shows speed and memory. |

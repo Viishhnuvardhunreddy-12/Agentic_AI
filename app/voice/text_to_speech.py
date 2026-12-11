@@ -93,7 +93,9 @@ class TextToSpeech:
             if self.voices.get(lang) and path.is_file():
                 self._loaded[lang] = self._loader(path)
                 return lang, self._loaded[lang]
-            log.warning("No %s voice at %s", lang, path)
+            if self.voices.get(lang):  # configured but not downloaded
+                log.warning("The %s voice isn't downloaded (%s). Run: python -m app.voice.download",
+                            lang, path.name)
         raise VoiceError("No Piper voice is downloaded yet. Run: python -m app.voice.download")
 
     def synthesize(self, text: str) -> tuple[np.ndarray, int, str]:

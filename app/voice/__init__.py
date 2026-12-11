@@ -3,3 +3,7 @@
 
 class VoiceError(Exception):
     """A voice problem with a message the user can act on (missing model, no microphone...)."""
+
+
+class RecordingCancelled(VoiceError):
+    """Ctrl+C while recording: nothing is sent to the assistant."""

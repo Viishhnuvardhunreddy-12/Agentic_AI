@@ -84,7 +84,8 @@ class Settings(BaseSettings):
     voice_input_device: str = ""   # "" = system default; or a device number/name
     voice_output_device: str = ""
     voice_max_record_s: int = Field(60, ge=5, le=300)
-    voice_max_spoken_chars: int = Field(700, ge=100, description="longer replies are cut when spoken")
+    # about 30 s of speech; the full reply stays on screen
+    voice_max_spoken_chars: int = Field(450, ge=100, description="longer replies are cut when spoken")
 
     # --- Logging ---
     log_level: str = "INFO"

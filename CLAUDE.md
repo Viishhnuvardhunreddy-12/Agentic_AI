@@ -227,11 +227,20 @@ Structured output with Ollama (lessons from Stage 5):
   English, Hindi and Telugu (English only when the rest of the sentence is "now", "today" or a
   place, so "what is the time complexity of..." is not one). Places map to IANA time zones
   (Ubuntu's tz database plus an alias table: Indian cities, countries, Hindi/Telugu names with
-  fuzzy matching for misheard words; typed English names must match exactly). Countries with
-  several zones (USA, Canada, Australia) list the main ones. Answers come in the user's language.
+  fuzzy matching for misheard words; typed English names must match exactly). Every country
+  comes from the tz tables `iso3166.tab` + `zone.tab` ("time in Ethiopia"); countries with several
+  zones (USA, Canada, Russia, Brazil, ...) and continents ("time in Africa") get ONE short sentence
+  listing up to 4 main zones, the date once (a zone on another day says so). Answers come in the
+  user's language. Seen on the laptop: "time in Africa" and "time in Addis Ababa" went to research,
+  which answered with paragraphs nobody wants to listen to; now both are instant one-liners.
 - `app/agents/clock_agent.py`: the supervisor wrapper asks it FIRST; a clock question never
   reaches the router model (instant, always right). A place the database doesn't know goes to
-  research. Audit event `clock`.
+  research. Audit event `clock`. "Search the time in London" still answers from the clock, with a
+  short note that the time-zone database is exact (no web search needed).
+- Answer length: the research and chat prompts say a simple fact (time, date, number, name, yes/no)
+  gets one or two sentences; detail only when asked. Spoken replies are cut at 450 characters.
+- `Ctrl+C` while recording cancels it (`RecordingCancelled`, nothing is sent); during an answer it
+  stops that answer and the chat stays open.
 - `now_line()` puts the laptop's date and time in the chat, document-writing and research
   prompts, so no answer assumes an old year. Chat replies (and spoken text) lose emojis.
 

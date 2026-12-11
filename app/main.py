@@ -49,6 +49,7 @@ HELP = """Commands:
   /audit     show the last 10 file and document operations
   /voice     talk instead of typing: press Enter on an empty line to speak (/voice off to stop)
   /lang      speech language: /lang auto (default), /lang en, /lang te, /lang hi
+  Ctrl+C     while recording: cancel it; while it answers or speaks: stop that answer
   /help      show this help
   /quit      exit (conversation is saved)"""
 
@@ -342,6 +343,8 @@ def main(argv: list[str] | None = None) -> int:
                 run_turn(graph, {"messages": [HumanMessage(text)]}, config, args.debug,
                          on_reply=(lambda r: voice.say([r])) if voice else None,
                          on_approval=voice.notify_approval if voice else None)
+            except KeyboardInterrupt:  # Ctrl+C while it works or speaks: stop this turn only
+                print("\n  (stopped; type /quit to leave)")
             except Exception as exc:  # last-resort guard so the CLI never crashes
                 log.exception("Graph run failed")
                 print(f"⚠️ Something went wrong: {exc}")
@@ -368,8 +371,13 @@ def start_voice(settings: Settings, audit: AuditLog, thread_id: Callable[[], str
 def listen(voice) -> str:
     from app.voice import VoiceError
 
+    from app.voice import RecordingCancelled
+
     try:
         heard = voice.listen()
+    except RecordingCancelled:
+        print("  (recording cancelled; nothing was sent)")
+        return ""
     except VoiceError as exc:
         print(f"⚠️ {exc}")
         return ""

@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from app.voice import VoiceError
+from app.voice import RecordingCancelled, VoiceError
 from app.voice.speech_to_text import SAMPLE_RATE
 
 log = logging.getLogger(__name__)
@@ -81,8 +81,11 @@ class AudioIO:
                                              device=self.input_device, callback=callback)
             except Exception as exc:
                 raise VoiceError(f"I couldn't open the microphone: {exc}") from exc
-        with stream:
-            wait(f"  recording... press Enter to stop (max {int(self.max_seconds)} s)")
+        try:
+            with stream:
+                wait(f"  recording... press Enter to stop (max {int(self.max_seconds)} s)")
+        except (KeyboardInterrupt, EOFError) as exc:  # Ctrl+C / Ctrl+D: drop the recording
+            raise RecordingCancelled("Recording cancelled.") from exc
         if full.is_set():
             print(f"  (stopped at the {int(self.max_seconds)} second limit)")
         audio = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)

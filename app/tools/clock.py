@@ -75,7 +75,23 @@ _PLACES: dict[str, list[tuple[str, str]]] = {
        for k in ("usa", "us", "america", "united states", "अमेरिका", "అమెరికా")},
     "canada": [("Toronto", "America/Toronto"), ("Vancouver", "America/Vancouver")],
     "australia": [("Sydney", "Australia/Sydney"), ("Perth", "Australia/Perth")],
-    "russia": [("Moscow", "Europe/Moscow")],
+    "russia": [("Moscow", "Europe/Moscow"), ("Yekaterinburg", "Asia/Yekaterinburg"), ("Vladivostok", "Asia/Vladivostok")],
+    "brazil": [("São Paulo", "America/Sao_Paulo"), ("Manaus", "America/Manaus")],
+    "mexico": [("Mexico City", "America/Mexico_City"), ("Tijuana", "America/Tijuana")],
+    "indonesia": [("Jakarta", "Asia/Jakarta"), ("Bali", "Asia/Makassar"), ("Jayapura", "Asia/Jayapura")],
+    # continents and regions: a few main zones, west to east
+    **{k: [("Accra", "Africa/Accra"), ("Lagos", "Africa/Lagos"), ("Johannesburg", "Africa/Johannesburg"),
+           ("Nairobi", "Africa/Nairobi")] for k in ("africa", "अफ्रीका", "अफ़्रीका", "ఆఫ్రికా")},
+    **{k: [("London", "Europe/London"), ("Paris", "Europe/Paris"), ("Athens", "Europe/Athens"),
+           ("Moscow", "Europe/Moscow")] for k in ("europe", "यूरोप", "యూరప్", "యూరోప్")},
+    **{k: [("Dubai", "Asia/Dubai"), ("India", "Asia/Kolkata"), ("Singapore", "Asia/Singapore"),
+           ("Tokyo", "Asia/Tokyo")] for k in ("asia", "एशिया", "ఆసియా")},
+    "middle east": [("Dubai", "Asia/Dubai"), ("Riyadh", "Asia/Riyadh"), ("Tehran", "Asia/Tehran")],
+    "north america": [("New York", "America/New_York"), ("Chicago", "America/Chicago"),
+                      ("Denver", "America/Denver"), ("Los Angeles", "America/Los_Angeles")],
+    "south america": [("Bogotá", "America/Bogota"), ("São Paulo", "America/Sao_Paulo"),
+                      ("Buenos Aires", "America/Argentina/Buenos_Aires")],
+    "oceania": [("Sydney", "Australia/Sydney"), ("Auckland", "Pacific/Auckland")],
 }
 
 
@@ -93,6 +109,41 @@ def _zone_index() -> dict[str, list[tuple[str, str]]]:
 
 _ZONES = _zone_index()
 
+_TZ_DIR = "/usr/share/zoneinfo"
+
+
+def _country_index(tz_dir: str = _TZ_DIR) -> dict[str, list[tuple[str, str]]]:
+    """Every country from the time-zone database's own tables (iso3166.tab, zone.tab), e.g.
+    "ethiopia" -> Africa/Addis_Ababa. Countries with many zones not in _PLACES get their first
+    three. Empty if the tables are missing (the alias table and city names still work)."""
+    try:
+        with open(f"{tz_dir}/iso3166.tab", encoding="utf-8") as fh:
+            names = [ln.rstrip("\n").split("\t", 1) for ln in fh if ln.strip() and not ln.startswith("#")]
+        zones: dict[str, list[str]] = {}
+        with open(f"{tz_dir}/zone.tab", encoding="utf-8") as fh:
+            for ln in fh:
+                if ln.strip() and not ln.startswith("#"):
+                    code, _coords, key, *_ = ln.rstrip("\n").split("\t")
+                    zones.setdefault(code, []).append(key)
+    except (OSError, ValueError):
+        return {}
+    index: dict[str, list[tuple[str, str]]] = {}
+    for code, name in names:
+        keys = zones.get(code, [])[:3]
+        if not keys:
+            continue
+        m = re.match(r"^(.*?)\s*\((.*)\)$", name)   # "Korea (South)", "Britain (UK)"
+        variants = [m.group(1), f"{m.group(2)} {m.group(1)}", m.group(2)] if m else [name]
+        label = variants[0]
+        entries = ([(label, keys[0])] if len(keys) == 1
+                   else [(k.rsplit("/", 1)[1].replace("_", " "), k) for k in keys])
+        for v in variants:
+            index.setdefault(v.lower().replace("&", "and"), entries)
+    return index
+
+
+_COUNTRIES = _country_index()
+
 
 def match_place(text: str) -> tuple[str, list[tuple[str, str]]] | None:
     """(name as known, time zones) for a place, or None. Hindi/Telugu names may have small
@@ -101,7 +152,7 @@ def match_place(text: str) -> tuple[str, list[tuple[str, str]]] | None:
     name = re.sub(r"[?!.,;:\"'()।]", " ", text.lower()).replace("\u200c", "")
     name = re.sub(r"\s+", " ", name).strip()
     name = re.sub(r"(లోని|లో)$", "", name).strip()  # Telugu "in" suffix
-    for table in (_PLACES, _ZONES):
+    for table in (_PLACES, _ZONES, _COUNTRIES):
         if name in table:
             return name, table[name]
     if name.isascii():
@@ -125,10 +176,12 @@ _EN_ASK = re.compile(
     r"|what\s+time\s+is\s+it|what\s+day\s+is\s+(?:it|today)|which\s+day\s+is\s+(?:it|today)"
     r"|today'?s\s+date|what\s+is\s+today'?s\s+date"
     r"|(?:current|local)\s+(?P<w2>time|date)|tell\s+me\s+the\s+(?P<w3>time|date)"
-    r"|(?:the\s+)?(?P<w4>time|date)\s+(?:right\s+)?now)\b", re.I)
+    r"|(?:the\s+)?(?P<w4>time|date)\s+(?:right\s+)?now"
+    # "let me know / search the (exact) time in X": the tail check below keeps this safe
+    r"|\bthe\s+(?:current\s+|exact\s+|local\s+)?(?P<w5>time|date))\b", re.I)
 _EN_START = re.compile(r"^\s*(?:please\s+)?(?:the\s+)?(?P<w>time|date)\s+(?:in|at)\s+", re.I)
 _EN_TAIL = re.compile(
-    r"^(?:(?:right\s+now|now|today|currently|please|there|here)\s*)*"
+    r"^(?:(?:right\s+now|now|today|currently|please|there|here|is\s+it|it\s+is)\s*)*"
     r"(?:(?:in|at|for)\s+(?P<place>[\w .'-]+?))?(?:\s+(?:right\s+now|now|today|currently|please))*\s*$", re.I)
 
 _HI = re.compile(r"(कितने\s*बज|(?:समय|टाइम|सम्माई|सामय)\s*(?:क्या|कितना|बता)|क्या\s*(?:समय|टाइम)|"
@@ -165,7 +218,7 @@ def _place_in_words(text: str, marker: str) -> str:
 
 def parse_clock_question(text: str) -> ClockQuestion | None:
     """A ClockQuestion if the message asks for the time or date, else None."""
-    t = text.strip()
+    t = re.sub(r"\s+", " ", text).strip()
     if not t or len(t) > 160:
         return None
     if _TE.search(t):
@@ -182,7 +235,8 @@ def parse_clock_question(text: str) -> ClockQuestion | None:
             m = _EN_ASK.search(t)
             if not m:
                 return None
-            wants = next(g for g in (m.group("w1"), m.group("w2"), m.group("w3"), m.group("w4"), "time") if g)
+            wants = next(g for g in (m.group("w1"), m.group("w2"), m.group("w3"), m.group("w4"),
+                                     m.group("w5"), "time") if g)
             wants = "date" if re.search(r"\b(?:day|date)\b", m.group(0), re.I) else wants.lower()
             rest = t[m.end():]
         rest = re.sub(r"[?.!,]+", " ", rest).strip()
@@ -198,7 +252,7 @@ def parse_clock_question(text: str) -> ClockQuestion | None:
         if found:
             q.zones = found[1]
             if not q.place.isascii():
-                q.place = found[0]  # the correct spelling, without the Telugu "లో"  # the correct spelling, without the Telugu "లో"
+                q.place = found[0]  # the correct spelling, without the Telugu "లో"
         if not q.zones and q.language != "en":
             q.place = ""  # an unknown word in Hindi/Telugu is more likely a misheard word: use the laptop
     return q
@@ -235,17 +289,32 @@ def answer(q: ClockQuestion, now: Now = laptop_now) -> str:
     here = now()
     if not q.zones:
         return _local_answer(q, here)
-    parts = []
-    for city, key in q.zones:
-        t = here.astimezone(zoneinfo.ZoneInfo(key))
-        name = q.place.strip()
-        if name.isascii():
-            name = name.title() if name.islower() else name
-        parts.append(_place_answer(q, city if len(q.zones) > 1 else (name or city), t, key))
-    text = " ".join(parts)
     if len(q.zones) > 1:
-        text += {"en": " (main time zones)", "hi": " (मुख्य टाइम ज़ोन)", "te": " (ముఖ్య టైమ్ జోన్లు)"}[q.language]
-    return text
+        return _list_answer(q, here)
+    city, key = q.zones[0]
+    name = q.place.strip()
+    if name.isascii():
+        name = name.title() if name.islower() else name
+    return _place_answer(q, name or city, here.astimezone(zoneinfo.ZoneInfo(key)), key)
+
+
+def _list_answer(q: ClockQuestion, here: datetime) -> str:
+    """Several zones in one short sentence; the date once (per zone only where it differs)."""
+    times = [(city, here.astimezone(zoneinfo.ZoneInfo(key))) for city, key in q.zones]
+    first = times[0][1]
+    items = []
+    for city, t in times:
+        other_day = "" if t.date() == first.date() else f" ({_date_words(t, q.language).split(',')[0]})"
+        items.append(f"{city} {_time_words(t, q.language)}{other_day}")
+    day = _date_words(first, q.language).rsplit(" ", 1)[0]  # without the year
+    place = q.place.strip()
+    if place.isascii():
+        place = place.title() if place.islower() else place
+    if q.language == "hi":
+        return f"{place} के मुख्य टाइम ज़ोन में अभी: {', '.join(items)} ({day})।"
+    if q.language == "te":
+        return f"{place}\u200cలోని ముఖ్య టైమ్ జోన్లలో ఇప్పుడు: {', '.join(items)} ({day})."
+    return f"Right now in {place}'s main time zones: {', '.join(items)} ({day})."
 
 
 def _local_answer(q: ClockQuestion, t: datetime) -> str:
@@ -267,4 +336,16 @@ def _place_answer(q: ClockQuestion, place: str, t: datetime, key: str) -> str:
     return f"In {place} it's {when} ({_zone_name(t, key)}) on {day}."
 
 
-__all__ = ["ClockQuestion", "parse_clock_question", "answer", "find_place", "match_place", "now_line", "laptop_now"]
+SEARCH_NOTE = {
+    "en": " (From this laptop's time-zone database, which is exact; web pages often show an old time.)",
+    "hi": " (यह लैपटॉप के टाइम-ज़ोन डेटाबेस से है, जो सटीक है।)",
+    "te": " (ఇది ల్యాప్‌టాప్‌లోని టైమ్-జోన్ డేటాబేస్ నుండి, ఇది ఖచ్చితమైనది.)",
+}
+_ASKED_SEARCH = re.compile(r"\b(?:search|google|look\s+up|online|internet|web)\b|सर्च|ఇంటర్నెట్|సెర్చ్", re.I)
+
+
+def asked_to_search(text: str) -> bool:
+    return bool(_ASKED_SEARCH.search(text))
+
+
+__all__ = ["asked_to_search", "SEARCH_NOTE", "ClockQuestion", "parse_clock_question", "answer", "find_place", "match_place", "now_line", "laptop_now"]

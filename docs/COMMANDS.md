@@ -75,6 +75,8 @@ Type these at the `you>` prompt.
 | `/quit` | Leaves the chat (same as `/exit`). The conversation is saved. |
 | `y` / `n` | Answer to an approval question (move, rename, trash, or replacing a document). Only `y` or `n` count. |
 | `Ctrl+C` (while it speaks) | Stops the spoken reply; the text stays on screen. |
+| `Ctrl+C` (while recording) | Cancels the recording; nothing is sent. |
+| `Ctrl+C` (while it is answering) | Stops that answer; the chat stays open (type `/quit` to leave). |
 
 ## 5. Things you can ask (examples)
 
@@ -90,6 +92,7 @@ Type these at the `you>` prompt.
 | `Put that into a PDF` | Saves the assistant's previous answer as a new PDF. |
 | `What is the time right now?` / `What's the date today?` | Answered instantly from the laptop clock (also in Hindi and Telugu). |
 | `What time is it in Tokyo?` | Uses the time-zone database (offline, exact); unknown places are searched on the web. |
+| `What is the time in Africa?` / `in USA?` | One short sentence with the main time zones (up to 4) and the date. |
 | `What is the latest LTS release of Ubuntu?` | Searches the web and answers with numbered sources. |
 | `Find the latest Google AI model and put it in a PDF` | Researches, then saves the cited answer as a PDF (two replies). |
 | `Add this to the above created PDF` | Updates that PDF after you approve; the old version goes to the trash. |

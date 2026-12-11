@@ -214,3 +214,25 @@ def test_repetition_loop_is_unclear(model_dir):
     assert t.text == "" and t.unclear
     ok = FakeWhisper([("en", 0.9)], "Is there anything else that you can say to me about optimization theory?")
     assert stt_with(model_dir, ok).transcribe(speech()).text.startswith("Is there")
+
+
+def test_ctrl_c_while_recording_cancels(monkeypatch):
+    from app.voice import RecordingCancelled
+    from app.voice.audio_io import AudioIO
+
+    class Stream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    io = AudioIO.__new__(AudioIO)
+    io.sd = SimpleNamespace(InputStream=lambda **kw: Stream())
+    io.input_device, io.max_seconds = None, 60
+
+    def ctrl_c(_prompt):
+        raise KeyboardInterrupt
+
+    with pytest.raises(RecordingCancelled):
+        io.record_until_enter(ctrl_c)

@@ -35,6 +35,11 @@ now = lambda: NOW  # noqa: E731
     ("ఇప్పుడు సమయం ఎంత", "te", "time", None),
     ("లండన్‌లో సమయం ఎంత", "te", "time", "Europe/London"),
     ("ఈ రోజు తేదీ ఏమిటి", "te", "date", None),
+    # from the laptop run on 11 December
+    ("What is the time? Is it in London?", "en", "time", "Europe/London"),
+    ("please search and let me know the time in   Addis Ababa  ", "en", "time", "Africa/Addis_Ababa"),
+    ("what time is it in Ethiopia", "en", "time", "Africa/Addis_Ababa"),     # country table
+    ("tell me the date", "en", "date", None),
 ])
 def test_clock_questions(text, lang, wants, zone):
     q = parse_clock_question(text)
@@ -48,6 +53,7 @@ def test_clock_questions(text, lang, wants, zone):
     "write a PDF about time management",
     "what is the time difference between India and USA",
     "What can you do?",
+    "I wrote about the time I visited London",
 ])
 def test_not_clock_questions(text):
     assert parse_clock_question(text) is None
@@ -124,3 +130,39 @@ def test_chat_gets_the_real_date_and_no_emojis():
 
 def test_strip_emoji_keeps_indian_scripts():
     assert strip_emoji("నమస్కారం 😊 हैदराबाद") == "నమస్కారం हैदराबाद"
+
+
+def test_continent_is_one_short_sentence():
+    text = answer(parse_clock_question("could you please search and tell me what is the time in africa"), now)
+    assert text == ("Right now in Africa's main time zones: Accra 8:35 AM, Lagos 9:35 AM, "
+                    "Johannesburg 10:35 AM, Nairobi 11:35 AM (Friday, 11 December).")
+    assert answer(parse_clock_question("ఆఫ్రికాలో సమయం ఎంత"), now).count("శుక్రవారం") == 1
+
+
+def test_list_marks_a_different_day():
+    # 11:00 in India = 12:30 AM Friday in New York, still Thursday evening further west
+    late = lambda: datetime(2026, 12, 11, 11, 0, tzinfo=ZoneInfo("Asia/Kolkata"))  # noqa: E731
+    text = answer(parse_clock_question("what is the time in USA"), late)
+    assert text.startswith("Right now in USA's main time zones: New York 12:30 AM, Chicago 11:30 PM (Thursday)")
+    assert text.endswith("(Friday, 11 December).")
+
+
+def test_country_tables(tmp_path):
+    from app.tools.clock import _country_index
+    (tmp_path / "iso3166.tab").write_text("# c\nET\tEthiopia\nKR\tKorea (South)\nBR\tBrazil\n")
+    (tmp_path / "zone.tab").write_text("ET\t+0902+03842\tAfrica/Addis_Ababa\nKR\t+3733+12658\tAsia/Seoul\n"
+                                       "BR\t-0351\tAmerica/Noronha\tx\nBR\t-01\tAmerica/Belem\tx\n")
+    idx = _country_index(str(tmp_path))
+    assert idx["ethiopia"] == [("Ethiopia", "Africa/Addis_Ababa")]
+    assert idx["south korea"] == [("Korea", "Asia/Seoul")]
+    assert [k for _, k in idx["brazil"]] == ["America/Noronha", "America/Belem"]
+    assert _country_index(str(tmp_path / "missing")) == {}
+
+
+def test_search_request_gets_a_short_note(tmp_path):
+    graph, calls, _ = make_graph(tmp_path)
+    out = graph.invoke({"messages": [HumanMessage("Could you please search and let me know the exact time in London?")]},
+                       {"configurable": {"thread_id": "t"}})
+    assert out["intent"] == "clock" and calls == []
+    assert out["messages"][-1].content.startswith("In London it's 8:35 AM (GMT)")
+    assert "time-zone database" in out["messages"][-1].content

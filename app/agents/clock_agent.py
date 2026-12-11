@@ -14,7 +14,8 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 
 from app.security.audit import AuditLog
-from app.tools.clock import ClockQuestion, Now, answer, laptop_now, parse_clock_question
+from app.tools.clock import (SEARCH_NOTE, ClockQuestion, Now, answer, asked_to_search, laptop_now,
+                             parse_clock_question)
 
 
 def last_user_text(state: dict) -> str:
@@ -45,6 +46,8 @@ class ClockAgent:
         if q is None:  # can't happen via route(); answer the date anyway rather than fail
             q = ClockQuestion("en", "time")
         text = answer(q, self.now)
+        if q.zones and asked_to_search(last_user_text(state)):
+            text += SEARCH_NOTE[q.language]  # say why there was no web search
         self.audit.record("clock", thread_id=config.get("configurable", {}).get("thread_id", ""),
                           wants=q.wants, place=q.place, zones=[z for _, z in q.zones])
         return {"messages": [AIMessage(text)]}

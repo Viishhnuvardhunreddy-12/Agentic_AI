@@ -66,3 +66,30 @@ def test_run_turn_shows_answer_before_approval_and_calls_voice_hooks(monkeypatch
                                 on_approval=lambda: events.append("notice"))
     assert replies == ["X is new [1].", "Updated x.pdf (PDF, 1 KB)."]
     assert events == ["X is new [1].", "notice", "asked", "Updated x.pdf (PDF, 1 KB)."]
+
+
+def test_debug_flag_saves_the_apps_debug_lines(tmp_path):
+    import logging
+
+    from app.config import Settings
+    from app.main import setup_logging
+
+    settings = Settings(_env_file=None, data_dir=tmp_path / "data", logs_dir=tmp_path / "logs",
+                        workspace_dir=tmp_path / "ws")
+    root, app_log = logging.getLogger(), logging.getLogger("app")
+    before = (list(root.handlers), root.level, app_log.level)
+    try:
+        setup_logging(settings, debug=True)
+        logging.getLogger("app.agents.research_agent").debug("Research sources given to the model: x")
+        logging.getLogger("httpx").debug("library noise")
+        for h in root.handlers:
+            h.flush()
+        text = (tmp_path / "logs" / "assistant.log").read_text()
+        assert "Research sources given to the model" in text and "library noise" not in text
+    finally:
+        for h in root.handlers[:]:
+            if h not in before[0]:
+                root.removeHandler(h)
+                h.close()
+        root.setLevel(before[1])
+        app_log.setLevel(before[2])

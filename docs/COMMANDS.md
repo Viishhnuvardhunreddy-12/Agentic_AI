@@ -53,7 +53,7 @@ folder with the virtual environment active (section 1).
 | `python -m app.main` | Starts the chat and continues your most recent conversation. |
 | `python -m app.main --new` | Starts a brand-new conversation. |
 | `python -m app.main --thread work` | Uses (or creates) a conversation named `work`. Good for keeping topics apart. |
-| `python -m app.main --debug` | Also shows which agent handled each message (route and reason). |
+| `python -m app.main --debug` | Also shows which agent handled each message (route and reason), and saves details such as the web text a research answer was based on in `logs/assistant.log`. |
 | `python -m app.main --voice` | Starts with voice on: press Enter on an empty line to speak. |
 | `python -m app.main --thread work --debug --voice` | Options can be combined. |
 | `Ctrl+C` (at the `you>` prompt) | Leaves the chat. The conversation is saved. |

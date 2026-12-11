@@ -54,7 +54,7 @@ HELP = """Commands:
   /quit      exit (conversation is saved)"""
 
 
-def setup_logging(settings: Settings) -> None:
+def setup_logging(settings: Settings, debug: bool = False) -> None:
     settings.ensure_dirs()
     handler = logging.FileHandler(settings.logs_dir / "assistant.log", encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
@@ -64,6 +64,8 @@ def setup_logging(settings: Settings) -> None:
     # keep HTTP client noise out of the log
     for noisy in ("httpx", "httpcore", "urllib3"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    if debug:  # the app's own details (e.g. the web text research gave the model), not libraries'
+        logging.getLogger("app").setLevel(logging.DEBUG)
 
 
 def new_thread_id() -> str:
@@ -225,12 +227,13 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Local AI personal assistant (text chat)")
     ap.add_argument("--thread", help="conversation id to use or continue")
     ap.add_argument("--new", action="store_true", help="start a new conversation")
-    ap.add_argument("--debug", action="store_true", help="show routing decisions")
+    ap.add_argument("--debug", action="store_true",
+                    help="show routing decisions; save details (e.g. research sources) in logs/assistant.log")
     ap.add_argument("--voice", action="store_true", help="start with voice on (push-to-talk)")
     args = ap.parse_args(argv)
 
     settings = get_settings()
-    setup_logging(settings)
+    setup_logging(settings, args.debug)
 
     try:
         check_ollama(settings)

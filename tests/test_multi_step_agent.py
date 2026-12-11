@@ -241,3 +241,13 @@ def test_folder_outside_the_allowed_ones_keeps_the_document(home):
     replies = new_replies(graph, "research it, put it in a pdf and save it in /etc/reports")
     assert (out / "n.pdf").exists()
     assert "didn't put it in /etc/reports" in replies[-1] and "outside the allowed folders" in replies[-1]
+
+
+def test_research_for_a_document_asks_for_paragraphs(home):
+    from app.agents.research_agent import DOCUMENT_STYLE
+
+    parser = Recorder(DocRequest(action="write", format="pdf", source="new", path="", title="", filename="u"))
+    answer = Recorder("The latest LTS is Ubuntu 26.04 [1].")
+    graph, _, _, _ = make(home, parser, answer=answer)
+    new_replies(graph, "Find the latest Ubuntu LTS release and put it in a PDF")
+    assert DOCUMENT_STYLE in answer.seen[0][0].content

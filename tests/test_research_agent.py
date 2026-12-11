@@ -212,7 +212,10 @@ NIPAH = ("create a folder /reports inside /assistant_workspace and research on N
 
 
 def test_topic_question_keeps_only_the_research_part():
-    assert topic_question(NIPAH) == "research on Nipha virus"
+    assert topic_question(NIPAH) == "Nipha virus"
+    assert topic_question("research on Nipha virus") == "Nipha virus"      # about the virus, not "research"
+    assert topic_question("latest research on Alzheimer's") == "latest research on Alzheimer's"
+    assert topic_question("look up the population of Kerala") == "the population of Kerala"
     assert topic_question("compare Bihar and Kerala and put it in a PDF") == "compare Bihar and Kerala"
     assert topic_question("what is a PDF file") == "what is a PDF file"           # the topic IS files
     assert topic_question("who is the CEO of NVIDIA") == "who is the CEO of NVIDIA"
@@ -246,6 +249,30 @@ def test_research_model_sees_only_the_topic_and_the_reply_is_clean(tmp_path):
                         answer)
     reply = ask(graph, NIPAH)
     sent = answer.seen[0][1].content
-    assert "Question: research on Nipha virus\n" in sent and "pdf" not in sent.split("Question:")[1].lower()
+    assert "Question: Nipha virus\n" in sent and "pdf" not in sent.split("Question:")[1].lower()
     assert reply.startswith("Nipah is carried by fruit bats [1].\n\nSources:")
     assert "statement with a date or number" in reply
+
+
+def test_long_paragraph_is_split_without_changing_words():
+    from app.agents.research_agent import split_long_paragraphs
+
+    text = " ".join(f"Fact number {i} is here [1]." for i in range(1, 12))
+    out = split_long_paragraphs(text)
+    assert out.count("\n\n") == 2                                   # 11 sentences -> 4, 4, 3
+    assert out.replace("\n\n", " ") == text
+    assert split_long_paragraphs("One [1]. Two [1].") == "One [1]. Two [1]."
+
+
+def test_document_answers_ask_for_a_fuller_overview(tmp_path):
+    from app.agents.research_agent import DOCUMENT_STYLE
+
+    answer = Recorder("Panels last 25 years [1].", "Panels last 25 years [1].")
+    research = ResearchAgent(FakeSearch(RESULTS), FakeFetcher(PAGES), AuditLog(tmp_path / "a.jsonl"),
+                             Recorder(SearchQuery(query="q"), SearchQuery(query="q")), answer,
+                             today=lambda: date(2026, 12, 10))
+    state = {"messages": [HumanMessage("research on solar panels")]}
+    research.run(state, CFG)
+    research.run(state, CFG, for_document=True)
+    assert DOCUMENT_STYLE not in answer.seen[0][0].content
+    assert DOCUMENT_STYLE in answer.seen[1][0].content

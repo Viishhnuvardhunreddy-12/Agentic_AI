@@ -236,6 +236,13 @@ Structured output with Ollama (lessons from Stage 5):
   numbers (`claimed_numbers`: stand-alone numbers >= 10, not BSL-4/m102.4/mRNA-1215; known =
   every digit run in the text the model saw). Sentences now also split after "[2]." / "1998."
   before a digit, so one bad number doesn't take the next sentence with it.
+- Rerun after those fixes: clean PDF (no task talk, good sources, numbers checked). Two
+  polish fixes: the question "research on Nipha virus" made the model describe the paper
+  ("Research on Nipah virus includes a detailed review...") -> `topic_question` also strips a
+  LEADING research/search/look up verb ("latest research on X" stays). And the PDF was one
+  block of text -> for a document the multi-step agent calls `research.run(for_document=True)`
+  (DOCUMENT_STYLE: 3-6 short paragraphs, one aspect each), and `split_long_paragraphs` (code,
+  only adds breaks) splits any paragraph of more than 4 sentences, in chat answers too.
 - Route fix in code (`routing.upgrade_route`): router says research but the message names a
   document format (pdf, word document, excel, ...) -> multi_step. Seen on the laptop: "check
   these models and put the info in the PDF" went to research and nothing was saved.

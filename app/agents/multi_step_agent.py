@@ -84,7 +84,8 @@ class MultiStepAgent:
         if steps == ["document"]:
             return self.document.handle(state, config, req=req)
 
-        answer, ok = self.research.run(state, config)
+        # a document gets a fuller, paragraphed overview; a chat answer stays short
+        answer, ok = self.research.run(state, config, for_document="document" in steps)
         out: list[AIMessage] = [AIMessage(answer)]
         if "document" in steps:
             if not ok:

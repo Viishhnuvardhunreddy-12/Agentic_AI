@@ -40,6 +40,12 @@ class Transcript:
     audio_s: float = 0.0
     took_s: float = 0.0
     scores: list[tuple[str, float]] = field(default_factory=list)  # allowed languages only
+    unclear: bool = False  # sound was there, but no words came out
+
+
+def has_words(text: str) -> bool:
+    """Whisper sometimes returns only punctuation (",-." for Telugu on the laptop)."""
+    return sum(ch.isalpha() for ch in text) >= 2
 
 
 def whisper_model_dir(models_dir: Path, size: str) -> Path:
@@ -56,12 +62,17 @@ def _load_whisper(path: Path, threads: int) -> Any:
 class SpeechToText:
     def __init__(self, model_dir: Path, *, languages: Sequence[str] = ("en", "te", "hi"),
                  language: str = "auto", threads: int = 6, beam_size: int = 5,
+                 retry_temperatures: bool = False,
                  loader: Callable[[Path, int], Any] = _load_whisper) -> None:
         self.model_dir = Path(model_dir)
         self.languages = tuple(languages)
         self.language = language
         self.threads = threads
         self.beam_size = beam_size
+        # Whisper normally retries a bad result at higher temperatures (more random). On the
+        # laptop a Telugu sentence took 23.5 s that way and still came out as ",-.": one pass
+        # at temperature 0 keeps every answer at about 2-3 s; a failure is reported instead.
+        self.temperature = [0.0, 0.2, 0.4] if retry_temperatures else 0.0
         self._loader = loader
         self._model: Any = None
 
@@ -103,6 +114,10 @@ class SpeechToText:
         language, prob, scores = self.pick_language(audio)
         segments, _info = self.model().transcribe(
             audio, language=language, beam_size=self.beam_size, vad_filter=True,
-            condition_on_previous_text=False)
+            condition_on_previous_text=False, temperature=self.temperature)
         text = " ".join(s.text.strip() for s in segments).strip()
-        return Transcript(text, language, prob, seconds, time.perf_counter() - started, scores)
+        took = time.perf_counter() - started
+        if not has_words(text):
+            log.info("No words recognised (%s, %.1f s of audio): %r", language, seconds, text[:40])
+            return Transcript("", language, prob, seconds, took, scores, unclear=True)
+        return Transcript(text, language, prob, seconds, took, scores)

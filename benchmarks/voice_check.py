@@ -4,6 +4,7 @@
     python -m benchmarks.voice_check --model base    # compare Whisper sizes (download it first)
     python -m benchmarks.voice_check --speak-only    # only test the voices
     python -m benchmarks.voice_check --lang te       # force a language instead of auto
+    python -m benchmarks.voice_check --model large-v3-turbo --lang te --skip-voices
 
 Reports how loud the recording was, the detected language with its scores, how long
 transcription took (real-time factor: under 1.0 means faster than you spoke), the voice
@@ -41,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--lang", default=None, help="auto, en, te or hi")
     ap.add_argument("--speak-only", action="store_true")
     ap.add_argument("--rounds", type=int, default=3, help="recordings to try")
+    ap.add_argument("--skip-voices", action="store_true", help="don't play the sample sentences")
     args = ap.parse_args(argv)
     s = get_settings()
 
@@ -54,23 +56,24 @@ def main(argv: list[str] | None = None) -> int:
     print("Audio devices (> = default input, < = default output):")
     print(sd.query_devices())
 
-    print("\n=== Text to speech (Piper) ===")
     tts = TextToSpeech(s.voice_tts_voices, s.piper_voices_dir, max_chars=s.voice_max_spoken_chars)
-    for lang, text in SAMPLES.items():
-        if lang not in s.voice_languages:
-            continue
-        name = s.voice_tts_voices.get(lang) or "(no voice set)"
-        try:
-            started = time.perf_counter()
-            audio, rate, used = tts.synthesize(text)
-            took = time.perf_counter() - started
-        except VoiceError as exc:
-            print(f"  {LANGUAGE_NAMES[lang]}: {exc}")
-            continue
-        seconds = len(audio) / rate if rate else 0
-        note = "" if used == lang else f"  (no {LANGUAGE_NAMES[lang]} voice yet: used English)"
-        print(f"  {LANGUAGE_NAMES[lang]:<8} voice {name}: {seconds:.1f} s of speech made in {took:.2f} s{note}")
-        io.play(audio, rate)
+    if not args.skip_voices:
+        print("\n=== Text to speech (Piper) ===")
+        for lang, text in SAMPLES.items():
+            if lang not in s.voice_languages:
+                continue
+            name = s.voice_tts_voices.get(lang) or "(no voice set)"
+            try:
+                started = time.perf_counter()
+                audio, rate, used = tts.synthesize(text)
+                took = time.perf_counter() - started
+            except VoiceError as exc:
+                print(f"  {LANGUAGE_NAMES[lang]}: {exc}")
+                continue
+            seconds = len(audio) / rate if rate else 0
+            note = "" if used == lang else f"  (no {LANGUAGE_NAMES[lang]} voice yet: used English)"
+            print(f"  {LANGUAGE_NAMES[lang]:<8} voice {name}: {seconds:.1f} s of speech made in {took:.2f} s{note}")
+            io.play(audio, rate)
 
     if args.speak_only:
         print(f"\nPeak memory: {peak_mb():.0f} MB")
@@ -79,7 +82,8 @@ def main(argv: list[str] | None = None) -> int:
     size = args.model or s.voice_stt_model
     print(f"\n=== Speech to text (Whisper '{size}', CPU int8, {s.voice_stt_threads} threads) ===")
     stt = SpeechToText(whisper_model_dir(s.voice_models_dir, size), languages=s.voice_languages,
-                       language=args.lang or s.voice_language, threads=s.voice_stt_threads)
+                       language=args.lang or s.voice_language, threads=s.voice_stt_threads,
+                       retry_temperatures=s.voice_stt_retry)
     try:
         started = time.perf_counter()
         stt.model()
@@ -100,15 +104,20 @@ def main(argv: list[str] | None = None) -> int:
               + ("  <- very quiet: check the microphone or input volume" if level < 0.05 else ""))
         t = stt.transcribe(audio)
         if not t.text:
-            print("  heard nothing (silence or too short)")
+            if t.unclear:
+                print(f"  speech heard, detected {LANGUAGE_NAMES.get(t.language, t.language)}, "
+                      f"but no words came out (took {t.took_s:.1f} s)")
+            else:
+                print("  heard nothing (silence or too short)")
             continue
         rtf = t.took_s / t.audio_s if t.audio_s else 0
         scores = ", ".join(f"{LANGUAGE_NAMES.get(l, l)} {p:.2f}" for l, p in t.scores) or "fixed"
         print(f"  language: {LANGUAGE_NAMES.get(t.language, t.language)} (scores: {scores})")
         print(f"  text: {t.text}")
         print(f"  took {t.took_s:.1f} s, real-time factor {rtf:.2f}")
-        audio_out, rate, _ = tts.synthesize(t.text)
-        io.play(audio_out, rate)
+        if not args.skip_voices:
+            audio_out, rate, _ = tts.synthesize(t.text)
+            io.play(audio_out, rate)
 
     print(f"\nPeak memory of this process: {peak_mb():.0f} MB")
     return 0

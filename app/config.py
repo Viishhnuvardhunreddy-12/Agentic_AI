@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     # Whisper size: tiny, base, small (default), medium. Bigger = more accurate and slower.
     voice_stt_model: str = "small"
     voice_stt_threads: int = Field(6, ge=1, le=16, description="CPU threads for speech-to-text")
+    voice_stt_retry: bool = False  # Whisper's slow retries at higher temperatures (off: see STT)
     voice_languages: list[str] = ["en", "te", "hi"]  # first one is the fallback
     voice_language: str = "auto"  # or a fixed language, e.g. "te"
     # Piper voice per language (names from: python -m app.voice.download --list)

@@ -118,11 +118,12 @@ Run these from `~/Agentic_AI/deploy/searxng`. Docker needs `sudo` on this laptop
 | `sudo apt install libportaudio2` | One-time: the system audio library Python needs for the microphone and speakers. |
 | `python -m app.voice.download --list` | Lists the Piper voices available for English, Telugu and Hindi (to choose others, set `ASSISTANT_VOICE_TTS_VOICES` in `.env`). |
 | `python -m app.voice.download` | One-time: downloads the speech model and the configured voices into `data/voice_models/`. |
-| `python -m app.voice.download --whisper medium` | Downloads another Whisper size (more accurate, slower, more memory). |
+| `python -m app.voice.download --whisper medium` | Downloads another Whisper size (more accurate, slower, more memory). `large-v3-turbo` is the strongest for Telugu/Hindi (about 1.6 GB). |
 | `python -m benchmarks.voice_check` | Tests mic, recognition and voices outside the chat; shows speed and memory. |
 | `python -m benchmarks.voice_check --speak-only` | Only plays the sample sentence in each language. |
 | `python -m benchmarks.voice_check --lang te` | Tests with the language fixed to Telugu (`en`, `hi` also work). |
 | `python -m benchmarks.voice_check --model medium` | Tests a different Whisper size (download it first). |
+| `python -m benchmarks.voice_check --model large-v3-turbo --lang te --skip-voices` | Tests the bigger "turbo" model on Telugu, without playing the sample voices. |
 | `arecord -l` / `aplay -l` | Lists microphones / speakers the system sees. |
 | `arecord -d 3 -f cd /tmp/mic_test.wav && aplay /tmp/mic_test.wav` | Records 3 seconds and plays it back: a quick microphone test. |
 | `wpctl status` | Shows PipeWire's audio devices and which mic and speaker are the defaults. |

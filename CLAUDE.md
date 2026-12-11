@@ -195,6 +195,12 @@ Structured output with Ollama (lessons from Stage 5):
 - Laptop check (Whisper small, CPU int8, 6 threads): English understood correctly in 3/3,
   about 2.1-2.5 s per utterance whatever its length (real-time factor 0.22-0.95), model loads
   in 0.6 s, peak memory about 1 GB. Piper English: 4.7 s of speech made in 0.6 s.
+  Second check: Hindi detected (0.94) and understood roughly (colloquial words wrong);
+  Telugu detected (0.92) but 0/2 recognised: once ",-." after 23.5 s of temperature retries,
+  once nothing. Fix: one pass at temperature 0 (`ASSISTANT_VOICE_STT_RETRY=false`), text without
+  letters counts as "couldn't make out the words". Next: try `large-v3-turbo` for Telugu
+  (`--whisper large-v3-turbo`); if still poor, a Telugu fine-tuned Whisper converted to CTranslate2.
+  Piper Telugu/Hindi: about 6 s of speech made in 0.7 s.
 - Push-to-talk in the terminal only (Enter to start and stop); no global hotkey (would need
   keyboard access for the whole desktop). The mic is open only while recording; audio stays in
   memory, never on disk. Audit `voice_input` logs seconds, language and length, not the words.

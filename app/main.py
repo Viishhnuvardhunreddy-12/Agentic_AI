@@ -210,7 +210,7 @@ def build_voice(settings: Settings, audit: AuditLog, thread_id: Callable[[], str
 
     stt = SpeechToText(whisper_model_dir(settings.voice_models_dir, settings.voice_stt_model),
                        languages=settings.voice_languages, language=settings.voice_language,
-                       threads=settings.voice_stt_threads)
+                       threads=settings.voice_stt_threads, retry_temperatures=settings.voice_stt_retry)
     stt.model()  # load now (a few seconds) so the first question isn't slow; fails early if missing
     tts = TextToSpeech(settings.voice_tts_voices, settings.piper_voices_dir,
                        max_chars=settings.voice_max_spoken_chars)
@@ -371,7 +371,11 @@ def listen(voice) -> str:
         print(f"⚠️ {exc}")
         return ""
     if not heard.text:
-        print("  (I didn't hear anything. Check the microphone, or speak a little louder.)")
+        if heard.unclear:
+            print(f"  (I heard speech but couldn't make out the words [{voice.describe(heard)}]. "
+                  "Please try again, or fix the language with /lang en, /lang te or /lang hi.)")
+        else:
+            print("  (I didn't hear anything. Check the microphone, or speak a little louder.)")
         return ""
     print(f"you said> {heard.text}")
     print(f"  [{voice.describe(heard)}]")

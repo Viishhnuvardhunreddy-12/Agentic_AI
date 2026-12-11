@@ -152,3 +152,19 @@ def test_session_listens_and_speaks(tmp_path, model_dir):
     session.say(["Done."])
     session.notify_approval()
     assert [t for _, t in said] == ["Done.", APPROVAL_NOTICE] and len(io.played) == 2
+
+
+def test_punctuation_only_is_reported_as_unclear(model_dir):
+    # seen on the laptop: Telugu detected (0.92) but Whisper returned ",-."
+    fake = FakeWhisper([("te", 0.92)], text=",-.")
+    t = stt_with(model_dir, fake).transcribe(speech())
+    assert t.text == "" and t.unclear and t.language == "te"
+
+
+def test_one_pass_at_temperature_zero_by_default(model_dir):
+    fake = FakeWhisper([("en", 0.9)])
+    stt_with(model_dir, fake).transcribe(speech())
+    assert fake.calls[0]["temperature"] == 0.0
+    fake2 = FakeWhisper([("en", 0.9)])
+    stt_with(model_dir, fake2, retry_temperatures=True).transcribe(speech())
+    assert fake2.calls[0]["temperature"] == [0.0, 0.2, 0.4]

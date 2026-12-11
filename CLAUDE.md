@@ -180,8 +180,8 @@ Structured output with Ollama (lessons from Stage 5):
   in the page header, which the extractor threw away. `extract_main_text` now returns the page's
   own date (trafilatura metadata, "" when the page has none); it goes into `<source published=...>`,
   the known dates and the source list. Limits: English month names only; a false claim that IS in a page (vandalised wiki,
-  fake site) still gets through; the citations are the user's check. `--debug` logs the source
-  text the model saw, so a wrong answer can be traced to the page or to the model.
+  fake site) still gets through; the citations are the user's check. `--debug` (which sets the `app` loggers to DEBUG;
+  libraries stay quiet) saves the source text the model saw in `logs/assistant.log`, so a wrong answer can be traced to the page or to the model.
   No file access at all: to save research, the user says "put that into a PDF" (document agent).
 - Eval: `benchmarks/research_eval.py` (fixed pages with planted injections + live questions).
 - `app/agents/multi_step_agent.py`: "find X and put it in a PDF". The document parser runs first;

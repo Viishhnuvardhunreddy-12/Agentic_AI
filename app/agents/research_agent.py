@@ -48,7 +48,8 @@ the question, say that plainly instead of guessing.
 The user's own guesses ("I think X changed") are not facts: check them against the sources and
 say plainly when the sources don't support them.
 Every date, year and number you write must be copied from the sources. Never work out new dates
-or durations, and never use today's date as the date of an event.
+or durations, and never use today's date as the date of an event. A source's published date is
+when the page came out; an event it reports as news happened around then, not today.
 Cite every fact with its source number in square brackets, like [1] or [2][3].
 Write in the language of the question. Match the length to the question: a simple fact (a
 time, a date, a number, a name, a yes or no) gets one or two sentences; only a request to
@@ -192,11 +193,15 @@ def drop_unsupported_dates(answer: str, known: set[tuple[int, ...]]) -> tuple[st
     return text, dropped
 
 
+def page_date(r: SearchResult, page: Page) -> str:
+    """The page's own date (from its metadata), else the date the search engine gives."""
+    return page.published or r.published or ""
+
+
 def source_line(k: int, r: SearchResult, page: Page) -> str:
-    """One line of the source list; the page date, when the search engine knows it, helps
-    the user see how old the information is."""
+    """One line of the source list; the page date helps the user see how old it is."""
     title = page.title or r.title
-    m = _ISO.search(r.published or "")
+    m = _ISO.search(page_date(r, page))
     when = ""
     if m:
         try:
@@ -283,7 +288,8 @@ class ResearchAgent:
         for i, (r, page, text, full) in enumerate(sources, 1):
             title = (page.title or r.title).replace('"', "'")
             kind = "page text" if full else "search snippet only"
-            date_note = f" published=\"{r.published}\"" if r.published else ""
+            when = page_date(r, page)
+            date_note = f" published=\"{when}\"" if when else ""
             blocks.append(f'<source id="{i}" title="{title}"{date_note} ({kind})>\n{text}\n</source>')
         answer = self.answer([
             SystemMessage(f"{ANSWER_PROMPT}\nToday is {self.today():%A, %d %B %Y} (laptop clock). "
@@ -296,7 +302,7 @@ class ResearchAgent:
         ]).strip()
         log.debug("Research sources given to the model:\n%s", "\n\n".join(blocks))
         log.debug("Research answer before checks: %s", answer)
-        known = set().union(*(dates_in(f"{text} {r.published}") for r, _p, text, _f in sources))
+        known = set().union(*(dates_in(f"{text} {page_date(r, p)}") for r, p, text, _f in sources))
         answer, dropped = drop_unsupported_dates(answer, known)
         if dropped:
             self.audit.record("unsupported_removed", thread_id=thread, count=len(dropped))

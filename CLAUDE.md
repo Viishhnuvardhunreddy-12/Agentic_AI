@@ -174,7 +174,12 @@ Structured output with Ollama (lessons from Stage 5):
   whose date (full date, month + year, or "in 2025") appears in no source, audits
   `unsupported_removed` and tells the user. The prompt says dates and numbers must be copied from
   the sources, today's date is only for judging what is newest, and the user's guesses are not
-  facts. Limits: English month names only; a false claim that IS in a page (vandalised wiki,
+  facts. Second cause, found with an outside check of the same question (resigned 11 November,
+  announced 12 November, reinstated 23 November 2026, so "11 days" was right and only the dates
+  were wrong): the press release text said "today ... effective immediately" and its date was only
+  in the page header, which the extractor threw away. `extract_main_text` now returns the page's
+  own date (trafilatura metadata, "" when the page has none); it goes into `<source published=...>`,
+  the known dates and the source list. Limits: English month names only; a false claim that IS in a page (vandalised wiki,
   fake site) still gets through; the citations are the user's check. `--debug` logs the source
   text the model saw, so a wrong answer can be traced to the page or to the model.
   No file access at all: to save research, the user says "put that into a PDF" (document agent).

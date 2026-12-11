@@ -176,3 +176,18 @@ def test_answer_with_only_unsupported_dates_says_so(tmp_path):
     graph, _ = make(tmp_path, FakeSearch(results), FakeFetcher({}), Recorder(SearchQuery(query="q")),
                     Recorder("A new CEO started on 9 December 2026 [1]."))
     assert ask(graph, "did the nvidia CEO change?").startswith("The pages I found don't give a clear answer")
+
+
+def test_page_date_reaches_the_model_and_counts_as_known(tmp_path):
+    # Seen on the laptop: a press release said "today ... effective immediately" and its date was
+    # only in the page header; the model then used today's date. The page's own date now goes in.
+    results = [SearchResult("Board reinstates CEO", "https://a.org/r", "")]
+    pages = {"https://a.org/r": Page("https://a.org/r", "Board reinstates CEO",
+                                     "The board today reinstated the CEO, effective immediately.",
+                                     published="2026-11-23")}
+    answer = Recorder("The board reinstated him on 23 November 2026 [1].")
+    graph, _ = make(tmp_path, FakeSearch(results), FakeFetcher(pages), Recorder(SearchQuery(query="q")), answer)
+    reply = ask(graph, "was the CEO reinstated?")
+    assert reply.startswith("The board reinstated him on 23 November 2026 [1].")   # supported: kept
+    assert "[1] Board reinstates CEO (23 November 2026) - https://a.org/r" in reply
+    assert 'published="2026-11-23"' in answer.seen[0][1].content

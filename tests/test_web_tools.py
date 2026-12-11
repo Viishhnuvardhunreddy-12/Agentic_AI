@@ -113,3 +113,14 @@ def test_searx_down_gives_start_instructions():
 
     with pytest.raises(WebError, match="docker compose up"):
         SearxClient("http://127.0.0.1:8888", transport=httpx.MockTransport(handler)).search("q")
+
+
+def test_page_date_comes_from_the_header():
+    from app.tools.web_tools import extract_main_text
+    body = "<p>" + "The board today announced the change, effective immediately. " * 6 + "</p>"
+    dated = ('<html><head><title>News</title><meta property="article:published_time" '
+             f'content="2026-11-23T08:00:00Z"></head><body><article>{body}</article></body></html>')
+    title, text, published = extract_main_text(dated, "https://example.com/n")
+    assert (title, published) == ("News", "2026-11-23") and "effective immediately" in text
+    undated = f"<html><head><title>N</title></head><body><article>{body}</article></body></html>"
+    assert extract_main_text(undated, "https://example.com/n")[2] == ""

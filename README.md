@@ -12,7 +12,7 @@ No cloud LLMs and no paid APIs. Target hardware: 16 GB RAM, RTX 3050 with 4 GB V
 | 3 | LangGraph core (supervisor, memory) | ✅ done: router 22/23 on laptop |
 | 4 | File tools and security layer | ✅ done (file agent eval 12/12, laptop chat test passed) |
 | 5 | Document read/write (PDF, DOCX, MD, TXT, XLSX) | ✅ done (document eval 11/11 and 8/9) |
-| 6 | SearXNG web research | 🧪 built, validating on laptop |
+| 6 | SearXNG web research | ✅ done |
 | 7 | Voice (faster-whisper and Piper) | ⏳ |
 | 8 | Web UI (FastAPI) | ⏳ |
 | 9 | Docker Compose | ⏳ |

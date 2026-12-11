@@ -210,8 +210,8 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 3 | LangGraph core: state, supervisor, SQLite memory, CLI | done (router eval 22/23) |
 | 4 | File tools and security layer (permissions, approvals, audit) | done (file agent eval 12/12) |
 | 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | done (document eval 11/11, 8/9) |
-| 6 | SearXNG (Docker) and research subgraph | in progress (SearXNG in `deploy/searxng/`, 127.0.0.1:8888) |
-| 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | |
+| 6 | SearXNG (Docker) and research subgraph | done (research eval live 3/3, fixed 2/3; multi-step and document updates checked on the laptop) |
+| 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | next (inspecting audio first) |
 | 8 | FastAPI web UI: chat, approvals, history, logs | |
 | 9 | Docker Compose: app and SearXNG; Ollama stays on the host | |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |

@@ -91,6 +91,13 @@ class AudioIO:
         audio = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
         return resample(audio, rate)
 
+    def stop(self) -> None:
+        """Stop what is playing now (called from another thread than play())."""
+        try:
+            self.sd.stop()
+        except Exception as exc:  # nothing playing, or the device went away
+            log.debug("stop: %s", exc)
+
     def play(self, audio: np.ndarray, rate: int) -> None:
         """Play and wait. Ctrl+C stops the speech (and nothing else)."""
         if len(audio) == 0:

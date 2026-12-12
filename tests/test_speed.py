@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import httpx
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langchain_core.output_parsers import PydanticOutputParser
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -46,9 +46,9 @@ def test_main_builds_capped_models():
 class CutOff(FakeListChatModel):
     """Answers like Ollama does when it reaches num_predict: done_reason "length"."""
 
-    def invoke(self, *args, **kwargs):
-        msg = super().invoke(*args, **kwargs)
-        return AIMessage(msg.content, response_metadata={"done_reason": "length"})
+    def stream(self, *args, **kwargs):  # the last chunk carries done_reason, like Ollama's
+        yield from super().stream(*args, **kwargs)
+        yield AIMessageChunk("", response_metadata={"done_reason": "length"})
 
 
 def test_cut_off_chat_reply_ends_at_a_full_sentence(tmp_path):

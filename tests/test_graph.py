@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
+from langchain_core.outputs import ChatGenerationChunk
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.graph.nodes import STUB_REPLIES
@@ -59,6 +60,9 @@ def test_chat_model_failure_gives_friendly_message(router):
         def _call(self, *a, **k):
             raise ConnectionError("ollama down")
 
+        def _stream(self, *a, **k):  # the chat node streams
+            raise ConnectionError("ollama down")
+
     graph = build_graph(Boom(responses=["x"]), router, InMemorySaver())
     result = run(graph, "hi")
     assert "Ollama" in result["messages"][-1].content
@@ -95,6 +99,9 @@ def test_chat_history_is_trimmed(router):
         def _call(self, messages, *a, **k):
             seen.append(len(messages))
             return "ok"
+
+        def _stream(self, messages, *a, **k):  # the chat node streams
+            yield ChatGenerationChunk(message=AIMessageChunk(self._call(messages)))
 
     graph = build_graph(Spy(responses=["ok"]), router, InMemorySaver(), max_history_messages=4)
     for i in range(5):

@@ -279,6 +279,9 @@ Structured output with Ollama (lessons from Stage 5):
   Repetition loops (compression ratio > 2.4, Whisper's own test) count as "couldn't make out".
   Still to try if Telugu stays weak: a Telugu fine-tuned Whisper converted to CTranslate2
   (needs a one-time transformers/torch install for the conversion).
+- The user paused Telugu for voice (Dec 2026: 0/2 recognised, slowest in tokens) and uses English
+  and Hindi: `ASSISTANT_VOICE_LANGUAGES='["en", "hi"]'` in their own `.env`. Telugu code, voices
+  and the clock's Telugu answers stay; typed Telugu still works. Re-enable by adding "te".
 - Push-to-talk in the terminal only (Enter to start and stop); no global hotkey (would need
   keyboard access for the whole desktop). The mic is open only while recording; audio stays in
   memory, never on disk. Audit `voice_input` logs seconds, language and length, not the words.
@@ -319,8 +322,8 @@ Structured output with Ollama (lessons from Stage 5):
   26.6 s, and a Telugu chat reply **8 min 0 s**. The user gave up after 5 minutes. Cause: the chat model had no
   `num_predict`, so it ran until the 8K context was full (the Telugu text repeated itself). Qwen's
   tokenizer needs several times more tokens for Telugu/Hindi than for English, so every cap
-  allows less text in those languages. Ctrl+C in the CLI doesn't stop Ollama's generation, so the
-  GPU stayed busy.
+  allows less text in those languages. Ctrl+C in the CLI didn't stop Ollama's generation, so the
+  GPU stayed busy (fixed for chat answers, below).
 - Every model call now has a cap (`num_predict`): chat 512, router 120, file-agent tool call 512,
   search query 60, document parse 300, research answer and documents 1500 (`ASSISTANT_*_MAX_TOKENS`).
   The router already parsed partial JSON cut inside `reason`. A cut before it is now saved by
@@ -338,8 +341,30 @@ Structured output with Ollama (lessons from Stage 5):
 - Page dates: a published date of 1 January read from the page metadata is usually a copyright
   line ("(c) 2025"). It is dropped unless the page states that date in full. `SafeFetcher` sends
   `Accept-Language: en, hi, te`, so sites don't pick a language from the server's location.
-- Not done yet: streaming the reply and speaking while it is generated, stopping the generation
-  on Ctrl+C, and splitting "time and weather in X" (today the whole question goes to web research,
+- Live chat answers (`app/graph/live_reply.py`): the chat node streams the model (`chat_model.stream`)
+  through `LiveReply`, which passes on each sentence once the next one has started (". " + a
+  capital or a non-Latin letter, the Devanagari danda, or a line break; "3.5", "e.g. near" and
+  "1." alone are not ends), without emojis and repeated sentences. The saved reply is exactly the
+  pieces passed on, and a cut-off reply ends with " ...". `ReplyStream` is the hook: the CLI sets
+  its listener for one turn, prints the pieces after "assistant> " and does not print the saved
+  reply again (same text). The CLI runs the graph with `stream(stream_mode=["updates", "values"])`
+  (`run_graph`; interrupts are collected like `invoke` does), and the debug route line appears
+  as soon as the route is chosen. Fake-server demo: the first sentence was ready at 0.9 s, the
+  whole answer at 3.6 s.
+  Only chat is live: research and document answers are checked by code (dates, numbers, citations,
+  task talk) before anyone sees them, so they still appear whole.
+  Don't use LangGraph's "custom"/"messages" stream modes for this: with them LangGraph runs the
+  node in a worker thread, Ctrl+C reaches only the main thread, and on exit LangGraph waits for
+  the node to finish, so Ctrl+C would hang until the whole answer was written. With "updates" and
+  "values" a single node runs in the caller's thread, so Ctrl+C stops the model's HTTP stream
+  (`closing(...)` in the chat node) and Ollama stops writing. Tested with a fake Ollama server.
+- Voice: `VoiceSession.speak_part` speaks each live sentence on a background thread while the
+  model writes the next one, with the same spoken-length limit ("The rest is on the screen"); a
+  language without a downloaded voice is explained once, not per sentence. `say()` (whole replies,
+  the approval notice) waits for the queue first; the CLI waits until speech has finished before
+  the next prompt (so the mic never records the assistant), and Ctrl+C stops the speech
+  (`stop_speaking`: queued sentences are dropped, `AudioIO.stop`).
+- Not done yet: splitting "time and weather in X" (today the whole question goes to web research,
   so the time comes from a web page instead of the clock).
 
 ## Directory layout (grows stage by stage)
@@ -375,7 +400,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 4 | File tools and security layer (permissions, approvals, audit) | done (file agent eval 12/12) |
 | 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | done (document eval 11/11, 8/9) |
 | 6 | SearXNG (Docker) and research subgraph | done (research eval live 3/3, fixed 2/3; multi-step and document updates checked on the laptop) |
-| 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | in progress (push-to-talk built; laptop check next) |
+| 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | in progress (push-to-talk and live answers built; laptop check next, then VAD) |
 | 8 | FastAPI web UI: chat, approvals, history, logs | |
 | 9 | Docker Compose: app and SearXNG; Ollama stays on the host | |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |

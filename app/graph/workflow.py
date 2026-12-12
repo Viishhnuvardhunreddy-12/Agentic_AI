@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from app.agents.file_agent import FileAgent
     from app.agents.multi_step_agent import MultiStepAgent
     from app.agents.research_agent import ResearchAgent
+    from app.graph.live_reply import ReplyStream
 
 
 def build_graph(
@@ -48,12 +49,14 @@ def build_graph(
     clock_agent: "ClockAgent | None" = None,
     max_history_messages: int = 20,
     router_context_messages: int = 4,
+    reply_stream: "ReplyStream | None" = None,
 ) -> CompiledStateGraph:
     nodes = build_nodes(
         chat_model,
         router,
         max_history_messages=max_history_messages,
         router_context_messages=router_context_messages,
+        reply_stream=reply_stream,  # the chat answer, sentence by sentence (CLI, later the web UI)
     )  # the chat node reads the laptop clock itself (app.tools.clock.now_line)
 
     model_router = nodes["supervisor"]

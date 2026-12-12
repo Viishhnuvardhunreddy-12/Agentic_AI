@@ -9,11 +9,13 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable, Sequence
+from contextlib import closing
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 
+from app.graph.live_reply import LiveReply, ReplyStream
 from app.graph.routing import ROUTER_PROMPT, RouteDecision
 from app.tools.clock import Now, laptop_now, now_line
 from app.graph.state import AssistantState
@@ -154,8 +156,10 @@ def build_nodes(
     max_history_messages: int = 20,
     router_context_messages: int = 4,
     now: Now = laptop_now,
+    reply_stream: ReplyStream | None = None,
 ) -> dict[str, Callable[[AssistantState], dict[str, Any]]]:
-    """Return the node functions keyed by node name."""
+    """Return the node functions keyed by node name. With a `reply_stream`, the chat answer is
+    passed on sentence by sentence while the model writes it."""
 
     def supervisor(state: AssistantState) -> dict[str, Any]:
         recent = [m for m in state["messages"] if isinstance(m, (HumanMessage, AIMessage))]
@@ -170,15 +174,20 @@ def build_nodes(
 
     def chat(state: AssistantState) -> dict[str, Any]:
         history = state["messages"][-max_history_messages:]
+        live = LiveReply(reply_stream.emit if reply_stream else None)
         try:
             # the model's own idea of "now" is its training date (it said "after 2024"):
             # give it the laptop's date and time on every call
-            answer = chat_model.invoke([SystemMessage(f"{CHAT_SYSTEM_PROMPT}\n{now_line(now)}"), *history])
-            text = drop_repeats(strip_emoji(str(answer.content)))
-            if was_cut_off(answer):
-                log.info("Chat reply reached the length cap; trimmed to a full sentence")
-                text = trim_to_sentence(text)
-            reply = AIMessage(text)
+            cut_off = False
+            prompt = [SystemMessage(f"{CHAT_SYSTEM_PROMPT}\n{now_line(now)}"), *history]
+            # closing() ends the HTTP stream as soon as this stops (Ctrl+C), so Ollama stops too
+            with closing(chat_model.stream(prompt)) as chunks:
+                for chunk in chunks:
+                    live.feed(str(chunk.content))  # complete sentences are shown/spoken at once
+                    cut_off = cut_off or was_cut_off(chunk)
+            if cut_off:
+                log.info("Chat reply reached the length cap; it ends at its last full sentence")
+            reply = AIMessage(live.finish(cut_off))
         except Exception as exc:
             log.error("Chat model failed: %s", exc)
             reply = AIMessage(

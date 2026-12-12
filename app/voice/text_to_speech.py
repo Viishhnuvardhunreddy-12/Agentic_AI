@@ -85,6 +85,11 @@ class TextToSpeech:
     def voice_path(self, language: str) -> Path:
         return self.voices_dir / f"{self.voices.get(language, '')}.onnx"
 
+    def has_voice(self, language: str) -> bool:
+        """True when this language's own voice is downloaded (no English stand-in needed)."""
+        return language in self._loaded or (bool(self.voices.get(language))
+                                            and self.voice_path(language).is_file())
+
     def _voice(self, language: str) -> tuple[str, Any]:
         """The voice for a language; English if that language's voice isn't downloaded."""
         for lang in dict.fromkeys([language, "en"]):

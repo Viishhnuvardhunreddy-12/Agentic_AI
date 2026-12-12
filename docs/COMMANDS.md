@@ -76,7 +76,7 @@ Type these at the `you>` prompt.
 | `y` / `n` | Answer to an approval question (move, rename, trash, or replacing a document). Only `y` or `n` count. |
 | `Ctrl+C` (while it speaks) | Stops the spoken reply; the text stays on screen. |
 | `Ctrl+C` (while recording) | Cancels the recording; nothing is sent. |
-| `Ctrl+C` (while it is answering) | Stops that answer; the chat stays open (type `/quit` to leave). |
+| `Ctrl+C` (while it is answering) | Stops that answer, and the model stops writing too (the graphics card is free again); the chat stays open (type `/quit` to leave). A chat answer appears, and is spoken, sentence by sentence while it is written. |
 
 ## 5. Things you can ask (examples)
 

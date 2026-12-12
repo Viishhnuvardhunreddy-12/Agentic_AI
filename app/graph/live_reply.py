@@ -1,0 +1,106 @@
+"""Live replies: show and speak a chat answer sentence by sentence while the model writes it.
+
+Seen on the laptop: a Hindi chat reply took 27 s, and nothing appeared or was said until the
+end. With live replies the first sentence appears (and is spoken) after a second or two.
+
+Only the chat answer is live. Research and document answers are not: code checks them first
+(dates, numbers, citations, task talk), and a sentence must not be shown before it is checked.
+
+`LiveReply` cuts the model's text into sentences and cleans each one as it completes (no
+emojis, no repeated sentences); the saved reply is exactly the pieces it passed on, so what
+the user saw and heard is what the conversation keeps. `ReplyStream` is the hook between the
+chat node and whoever shows the pieces (the CLI now, the web UI in Stage 8). The node runs in
+the caller's thread, so Ctrl+C stops the model's HTTP stream directly (Ollama then stops).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+
+Listener = Callable[[str], None]
+
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿⬀-⯿️‍]")
+# a sentence ends at . ! ? or the Devanagari danda followed by a space, or at a line break; it is
+# complete once the next sentence has started. "3.5" (no space) and "e.g. near" (next word in
+# lower case) are not ends. Hindi and Telugu have no capitals, so any other letter counts.
+_BOUNDARY = re.compile(r"(?:[.!?।]+[\"')\]]*\s+(?=[^\sa-z])|\n\s*(?=\S))")
+_LETTER = re.compile(r"[^\W\d_]")
+
+
+class ReplyStream:
+    """Passes live reply pieces to a listener set by the caller for one turn (or to no one)."""
+
+    def __init__(self) -> None:
+        self.listener: Listener | None = None
+
+    def emit(self, piece: str) -> None:
+        if self.listener is not None and piece:
+            self.listener(piece)
+
+
+def _clean(piece: str) -> str:
+    piece = _EMOJI.sub("", piece)
+    piece = re.sub(r" {2,}", " ", piece)
+    piece = re.sub(r"[ \t]+\n", "\n", piece)
+    return re.sub(r"\n{3,}", "\n\n", piece)
+
+
+def _key(sentence: str) -> str:
+    return re.sub(r"\W+", " ", sentence).strip().lower()
+
+
+class LiveReply:
+    """Feed it the model's text as it arrives; it passes on complete, cleaned sentences."""
+
+    def __init__(self, emit: Listener | None = None) -> None:
+        self._emit = emit
+        self._buffer = ""
+        self._seen: set[str] = set()
+        self.pieces: list[str] = []
+
+    @property
+    def text(self) -> str:
+        return "".join(self.pieces).strip()
+
+    def _pass_on(self, piece: str) -> None:
+        piece = _clean(piece)
+        if not self.pieces:
+            piece = piece.lstrip()
+        elif self.pieces[-1][-1:].isspace():
+            piece = piece.lstrip(" \t")  # a removed emoji left a space at the start
+        key = _key(piece)
+        if key and key in self._seen and len(key) > 12:
+            return  # a small model can loop and say the same sentence again (mostly in Telugu)
+        self._seen.add(key)
+        if piece:
+            self.pieces.append(piece)
+            if self._emit is not None:
+                self._emit(piece)
+
+    def feed(self, text: str) -> None:
+        self._buffer += text
+        start = 0
+        for m in _BOUNDARY.finditer(self._buffer):
+            if not _LETTER.search(self._buffer[start:m.end()]):
+                continue  # "1. " or "2." alone is a list number, not a sentence
+            self._pass_on(self._buffer[start:m.end()])
+            start = m.end()
+        self._buffer = self._buffer[start:]
+
+    def finish(self, cut_off: bool = False) -> str:
+        """Pass on what is left and return the whole reply. A reply cut off at the output cap
+        ends with " ..." after its last complete sentence (or after all of it, when the
+        complete sentences are less than 30% of the text)."""
+        rest = _clean(self._buffer)
+        self._buffer = ""
+        if not cut_off:
+            if rest.strip():
+                self._pass_on(rest.rstrip())
+            return self.text
+        done = "".join(self.pieces)
+        if not done.strip() or len(done) < 0.3 * (len(done) + len(rest)):
+            self._pass_on(rest.rstrip() + " ...")
+        else:
+            self._pass_on("..." if done[-1:].isspace() else " ...")
+        return self.text

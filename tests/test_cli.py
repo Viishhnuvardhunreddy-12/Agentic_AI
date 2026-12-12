@@ -25,12 +25,23 @@ def test_approval_eof_means_no(monkeypatch):
     assert main.ask_approval({"summary": "plan"}) is False
 
 
+class InvokeGraph:
+    """A fake graph written with invoke(); run_turn streams, so stream() replays invoke()."""
+
+    def stream(self, payload, config, stream_mode=None):
+        result = dict(self.invoke(payload, config))
+        interrupts = result.pop("__interrupt__", None)
+        if interrupts:
+            yield "updates", {"__interrupt__": interrupts}
+        yield "values", result
+
+
 def test_run_turn_prints_every_new_reply(capsys):
     from langchain_core.messages import AIMessage, HumanMessage
 
     from app.main import run_turn
 
-    class Graph:
+    class Graph(InvokeGraph):
         def invoke(self, payload, config):
             return {"messages": [HumanMessage("old"), AIMessage("old reply"), HumanMessage("new"),
                                  AIMessage("Research answer [1]"), AIMessage("Saved x.pdf")]}
@@ -51,7 +62,7 @@ def test_run_turn_shows_answer_before_approval_and_calls_voice_hooks(monkeypatch
     events = []
     monkeypatch.setattr(main_mod, "ask_approval", lambda payload: events.append("asked") or True)
 
-    class Graph:
+    class Graph(InvokeGraph):
         calls = 0
 
         def invoke(self, payload, config):

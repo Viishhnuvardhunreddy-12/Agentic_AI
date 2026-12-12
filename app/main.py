@@ -31,6 +31,7 @@ from app.agents.file_agent import FileAgent, make_llm_tool_caller
 from app.agents.multi_step_agent import MultiStepAgent
 from app.agents.research_agent import ResearchAgent, make_llm_answerer, make_llm_query_maker
 from app.config import Settings, get_settings
+from app.graph.live_reply import ReplyStream
 from app.graph.nodes import make_llm_router
 from app.graph.workflow import build_graph
 from app.llm import OllamaUnavailable, check_ollama, make_chat_model
@@ -178,13 +179,52 @@ def ask_approval(payload: dict) -> bool:
         print("Please type y (yes) or n (no).")  # empty Enter no longer counts as an answer
 
 
+def run_graph(graph, payload, config: dict, debug: bool) -> dict:
+    """What graph.invoke returns, but streamed: in debug mode the route is printed as soon as
+    it is decided, and a live chat answer reaches the screen while it is written."""
+    latest: dict = {}
+    interrupts: list = []
+    for mode, data in graph.stream(payload, config, stream_mode=["updates", "values"]):
+        if mode == "values":
+            latest = data
+        elif isinstance(data, dict):
+            interrupts.extend(data.get("__interrupt__", ()))
+            route = data.get("supervisor")
+            if debug and isinstance(route, dict) and "intent" in route:
+                print(f"  [route: {route['intent']} | {route.get('route_reason')}]")
+    return {**latest, "__interrupt__": interrupts} if interrupts else latest
+
+
 def run_turn(graph, payload, config: dict, debug: bool, *,
              on_reply: Callable[[str], None] | None = None,
-             on_approval: Callable[[], None] | None = None) -> list[str]:
-    """Invoke the graph and keep resolving approval pauses until the turn is finished.
+             on_approval: Callable[[], None] | None = None,
+             live: ReplyStream | None = None,
+             on_part: Callable[[str], None] | None = None) -> list[str]:
+    """Run the graph and keep resolving approval pauses until the turn is finished.
     Prints each new assistant reply as soon as it exists (a research answer appears before
-    the approval question that follows it) and returns them all."""
+    the approval question that follows it) and returns them all. A chat answer appears
+    sentence by sentence while the model writes it (`live`); `on_part` gets each sentence
+    (the voice speaks it), `on_reply` every other reply."""
     shown: list[str] = []
+    parts: list[str] = []  # live pieces of the current graph call
+
+    def on_piece(piece: str) -> None:
+        print(piece if parts else f"assistant> {piece}", end="", flush=True)
+        parts.append(piece)
+        if on_part:
+            on_part(piece)
+
+    def call(p) -> dict:
+        parts.clear()
+        if live is not None:
+            live.listener = on_piece
+        try:
+            return run_graph(graph, p, config, debug and isinstance(p, dict))
+        finally:
+            if live is not None:
+                live.listener = None
+            if parts:
+                print()  # end the live line (also when Ctrl+C stopped it)
 
     def show(result: dict) -> None:
         # a multi-step turn adds several replies (the research answer, then "Saved ..."):
@@ -192,17 +232,19 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
         msgs = result.get("messages", [])
         last_user = max((i for i, m in enumerate(msgs) if isinstance(m, HumanMessage)), default=-1)
         replies = [str(m.content) for m in msgs[last_user + 1:] if isinstance(m, AIMessage)]
+        streamed = "".join(parts).strip()
         for reply in replies[len(shown):]:
-            print(f"assistant> {reply}")
             shown.append(reply)
+            if streamed and reply == streamed:
+                streamed = ""  # already on the screen and spoken, piece by piece
+                continue
+            print(f"assistant> {reply}")
             if on_reply:
                 on_reply(reply)
 
     take_steps()  # forget timings from an earlier, interrupted turn
     started = time.monotonic()
-    result = graph.invoke(payload, config)
-    if debug and isinstance(payload, dict):
-        print(f"  [route: {result.get('intent')} | {result.get('route_reason')}]")
+    result = call(payload)
     show(result)
     if debug:
         print(f"  [time: {describe_steps(take_steps())}; total {time.monotonic() - started:.1f} s]")
@@ -211,7 +253,7 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
             on_approval()
         approved = ask_approval(result["__interrupt__"][0].value)
         started = time.monotonic()
-        result = graph.invoke(Command(resume={"approved": approved}), config)
+        result = call(Command(resume={"approved": approved}))
         show(result)
         if debug:
             print(f"  [time: {describe_steps(take_steps())}; total {time.monotonic() - started:.1f} s]")
@@ -268,6 +310,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"❌ File access settings rejected: {exc}")
         return 1
 
+    reply_stream = ReplyStream()  # the chat answer, sentence by sentence, while it is written
     with sqlite_checkpointer(settings.checkpoint_db) as checkpointer:
         graph = build_graph(
             chat_model,
@@ -280,6 +323,7 @@ def main(argv: list[str] | None = None) -> int:
             clock_agent=ClockAgent(audit),
             max_history_messages=settings.max_history_messages,
             router_context_messages=settings.router_context_messages,
+            reply_stream=reply_stream,
         )
 
         existing = list_threads(settings.checkpoint_db)
@@ -358,10 +402,17 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             try:
+                if voice:
+                    voice.begin_turn()
                 run_turn(graph, {"messages": [HumanMessage(text)]}, config, args.debug,
                          on_reply=(lambda r: voice.say([r])) if voice else None,
-                         on_approval=voice.notify_approval if voice else None)
+                         on_approval=voice.notify_approval if voice else None,
+                         live=reply_stream, on_part=voice.speak_part if voice else None)
+                if voice:
+                    voice.wait_until_quiet()  # don't open the mic while it is still talking
             except KeyboardInterrupt:  # Ctrl+C while it works or speaks: stop this turn only
+                if voice:
+                    voice.stop_speaking()
                 print("\n  (stopped; type /quit to leave)")
             except Exception as exc:  # last-resort guard so the CLI never crashes
                 log.exception("Graph run failed")

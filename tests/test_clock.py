@@ -118,6 +118,9 @@ class Capture:
         self.seen.append(messages)
         return AIMessage("Sure! 😊 Today is a good day ✨")
 
+    def stream(self, messages, *a, **kw):  # the chat node streams its answer
+        yield self.invoke(messages)
+
 
 def test_chat_gets_the_real_date_and_no_emojis():
     model = Capture()

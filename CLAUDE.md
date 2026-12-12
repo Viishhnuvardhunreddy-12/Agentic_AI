@@ -409,6 +409,31 @@ Structured output with Ollama (lessons from Stage 5):
   server, driven with Playwright (chat streams sentence by sentence, link clickable, no console
   errors); an approval harness (card, Approve, audit rows). Laptop check with the real model next.
 
+## Docker (Stage 9, as built)
+
+- `Dockerfile` (repo root) + `deploy/compose.yaml` (includes `deploy/searxng/docker-compose.yml`):
+  the web UI (`python -m app.web`) and SearXNG; Ollama stays on the host (GPU). Voice stays in the
+  terminal chat on the host (no audio devices in the container): the image leaves out
+  faster-whisper, piper-tts, sounddevice and pytest.
+- Base `ubuntu:24.04` + its Python 3.12 in /opt/venv: the laptop's OS and Python. (python:3.12-slim
+  is Debian; its package mirror is blocked in the cloud session and the OS would differ.)
+  `fonts-dejavu-core` for Unicode PDFs. Default `USER 65534`; compose sets the user's id.
+- `network_mode: host`: the app reaches Ollama at 127.0.0.1:11434 without Ollama listening on the
+  Docker bridge; the UI binds 127.0.0.1 itself. User `${HOST_UID}:${HOST_GID}` and
+  `HOME=${HOST_HOME}` from git-ignored `deploy/.env` (Ubuntu's sudo resets HOME, so it can't come
+  from the shell). Mounts at the same paths as on the host: assistant_workspace, Downloads,
+  Documents (audit paths stay true), plus data/, logs/ (shared with the terminal chat) and .env
+  (read-only); `create_host_path: false` (a missing folder stops the start instead of Docker
+  creating it as root). read_only root, tmpfs /tmp, cap_drop ALL, no-new-privileges, 1 GB, 256 pids.
+- The SearXNG started on its own in Stage 6 must be stopped once (same container name).
+- Checked in the cloud session (`tests/test_docker.py` checks the settings without Docker): built
+  with the proxy CA and HTTPS apt sources added in a TEST-ONLY copy of the Dockerfile (the cloud
+  proxy refuses plain-HTTP apt; Docker Hub/ECR rate limits: pull worked on retry). Running: UI
+  as uid 1000, chat streamed in Playwright via a fake Ollama on the host, 401 without the token,
+  PDF written by the container owned by 1000 with DejaVu embedded, /etc, ~/.ssh and ../ refused,
+  only the 3 folders visible in HOME, code and /etc not writable, SearXNG /healthz 200 from the
+  app container. Found: root-owned logs/ made the app crash; it now prints the chown fix.
+
 ## Directory layout (grows stage by stage)
 
 ```
@@ -445,7 +470,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 6 | SearXNG (Docker) and research subgraph | done (research eval live 3/3, fixed 2/3; multi-step and document updates checked on the laptop) |
 | 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | built (push-to-talk, live answers, auto-stop and hands-free); laptop check next |
 | 8 | FastAPI web UI: chat, approvals, history, logs | built (tests and a fake-model browser check); laptop check next |
-| 9 | Docker Compose: app and SearXNG; Ollama stays on the host | |
+| 9 | Docker Compose: app and SearXNG; Ollama stays on the host | built (image built and run in the cloud session); laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

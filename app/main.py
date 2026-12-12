@@ -358,7 +358,12 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     settings = get_settings()
-    setup_logging(settings, args.debug)
+    try:
+        setup_logging(settings, args.debug)
+    except PermissionError as exc:  # e.g. logs/ made by root (sudo) or by a container
+        print(f"❌ I can't write {exc.filename}. Give the project's data and logs folders back to "
+              "your user:\n   sudo chown -R \"$USER:$USER\" data logs")
+        return 1
 
     try:
         check_ollama(settings)

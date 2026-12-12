@@ -1,0 +1,78 @@
+# The assistant's web UI and SearXNG in Docker (Stage 9). Ollama stays on the laptop.
+#
+# Once:   create deploy/.env with your home folder and user id (see docs/COMMANDS.md, section 16)
+# Start:  sudo docker compose -f deploy/compose.yaml up -d --build
+# Link:   sudo docker compose -f deploy/compose.yaml logs assistant | grep token
+# Stop:   sudo docker compose -f deploy/compose.yaml down
+#
+# Security choices:
+# - network_mode: host, so the app reaches Ollama on 127.0.0.1:11434 without Ollama having to
+#   listen anywhere else. The web UI itself binds 127.0.0.1 only (app/web.py): other computers
+#   on your network can't reach it. Web pages are fetched with the same checks as on the laptop.
+# - Runs as YOUR user id, not root: files it creates in your folders belong to you, and it can't
+#   touch anything your user can't.
+# - Only these folders are mounted: assistant_workspace, Downloads, Documents (the same allowed
+#   roots as without Docker), plus the project's data/ and logs/ (shared with the terminal chat)
+#   and your .env (read-only). The rest of your home folder isn't in the container at all.
+#   A folder that doesn't exist stops the start (create_host_path: false) instead of Docker
+#   creating it owned by root.
+# - Read-only root filesystem, all Linux capabilities dropped, no-new-privileges, memory and
+#   process limits, size-capped logs.
+include:
+  - searxng/docker-compose.yml
+
+services:
+  assistant:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: local-assistant:latest
+    container_name: assistant-web
+    restart: unless-stopped
+    network_mode: host
+    user: "${HOST_UID:?set HOST_UID in deploy/.env}:${HOST_GID:?set HOST_GID in deploy/.env}"
+    environment:
+      - HOME=${HOST_HOME:?set HOST_HOME in deploy/.env}
+      - RUNNING_IN_DOCKER=1
+    volumes:
+      - type: bind
+        source: ../.env
+        target: /app/.env
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ../data
+        target: /app/data
+        bind: {create_host_path: false}
+      - type: bind
+        source: ../logs
+        target: /app/logs
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${HOST_HOME}/assistant_workspace
+        target: ${HOST_HOME}/assistant_workspace
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${HOST_HOME}/Downloads
+        target: ${HOST_HOME}/Downloads
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${HOST_HOME}/Documents
+        target: ${HOST_HOME}/Documents
+        bind: {create_host_path: false}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 256
+    depends_on:
+      - searxng
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"

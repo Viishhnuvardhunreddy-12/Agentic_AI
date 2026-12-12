@@ -21,6 +21,7 @@ folder with the virtual environment active (section 1).
 13. [Getting updates (git)](#13-getting-updates-git)
 14. [Settings (.env)](#14-settings-env)
 15. [Quick troubleshooting](#15-quick-troubleshooting)
+16. [Docker: web page and SearXNG together (Stage 9)](#16-docker-web-page-and-searxng-together-stage-9)
 
 ---
 
@@ -235,3 +236,26 @@ Settings live in `~/Agentic_AI/.env` (private, never committed). `.env.example` 
 | "I didn't hear anything" | `python -m benchmarks.voice_check` | Check the peak level; raise the mic volume in Settings, Sound. |
 | A file seems gone | `ls -lt ~/assistant_workspace/.trash/` | Move it back with `mv`. |
 | Something else failed | `tail -n 50 logs/assistant.log` | Send the error lines to Claude. |
+| "I can't write .../logs/assistant.log" | `ls -l data logs` | `sudo chown -R "$USER:$USER" data logs` |
+
+## 16. Docker: web page and SearXNG together (Stage 9)
+
+Optional: instead of `python -m app.web` you can run the web page in Docker, together with SearXNG. Ollama stays
+on the laptop (it needs the GPU). Voice stays in the terminal chat (`python -m app.main --voice`), because the
+container has no microphone or speakers. The container runs as your own user, sees only `assistant_workspace`,
+`Downloads` and `Documents` from your home folder, and its own files are read-only.
+
+| Command | What it does |
+|---|---|
+| `sudo docker compose -f deploy/searxng/docker-compose.yml down` | One-time: stops the SearXNG you started on its own (Stage 6). It is part of the new stack now; two copies would clash. |
+| `printf 'HOST_HOME=%s\nHOST_UID=%s\nHOST_GID=%s\n' "$HOME" "$(id -u)" "$(id -g)" > deploy/.env` | One-time: writes your home folder and user id into `deploy/.env` (git-ignored), so the container runs as you. Run it WITHOUT sudo, so it writes your own details. |
+| `cat deploy/.env` | Check it: your home folder (e.g. `/home/viishhnu`) and your id (usually 1000). |
+| `sudo docker compose -f deploy/compose.yaml up -d --build` | Builds the app image (the first time downloads Ubuntu and the Python packages, about 450 MB) and starts the web page and SearXNG. They start again after a reboot. |
+| `sudo docker compose -f deploy/compose.yaml logs assistant \| grep token` | Shows the link to open (a new one after every restart). |
+| `sudo docker compose -f deploy/compose.yaml ps` | Shows whether both containers are running. |
+| `sudo docker compose -f deploy/compose.yaml logs --tail 30 assistant` | The app's last messages, e.g. why it stopped. |
+| `sudo docker compose -f deploy/compose.yaml down` | Stops both. Conversations, logs and files stay on the laptop. |
+| `sudo docker compose -f deploy/compose.yaml up -d --build` (after `git pull`) | Rebuilds with the new code. |
+
+If the app container keeps restarting, Ollama is usually not running yet (`systemctl status ollama`) or a folder
+is missing: `mkdir -p ~/assistant_workspace ~/Downloads ~/Documents`.

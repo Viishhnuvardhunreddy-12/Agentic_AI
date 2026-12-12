@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import secrets
 import sys
 import webbrowser
@@ -43,7 +44,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     settings = get_settings()
-    setup_logging(settings, args.debug)
+    try:
+        setup_logging(settings, args.debug)
+    except PermissionError as exc:  # e.g. logs/ made by root (sudo) or by a container
+        print(f"❌ I can't write {exc.filename}. Give the project's data and logs folders back to "
+              "your user:\n   sudo chown -R \"$USER:$USER\" data logs")
+        return 1
     port = args.port or settings.web_port
     try:
         check_ollama(settings)
@@ -71,7 +77,8 @@ def main(argv: list[str] | None = None) -> int:
         url = f"http://127.0.0.1:{port}/?token={token}"
         print(f"🌐 Local assistant · model {settings.model}")
         print(f"   Open this link in your browser (only on this laptop):\n   {url}")
-        print("   Stop with Ctrl+C.")
+        print("   Stop: sudo docker compose -f deploy/compose.yaml down" if os.environ.get("RUNNING_IN_DOCKER")
+              else "   Stop with Ctrl+C.")
         if args.open:
             webbrowser.open(url)
         # 127.0.0.1 only: the page is never reachable from another computer

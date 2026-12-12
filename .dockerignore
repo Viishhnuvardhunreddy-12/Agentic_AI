@@ -1,0 +1,17 @@
+# Only the app code and requirements go into the image: no secrets, no data, no venv.
+.git
+.venv
+venv
+.env
+**/.env
+data
+logs
+benchmarks
+tests
+docs
+deploy
+workspace
+generated_documents
+**/__pycache__
+*.sqlite
+*.db

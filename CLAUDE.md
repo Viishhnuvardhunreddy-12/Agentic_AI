@@ -312,6 +312,36 @@ Structured output with Ollama (lessons from Stage 5):
 - `now_line()` puts the laptop's date and time in the chat, document-writing and research
   prompts, so no answer assumes an old year. Chat replies (and spoken text) lose emojis.
 
+## Speed (seen in the Stage 7 voice test)
+
+- The laptop's Ollama log (`journalctl -u ollama`) for one voice session: router 4.7 s (first call,
+  model reloaded after the old 5-minute `keep_alive`), research answer 9.4 s, a Hindi chat reply
+  26.6 s, and a Telugu chat reply **8 min 0 s**. The user gave up after 5 minutes. Cause: the chat model had no
+  `num_predict`, so it ran until the 8K context was full (the Telugu text repeated itself). Qwen's
+  tokenizer needs several times more tokens for Telugu/Hindi than for English, so every cap
+  allows less text in those languages. Ctrl+C in the CLI doesn't stop Ollama's generation, so the
+  GPU stayed busy.
+- Every model call now has a cap (`num_predict`): chat 512, router 120, file-agent tool call 512,
+  search query 60, document parse 300, research answer and documents 1500 (`ASSISTANT_*_MAX_TOKENS`).
+  The router already parsed partial JSON cut inside `reason`. A cut before it is now saved by
+  `salvage_route` (reads `"intent": "x"` from the text). A cut-off chat reply is trimmed to its
+  last complete sentence plus " ..." (`trim_to_sentence`), and repeated sentences are dropped
+  (`drop_repeats`). `keep_alive` is 30m (the user's own `.env` may still say 5m).
+- `app/timing.py`: every graph node is wrapped by `timed()`, which logs "step X took Y s". The
+  wrapper keeps the node's signature, because LangGraph reads it to decide whether to pass `config`.
+  `ModelCallLogger` (a callback on every ChatOllama) logs load time, prompt tokens, output
+  tokens and tokens/s, and "stopped: length" when a cap cut the reply. `--debug` prints
+  "[time: supervisor 0.9 s, chat 3.1 s; total 4.2 s]" after each answer. Look at these before guessing
+  where a slow answer spent its time.
+- The chat prompt now lists what the assistant can do and says it must never claim it cannot
+  search the web. Seen in the same test: the chat model said "I can't browse the internet".
+- Page dates: a published date of 1 January read from the page metadata is usually a copyright
+  line ("(c) 2025"). It is dropped unless the page states that date in full. `SafeFetcher` sends
+  `Accept-Language: en, hi, te`, so sites don't pick a language from the server's location.
+- Not done yet: streaming the reply and speaking while it is generated, stopping the generation
+  on Ctrl+C, and splitting "time and weather in X" (today the whole question goes to web research,
+  so the time comes from a web page instead of the clock).
+
 ## Directory layout (grows stage by stage)
 
 ```

@@ -26,6 +26,7 @@ from langgraph.graph.state import CompiledStateGraph
 from app.graph.nodes import Router, build_nodes
 from app.graph.routing import route_after_supervisor, upgrade_route
 from app.graph.state import INTENTS, AssistantState
+from app.timing import timed
 
 if TYPE_CHECKING:
     from app.agents.clock_agent import ClockAgent
@@ -67,6 +68,10 @@ def build_graph(
     nodes["supervisor"] = supervisor
 
     graph = StateGraph(AssistantState)
+
+    def add_node(name: str, fn) -> None:
+        graph.add_node(name, timed(name, fn))  # logs "step <name> took 1.2 s"
+
     for name, fn in nodes.items():
         if name == "files" and file_agent is not None:
             continue  # replaced by the real file agent below
@@ -76,17 +81,17 @@ def build_graph(
             fn = research_agent.node
         if name == "multi_step" and multi_step_agent is not None:
             fn = multi_step_agent.node
-        graph.add_node(name, fn)
+        add_node(name, fn)
 
     destinations: dict[str, str] = {intent: intent for intent in INTENTS}
     if clock_agent is not None:
-        graph.add_node("clock", clock_agent.node)
+        add_node("clock", clock_agent.node)
         graph.add_edge("clock", END)
         destinations["clock"] = "clock"
     if file_agent is not None:
-        graph.add_node("file_plan", file_agent.plan_node)
-        graph.add_node("file_approval", file_agent.approval_node)
-        graph.add_node("file_execute", file_agent.execute_node)
+        add_node("file_plan", file_agent.plan_node)
+        add_node("file_approval", file_agent.approval_node)
+        add_node("file_execute", file_agent.execute_node)
         destinations["files"] = "file_plan"
         graph.add_conditional_edges(
             "file_plan", file_agent.after_plan,
@@ -103,8 +108,8 @@ def build_graph(
     # an update of an existing document pauses for approval after "document" or "multi_step"
     conditional: set[str] = set()
     if document_agent is not None:
-        graph.add_node("doc_approval", document_agent.approval_node)
-        graph.add_node("doc_execute", document_agent.execute_node)
+        add_node("doc_approval", document_agent.approval_node)
+        add_node("doc_execute", document_agent.execute_node)
         for name in ("document", "multi_step"):
             if name == "multi_step" and multi_step_agent is None:
                 continue

@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import time
 import uuid
 from collections.abc import Callable
 
@@ -38,6 +39,7 @@ from app.security.audit import AuditLog
 from app.security.permissions import PathGuard, PermissionDenied
 from app.tools.document_tools import DocumentTools
 from app.tools.file_tools import FileTools
+from app.timing import describe_steps, take_steps
 from app.tools.web_tools import SafeFetcher, SearxClient
 
 log = logging.getLogger("app")
@@ -92,7 +94,8 @@ def build_file_agent(settings: Settings, guard: PathGuard, audit: AuditLog) -> F
         max_operations=settings.max_plan_operations,
         max_hash_bytes=settings.max_hash_bytes,
     )
-    caller = make_llm_tool_caller(make_chat_model(settings, temperature=0.0))
+    caller = make_llm_tool_caller(make_chat_model(settings, temperature=0.0,
+                                                  max_tokens=settings.tool_max_tokens))
     return FileAgent(tools, caller, context_messages=settings.router_context_messages,
                      handoff_to="document")
 
@@ -115,7 +118,8 @@ def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog,
         parser=make_llm_parser(exact),
         text_writer=make_llm_text_writer(writer),
         table_writer=make_llm_table_writer(writer),
-        answerer=make_llm_text_writer(make_chat_model(settings, temperature=0.1)),
+        answerer=make_llm_text_writer(make_chat_model(settings, temperature=0.1,
+                                                      max_tokens=settings.doc_max_output_tokens)),
         file_tools=file_tools,
     )
 
@@ -194,16 +198,23 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
             if on_reply:
                 on_reply(reply)
 
+    take_steps()  # forget timings from an earlier, interrupted turn
+    started = time.monotonic()
     result = graph.invoke(payload, config)
     if debug and isinstance(payload, dict):
         print(f"  [route: {result.get('intent')} | {result.get('route_reason')}]")
     show(result)
+    if debug:
+        print(f"  [time: {describe_steps(take_steps())}; total {time.monotonic() - started:.1f} s]")
     while result.get("__interrupt__"):
         if on_approval:
             on_approval()
         approved = ask_approval(result["__interrupt__"][0].value)
+        started = time.monotonic()
         result = graph.invoke(Command(resume={"approved": approved}), config)
         show(result)
+        if debug:
+            print(f"  [time: {describe_steps(take_steps())}; total {time.monotonic() - started:.1f} s]")
     return shown
 
 
@@ -243,8 +254,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"❌ {exc}")
         return 1
 
-    chat_model = make_chat_model(settings)
-    router = make_llm_router(make_chat_model(settings, temperature=settings.router_temperature))
+    chat_model = make_chat_model(settings, max_tokens=settings.chat_max_tokens)
+    router = make_llm_router(make_chat_model(settings, temperature=settings.router_temperature,
+                                             max_tokens=settings.router_max_tokens))
     try:
         guard = PathGuard(settings.workspace_dir, settings.extra_roots)
         audit = AuditLog(settings.audit_log)

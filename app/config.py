@@ -29,7 +29,9 @@ class Settings(BaseSettings):
     num_ctx: int = Field(8192, ge=1024, le=32768)
     temperature: float = Field(0.2, ge=0.0, le=2.0)
     router_temperature: float = Field(0.0, ge=0.0, le=2.0)
-    keep_alive: str = "5m"
+    # how long Ollama keeps the model loaded after a call; after "5m" the first question of a
+    # break waited several seconds for a reload
+    keep_alive: str = "30m"
     request_timeout_s: float = Field(120.0, gt=0)
 
     # --- Conversation ---
@@ -59,6 +61,9 @@ class Settings(BaseSettings):
     doc_max_table_rows: int = Field(500, ge=10, description="rows read from / written to a spreadsheet")
     doc_max_output_tokens: int = Field(1500, ge=200, description="length cap for a written document")
     doc_parse_max_tokens: int = Field(300, ge=100, description="length cap for the request-JSON call")
+    chat_max_tokens: int = Field(512, ge=64, description="length cap for a chat reply")
+    router_max_tokens: int = Field(120, ge=32, description="length cap for the route decision")
+    tool_max_tokens: int = Field(512, ge=64, description="length cap for a file-agent tool call")
 
     # --- Web research (Stage 6) ---
     searxng_url: str = "http://127.0.0.1:8888"

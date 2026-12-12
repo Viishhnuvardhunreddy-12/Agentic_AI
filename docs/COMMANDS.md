@@ -42,7 +42,7 @@ folder with the virtual environment active (section 1).
 | `ollama list` | Lists the models downloaded on this laptop and their sizes. |
 | `ollama ps` | Shows the model loaded right now, how much memory it uses and the GPU/CPU split. |
 | `ollama pull qwen3:4b-instruct-2507-q4_K_M` | Downloads the assistant's default model (only needed once). |
-| `ollama stop qwen3:4b-instruct-2507-q4_K_M` | Unloads the model from memory now, instead of waiting 5 minutes. |
+| `ollama stop qwen3:4b-instruct-2507-q4_K_M` | Unloads the model from memory now (it otherwise stays loaded for 30 minutes after the last question, `ASSISTANT_KEEP_ALIVE`), e.g. to free the GPU for something else. |
 | `curl -s http://127.0.0.1:11434/api/tags` | Asks Ollama directly which models it has; a quick "is it alive?" check. |
 | `journalctl -u ollama -n 50 --no-pager` | Shows Ollama's last 50 log lines, useful when a model fails to load. |
 
@@ -53,7 +53,7 @@ folder with the virtual environment active (section 1).
 | `python -m app.main` | Starts the chat and continues your most recent conversation. |
 | `python -m app.main --new` | Starts a brand-new conversation. |
 | `python -m app.main --thread work` | Uses (or creates) a conversation named `work`. Good for keeping topics apart. |
-| `python -m app.main --debug` | Also shows which agent handled each message (route and reason), and saves details such as the web text a research answer was based on in `logs/assistant.log`. |
+| `python -m app.main --debug` | Also shows which agent handled each message (route and reason), and saves details such as the web text a research answer was based on in `logs/assistant.log`. After each answer it prints how long each step took, e.g. `[time: supervisor 0.9 s, chat 3.1 s; total 4.2 s]`. |
 | `python -m app.main --voice` | Starts with voice on: press Enter on an empty line to speak. |
 | `python -m app.main --thread work --debug --voice` | Options can be combined. |
 | `Ctrl+C` (at the `you>` prompt) | Leaves the chat. The conversation is saved. |
@@ -155,6 +155,7 @@ Conversations are saved in `data/checkpoints.sqlite` on the laptop only.
 | `tail -n 50 logs/assistant.log` | The app's last 50 log lines: errors, model calls, timings. |
 | `tail -f logs/assistant.log` | Follows the log live while you chat in another terminal (`Ctrl+C` to stop). |
 | `grep -i error logs/assistant.log \| tail -n 20` | Only the recent errors. |
+| `grep "model call" logs/assistant.log \| tail -n 10` | The last 10 model calls: load time, prompt and answer length in tokens, tokens per second, and `stopped: length` when an answer hit its length cap. Use it when an answer is slow. |
 | `tail -n 20 logs/audit.jsonl` | The audit log: every file, document, research and voice operation, one per line. |
 | `tail -n 5 logs/audit.jsonl \| python -m json.tool --json-lines` | The same, pretty-printed and easier to read. |
 | `grep '"event": "approved"' logs/audit.jsonl \| tail -n 10` | Only the operations you approved (`rejected`, `denied`, `doc_replaced`, `research_search` work the same way). |

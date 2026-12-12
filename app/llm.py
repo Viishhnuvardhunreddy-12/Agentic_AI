@@ -9,6 +9,7 @@ import urllib.request
 from langchain_ollama import ChatOllama
 
 from app.config import Settings
+from app.timing import ModelCallLogger
 
 
 class OllamaUnavailable(RuntimeError):
@@ -39,8 +40,11 @@ def make_chat_model(settings: Settings, *, temperature: float | None = None,
         base_url=settings.ollama_base_url,
         temperature=settings.temperature if temperature is None else temperature,
         num_ctx=settings.num_ctx,
-        num_predict=max_tokens,  # None = no cap
+        # every call should have a cap: without one a Telugu chat reply ran for 8 minutes
+        # (until the context was full) and kept the GPU busy after Ctrl+C
+        num_predict=max_tokens,
         keep_alive=settings.keep_alive,
         reasoning=False,  # never use hidden "thinking" in the tool/route loop
         client_kwargs={"timeout": settings.request_timeout_s},
+        callbacks=[ModelCallLogger()],
     )

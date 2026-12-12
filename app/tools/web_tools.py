@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import socket
 import urllib.robotparser
 from collections.abc import Callable
@@ -128,7 +129,11 @@ class SafeFetcher:
         self.resolve = resolver
         self.client = httpx.Client(timeout=timeout_s, transport=transport, follow_redirects=False,
                                    headers={"User-Agent": USER_AGENT,
-                                            "Accept": "text/html,text/plain;q=0.9,*/*;q=0.1"})
+                                            "Accept": "text/html,text/plain;q=0.9,*/*;q=0.1",
+                                            # without it a site showed Hindi dates (it guessed
+                                            # from the location); answers are written in the
+                                            # user's language anyway
+                                            "Accept-Language": "en;q=1.0, hi;q=0.5, te;q=0.5"})
         self._robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
 
     # ------------------------------------------------------------------ checks
@@ -260,6 +265,16 @@ def extract_main_text(html: str, url: str = "") -> tuple[str, str, str, str]:
         updated = str(htmldate.find_date(html, original_date=False, extensive_search=False) or "")[:10]
     except Exception:  # optional, like the metadata
         pass
+    if published.endswith("-01-01") and not _states_new_year(html, published[:4]):
+        published = ""  # only a year was found, e.g. "© Time and Date AS 1995-2026"
     if not published or updated <= published:
         updated = ""
     return title.strip(), text.strip(), published, updated
+
+
+def _states_new_year(html: str, year: str) -> bool:
+    """Whether the page really says 1 January <year> (date-finding tools return 1 January
+    when they only find a year, such as a copyright line)."""
+    pattern = (rf"{year}-01-01|\b1(?:st)?\s+jan(?:uary)?\.?,?\s+{year}|"
+               rf"\bjan(?:uary)?\.?\s+1(?:st)?,?\s+{year}")
+    return re.search(pattern, html, re.I) is not None

@@ -17,6 +17,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemM
 from app.graph.routing import ROUTER_PROMPT, RouteDecision
 from app.tools.clock import Now, laptop_now, now_line
 from app.graph.state import AssistantState
+from app.timing import was_cut_off
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +26,11 @@ Router = Callable[[Sequence[AnyMessage]], RouteDecision]
 
 CHAT_SYSTEM_PROMPT = (
     "You are a helpful personal assistant running fully locally on the user's laptop. "
+    "What you can do (other parts of this app do it when the user asks): tell the time and date "
+    "anywhere; search the web and answer with sources; read and write PDF, Word, Excel, Markdown "
+    "and text files; organise files and folders in the workspace, Downloads and Documents (moves "
+    "and deletions only after the user approves); talk by voice in English, Hindi and Telugu. "
+    "When asked what you can do, list these briefly. Never say you cannot search the web. "
     "Be concise and friendly: answer a simple question in one or two sentences, and give more "
     "detail only when the user asks for it. Write plain conversational text: no emojis, no decorative "
     "symbols, and avoid markdown formatting unless the user asks for a list or code, because "
@@ -52,6 +58,48 @@ _EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200
 def strip_emoji(text: str) -> str:
     cleaned = _EMOJI.sub("", text)
     return re.sub(r"[ \t]+\n", "\n", re.sub(r" {2,}", " ", cleaned)).strip()
+
+
+_INTENT = re.compile(r'"intent"\s*:\s*"(\w+)"')
+
+
+def salvage_route(text: str) -> RouteDecision | None:
+    """Ollama writes JSON keys in alphabetical order, so "intent" comes before "reason": when
+    a long reason is cut off at the output cap, the intent is still there."""
+    m = _INTENT.search(text)
+    if not m:
+        return None
+    try:
+        return RouteDecision(intent=m.group(1), reason="(reason cut off)")
+    except ValueError:
+        return None
+
+
+_SENTENCE_END = re.compile(r"[.!?\u0964](?=\s|$)")
+
+
+def trim_to_sentence(text: str) -> str:
+    """A reply cut off at the output cap ends mid-sentence: keep the complete sentences."""
+    ends = [m.end() for m in _SENTENCE_END.finditer(text)]
+    if not ends or ends[-1] < len(text) * 0.3:
+        return text.rstrip() + " ..."
+    return text[:ends[-1]].rstrip() + " ..."
+
+
+def drop_repeats(text: str) -> str:
+    """Remove sentences the reply already said (a small model can loop, mostly in Telugu)."""
+    seen: set[str] = set()
+    lines = []
+    for line in text.split("\n"):
+        kept = []
+        for sent in re.split(r"(?<=[.!?\u0964])\s+", line):
+            key = re.sub(r"\W+", " ", sent).strip().lower()
+            if key and key in seen and len(key) > 12:
+                continue
+            seen.add(key)
+            kept.append(sent)
+        lines.append(" ".join(kept))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
 def format_for_router(messages: Sequence[AnyMessage]) -> str:
@@ -84,7 +132,14 @@ def make_llm_router(llm: BaseChatModel) -> Router:
             SystemMessage(ROUTER_PROMPT),
             HumanMessage(format_for_router(messages)),
         ]
-        result = structured.invoke(prompt)
+        try:
+            result = structured.invoke(prompt)
+        except ValueError as exc:  # JSON cut off at the output cap (a long "reason")
+            salvaged = salvage_route(f"{getattr(exc, 'llm_output', '') or ''} {exc}")
+            if salvaged is None:
+                raise
+            log.info("Route JSON was cut off; using its intent: %s", salvaged.intent)
+            return salvaged
         if isinstance(result, dict):  # some versions return a dict
             result = RouteDecision.model_validate(result)
         return result
@@ -118,8 +173,12 @@ def build_nodes(
         try:
             # the model's own idea of "now" is its training date (it said "after 2024"):
             # give it the laptop's date and time on every call
-            reply = chat_model.invoke([SystemMessage(f"{CHAT_SYSTEM_PROMPT}\n{now_line(now)}"), *history])
-            reply = AIMessage(strip_emoji(str(reply.content)))
+            answer = chat_model.invoke([SystemMessage(f"{CHAT_SYSTEM_PROMPT}\n{now_line(now)}"), *history])
+            text = drop_repeats(strip_emoji(str(answer.content)))
+            if was_cut_off(answer):
+                log.info("Chat reply reached the length cap; trimmed to a full sentence")
+                text = trim_to_sentence(text)
+            reply = AIMessage(text)
         except Exception as exc:
             log.error("Chat model failed: %s", exc)
             reply = AIMessage(

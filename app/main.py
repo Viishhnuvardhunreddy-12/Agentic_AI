@@ -16,6 +16,8 @@ import sys
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
@@ -145,6 +147,49 @@ def build_research_agent(settings: Settings, audit: AuditLog) -> ResearchAgent:
     )
 
 
+@dataclass
+class Assistant:
+    """Everything a front end (the terminal chat, the web UI) needs to build the graph."""
+
+    settings: Settings
+    audit: AuditLog
+    file_agent: FileAgent
+    document_agent: DocumentAgent
+    research_agent: ResearchAgent
+    chat_model: Any
+    router: Any
+
+    def graph(self, checkpointer, reply_stream: ReplyStream | None = None):
+        s = self.settings
+        return build_graph(
+            self.chat_model,
+            self.router,
+            checkpointer,
+            file_agent=self.file_agent,
+            document_agent=self.document_agent,
+            research_agent=self.research_agent,
+            multi_step_agent=MultiStepAgent(self.research_agent, self.document_agent, self.audit),
+            clock_agent=ClockAgent(self.audit),
+            max_history_messages=s.max_history_messages,
+            router_context_messages=s.router_context_messages,
+            reply_stream=reply_stream,
+        )
+
+
+def build_assistant(settings: Settings) -> Assistant:
+    """Models, tools and agents. Raises ValueError/PermissionDenied for unsafe folder settings."""
+    chat_model = make_chat_model(settings, max_tokens=settings.chat_max_tokens)
+    router = make_llm_router(make_chat_model(settings, temperature=settings.router_temperature,
+                                             max_tokens=settings.router_max_tokens))
+    guard = PathGuard(settings.workspace_dir, settings.extra_roots)
+    audit = AuditLog(settings.audit_log)
+    file_agent = build_file_agent(settings, guard, audit)
+    # same FileTools as the file agent: "save it in /reports" becomes a move it approves
+    document_agent = build_document_agent(settings, guard, audit, file_agent.tools)
+    research_agent = build_research_agent(settings, audit)
+    return Assistant(settings, audit, file_agent, document_agent, research_agent, chat_model, router)
+
+
 def pending_interrupts(graph, config: dict) -> list:
     snapshot = graph.get_state(config)
     return [i for task in (snapshot.tasks or ()) for i in task.interrupts]
@@ -182,9 +227,11 @@ def ask_approval(payload: dict) -> bool:
         print("Please type y (yes) or n (no).")  # empty Enter no longer counts as an answer
 
 
-def run_graph(graph, payload, config: dict, debug: bool) -> dict:
-    """What graph.invoke returns, but streamed: in debug mode the route is printed as soon as
-    it is decided, and a live chat answer reaches the screen while it is written."""
+def run_graph(graph, payload, config: dict,
+              on_route: Callable[[str, str], None] | None = None) -> dict:
+    """What graph.invoke returns, but streamed: `on_route(intent, reason)` is called as soon as
+    the route is decided, and a live chat answer reaches its listener while it is written.
+    A single node runs in the caller's thread (no "custom"/"messages" modes), so Ctrl+C stops it."""
     latest: dict = {}
     interrupts: list = []
     for mode, data in graph.stream(payload, config, stream_mode=["updates", "values"]):
@@ -193,9 +240,21 @@ def run_graph(graph, payload, config: dict, debug: bool) -> dict:
         elif isinstance(data, dict):
             interrupts.extend(data.get("__interrupt__", ()))
             route = data.get("supervisor")
-            if debug and isinstance(route, dict) and "intent" in route:
-                print(f"  [route: {route['intent']} | {route.get('route_reason')}]")
+            if on_route and isinstance(route, dict) and "intent" in route:
+                on_route(route["intent"], route.get("route_reason") or "")
     return {**latest, "__interrupt__": interrupts} if interrupts else latest
+
+
+def new_replies(result: dict) -> list[str]:
+    """The assistant messages after the user's last message (a multi-step turn adds several:
+    the research answer, then "Saved ...")."""
+    msgs = result.get("messages", [])
+    last_user = max((i for i, m in enumerate(msgs) if isinstance(m, HumanMessage)), default=-1)
+    return [str(m.content) for m in msgs[last_user + 1:] if isinstance(m, AIMessage)]
+
+
+def print_route(intent: str, reason: str) -> None:
+    print(f"  [route: {intent} | {reason}]")
 
 
 def run_turn(graph, payload, config: dict, debug: bool, *,
@@ -222,7 +281,7 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
         if live is not None:
             live.listener = on_piece
         try:
-            return run_graph(graph, p, config, debug and isinstance(p, dict))
+            return run_graph(graph, p, config, print_route if debug and isinstance(p, dict) else None)
         finally:
             if live is not None:
                 live.listener = None
@@ -230,11 +289,7 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
                 print()  # end the live line (also when Ctrl+C stopped it)
 
     def show(result: dict) -> None:
-        # a multi-step turn adds several replies (the research answer, then "Saved ..."):
-        # show every assistant message after the user's last message
-        msgs = result.get("messages", [])
-        last_user = max((i for i, m in enumerate(msgs) if isinstance(m, HumanMessage)), default=-1)
-        replies = [str(m.content) for m in msgs[last_user + 1:] if isinstance(m, AIMessage)]
+        replies = new_replies(result)
         streamed = "".join(parts).strip()
         for reply in replies[len(shown):]:
             shown.append(reply)
@@ -311,35 +366,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"❌ {exc}")
         return 1
 
-    chat_model = make_chat_model(settings, max_tokens=settings.chat_max_tokens)
-    router = make_llm_router(make_chat_model(settings, temperature=settings.router_temperature,
-                                             max_tokens=settings.router_max_tokens))
     try:
-        guard = PathGuard(settings.workspace_dir, settings.extra_roots)
-        audit = AuditLog(settings.audit_log)
-        file_agent = build_file_agent(settings, guard, audit)
-        # same FileTools as the file agent: "save it in /reports" becomes a move it approves
-        document_agent = build_document_agent(settings, guard, audit, file_agent.tools)
-        research_agent = build_research_agent(settings, audit)
+        assistant = build_assistant(settings)
     except (ValueError, PermissionDenied) as exc:  # e.g. a dangerous root in .env
         print(f"❌ File access settings rejected: {exc}")
         return 1
+    audit, file_agent, document_agent = assistant.audit, assistant.file_agent, assistant.document_agent
 
     reply_stream = ReplyStream()  # the chat answer, sentence by sentence, while it is written
     with sqlite_checkpointer(settings.checkpoint_db) as checkpointer:
-        graph = build_graph(
-            chat_model,
-            router,
-            checkpointer,
-            file_agent=file_agent,
-            document_agent=document_agent,
-            research_agent=research_agent,
-            multi_step_agent=MultiStepAgent(research_agent, document_agent, audit),
-            clock_agent=ClockAgent(audit),
-            max_history_messages=settings.max_history_messages,
-            router_context_messages=settings.router_context_messages,
-            reply_stream=reply_stream,
-        )
+        graph = assistant.graph(checkpointer, reply_stream)
 
         existing = list_threads(settings.checkpoint_db)
         if args.thread:

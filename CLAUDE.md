@@ -380,6 +380,35 @@ Structured output with Ollama (lessons from Stage 5):
 - Not done yet: splitting "time and weather in X" (today the whole question goes to web research,
   so the time comes from a web page instead of the clock).
 
+## Web UI (Stage 8, as built)
+
+- `python -m app.web` (`app/web.py`): uvicorn on **127.0.0.1 only** (`ASSISTANT_WEB_PORT`, 8765).
+  Packages: fastapi + uvicorn (local, MIT/BSD). Same `build_assistant()` and graph as the terminal
+  chat (`app/main.py`), same SQLite conversations: don't use both on one conversation at once.
+- Security (`app/api/server.py`): a random token per start, printed as a link; `/?token=` sets an
+  HttpOnly, SameSite=Strict cookie and redirects (token out of the URL); every `/api/` call needs
+  it. Host header must be 127.0.0.1/localhost:port (DNS rebinding), a POST with an Origin must be
+  this page's (other websites). CSP `default-src 'none'; script-src 'self'; style-src 'self'`:
+  no inline script, nothing from the internet. `app.js` inserts replies with `textContent` only
+  (a test fails on `innerHTML`); links only for http(s), `rel=noopener noreferrer`. Thread ids
+  are `[A-Za-z0-9_-]{1,64}`; messages max 4000 characters; /static serves two named files only.
+- Turns (`app/api/turns.py`, `TurnRunner`): one turn at a time (lock; a second gets 409), run in
+  a worker thread with `run_graph`, events as Server-Sent Events over a POST (route, part,
+  reply, approval, stopped, error, done with step times). A live chat answer arrives piece by
+  piece and is not sent again as a reply. Stop: the `ReplyStream` listener raises
+  `AnswerStopped` (a BaseException, so the chat node's `except Exception` doesn't swallow it) at the
+  next sentence. That closes the model stream. Research/document turns can't be stopped midway.
+- Approvals: the interrupt's `summary` is shown with Approve/Decline buttons; the text box and
+  Send are locked meanwhile, and the server refuses a new message (409) while a plan waits. The
+  approval is resumed with `Command(resume={"approved": ...})` like the CLI. Reload-safe: the
+  pending plan is read from the checkpoint (`GET /api/threads/{id}` -> `pending`).
+- Activity tab: audit tail (`/api/audit`), last lines of `logs/assistant.log` (`/api/log`, read
+  from the end), allowed folders and the documents folder.
+- No voice in the browser yet (the terminal keeps voice).
+- Checked in the cloud: 11 TestClient tests; the real `python -m app.web` against a fake Ollama
+  server, driven with Playwright (chat streams sentence by sentence, link clickable, no console
+  errors); an approval harness (card, Approve, audit rows). Laptop check with the real model next.
+
 ## Directory layout (grows stage by stage)
 
 ```
@@ -392,7 +421,8 @@ app/
   security/            permissions.py, approvals.py, audit.py
   memory/              checkpointer.py, memory_store.py
   voice/               speech_to_text.py, text_to_speech.py, voice_interface.py
-  api/                 FastAPI routes (Stage 8)
+  api/                 web UI (Stage 8): server.py, turns.py, static/ (index.html, app.js, style.css)
+  web.py               starts the web UI: python -m app.web
 benchmarks/            model benchmark (stdlib only)
 tests/                 pytest; uses fake models, so no Ollama needed
 data/  logs/  benchmarks/results/   ← runtime data, git-ignored
@@ -414,7 +444,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | done (document eval 11/11, 8/9) |
 | 6 | SearXNG (Docker) and research subgraph | done (research eval live 3/3, fixed 2/3; multi-step and document updates checked on the laptop) |
 | 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | built (push-to-talk, live answers, auto-stop and hands-free); laptop check next |
-| 8 | FastAPI web UI: chat, approvals, history, logs | |
+| 8 | FastAPI web UI: chat, approvals, history, logs | built (tests and a fake-model browser check); laptop check next |
 | 9 | Docker Compose: app and SearXNG; Ollama stays on the host | |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 

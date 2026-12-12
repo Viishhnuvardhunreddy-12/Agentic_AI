@@ -57,6 +57,9 @@ folder with the virtual environment active (section 1).
 | `python -m app.main --voice` | Starts with voice on: press Enter on an empty line to speak. |
 | `python -m app.main --thread work --debug --voice` | Options can be combined. |
 | `Ctrl+C` (at the `you>` prompt) | Leaves the chat. The conversation is saved. |
+| `python -m app.web` | Starts the web page instead of the terminal chat (Stage 8). It prints a link like `http://127.0.0.1:8765/?token=...`; open it in your browser on this laptop. The page has chat, Approve/Decline buttons for file changes, your earlier conversations and an Activity tab (file actions and the app log). `Ctrl+C` in the terminal stops it. |
+| `python -m app.web --open` | Same, and opens the link in your browser for you. |
+| `python -m app.web --port 8800` | Uses another port if 8765 is taken. |
 
 ## 4. Commands inside the chat
 

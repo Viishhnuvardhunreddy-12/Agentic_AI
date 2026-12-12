@@ -1,0 +1,188 @@
+"""Local web UI (Stage 8): chat, approvals, history and logs in the browser.
+
+    python -m app.web          then open the link it prints (it contains a one-time token)
+
+Security (the page can move files, so it is treated like the terminal):
+- listens on 127.0.0.1 only; another computer on the network cannot reach it;
+- a random token per start: the printed link sets it as an HttpOnly, SameSite=Strict cookie,
+  and every /api call needs it (other programs or users on the laptop can't drive it);
+- the Host header must be 127.0.0.1/localhost (blocks DNS-rebinding pages) and a POST must
+  come from this page's own origin (blocks other websites, together with SameSite);
+- Content-Security-Policy allows only this page's own script and style: no inline script, no
+  outside fonts or scripts (nothing is loaded from the internet). Replies are inserted as text,
+  never as HTML, so a web page quoted in an answer can't run code here;
+- approvals are explicit button presses; the graph's own checks and approval rules apply as in
+  the terminal (nothing here bypasses them).
+"""
+
+from __future__ import annotations
+
+import hmac
+import logging
+from collections import deque
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from langchain_core.messages import AIMessage, HumanMessage
+from pydantic import BaseModel, Field
+
+from app.api.turns import Busy, TurnRunner, sse
+from app.memory.checkpointer import list_threads
+
+log = logging.getLogger(__name__)
+
+STATIC = Path(__file__).parent / "static"
+COOKIE = "assistant_token"
+MAX_MESSAGE_CHARS = 4000
+SECURITY_HEADERS = {
+    "Content-Security-Policy": ("default-src 'none'; script-src 'self'; style-src 'self'; "
+                                "img-src 'self'; connect-src 'self'; base-uri 'none'; "
+                                "form-action 'none'; frame-ancestors 'none'"),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
+LOCKED_PAGE = """<!doctype html><meta charset="utf-8"><title>Local assistant</title>
+<p style="font-family:sans-serif">Open the link the assistant printed in the terminal
+(it ends with <code>?token=...</code>).</p>"""
+
+
+class Message(BaseModel):
+    text: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
+
+
+class Approval(BaseModel):
+    approved: bool
+
+
+def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpoint_db: Path,
+               audit: Any, info: dict[str, Any], log_file: Path,
+               new_thread_id: Callable[[], str]) -> FastAPI:
+    app = FastAPI(title="Local assistant", docs_url=None, redoc_url=None, openapi_url=None)
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    origins = {f"http://{h}" for h in hosts}
+
+    def authorised(request: Request) -> bool:
+        return hmac.compare_digest(request.cookies.get(COOKIE, ""), token)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if request.headers.get("host", "") not in hosts:
+            return JSONResponse({"detail": "Wrong host."}, status_code=400)
+        if request.method not in ("GET", "HEAD"):
+            origin = request.headers.get("origin")
+            if origin is not None and origin not in origins:
+                return JSONResponse({"detail": "Requests from other websites are refused."}, status_code=403)
+        if request.url.path.startswith("/api/") and not authorised(request):
+            return JSONResponse({"detail": "Open the link printed in the terminal."}, status_code=401)
+        response = await call_next(request)
+        for k, v in SECURITY_HEADERS.items():
+            response.headers.setdefault(k, v)
+        return response
+
+    # ------------------------------------------------------------------ page and files
+    @app.get("/")
+    def index(request: Request):
+        given = request.query_params.get("token")
+        if given is not None:  # the printed link: remember the token, then drop it from the URL
+            if not hmac.compare_digest(given, token):
+                return HTMLResponse(LOCKED_PAGE, status_code=401)
+            response = RedirectResponse("/", status_code=303)
+            response.set_cookie(COOKIE, token, httponly=True, samesite="strict", path="/")
+            return response
+        if not authorised(request):
+            return HTMLResponse(LOCKED_PAGE, status_code=401)
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/static/{name}")
+    def static(name: str):
+        if name not in ("app.js", "style.css"):
+            raise HTTPException(404)
+        return FileResponse(STATIC / name)
+
+    # ------------------------------------------------------------------ conversations
+    def messages_of(thread_id: str) -> list[dict[str, str]]:
+        snapshot = graph.get_state({"configurable": {"thread_id": thread_id}})
+        msgs = snapshot.values.get("messages", []) if snapshot else []
+        return [{"role": "user" if isinstance(m, HumanMessage) else "assistant", "text": str(m.content)}
+                for m in msgs if isinstance(m, (HumanMessage, AIMessage))]
+
+    def pending_of(thread_id: str) -> str | None:
+        snapshot = graph.get_state({"configurable": {"thread_id": thread_id}})
+        for task in (snapshot.tasks or ()) if snapshot else ():
+            for interrupt in task.interrupts:
+                return str(interrupt.value.get("summary", ""))
+        return None
+
+    @app.get("/api/info")
+    def get_info():
+        return {**info, "busy": runner.busy}
+
+    @app.get("/api/threads")
+    def threads():
+        out = []
+        for tid in list_threads(checkpoint_db)[:100]:
+            msgs = messages_of(tid)
+            first = next((m["text"] for m in msgs if m["role"] == "user"), "")
+            out.append({"id": tid, "title": first[:60] or "(empty)", "messages": len(msgs)})
+        return out
+
+    @app.post("/api/threads")
+    def new_thread():
+        return {"id": new_thread_id()}
+
+    def check_id(thread_id: str) -> str:
+        if not (0 < len(thread_id) <= 64) or not all(c.isalnum() or c in "-_" for c in thread_id):
+            raise HTTPException(400, "Bad conversation name.")
+        return thread_id
+
+    @app.get("/api/threads/{thread_id}")
+    def thread(thread_id: str):
+        check_id(thread_id)
+        return {"id": thread_id, "messages": messages_of(thread_id), "pending": pending_of(thread_id)}
+
+    def stream(start: Callable[[], Any]) -> StreamingResponse:
+        try:
+            events = start()
+        except Busy as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return StreamingResponse(sse(events), media_type="text/event-stream",
+                                 headers={"X-Accel-Buffering": "no"})
+
+    @app.post("/api/threads/{thread_id}/messages")
+    def send(thread_id: str, body: Message):
+        check_id(thread_id)
+        if pending_of(thread_id) is not None:
+            raise HTTPException(409, "A plan is waiting for your approval first.")
+        return stream(lambda: runner.send(thread_id, body.text.strip()))
+
+    @app.post("/api/threads/{thread_id}/approval")
+    def approve(thread_id: str, body: Approval):
+        check_id(thread_id)
+        if pending_of(thread_id) is None:
+            raise HTTPException(409, "Nothing is waiting for approval.")
+        return stream(lambda: runner.answer_approval(thread_id, body.approved))
+
+    @app.post("/api/stop")
+    def stop():
+        runner.stop()
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ activity
+    @app.get("/api/audit")
+    def audit_tail(limit: int = 50):
+        return audit.tail(max(1, min(limit, 500)))
+
+    @app.get("/api/log")
+    def log_tail(lines: int = 100):
+        if not log_file.exists():
+            return {"lines": []}
+        with log_file.open(encoding="utf-8", errors="replace") as f:  # the end, not the whole file
+            last = deque(f, maxlen=max(1, min(lines, 1000)))
+        return {"lines": [line.rstrip("\n") for line in last]}
+
+    return app

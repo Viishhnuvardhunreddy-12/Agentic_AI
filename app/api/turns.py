@@ -1,0 +1,129 @@
+"""One assistant turn for the web UI, as a stream of events (Stage 8).
+
+The same graph as the terminal chat: same router, agents, checks and approvals. The turn runs
+in a worker thread; its events go to the browser as Server-Sent Events:
+
+    {"type": "route", "intent": ..., "reason": ...}    which agent handles it
+    {"type": "part", "text": ...}                       a sentence of a live chat answer
+    {"type": "reply", "text": ...}                      a whole reply (research, documents...)
+    {"type": "approval", "summary": ...}                a plan waits for Approve / Decline
+    {"type": "stopped"} / {"type": "error", "text": ...}
+    {"type": "done", "seconds": ..., "steps": ...}
+
+Only one turn runs at a time (one model on a 4 GB GPU). The Stop button ends a live chat answer
+at its next sentence: the model's HTTP stream is closed, so Ollama stops writing too.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import queue
+import threading
+import time
+from collections.abc import Callable, Iterator
+from typing import Any
+
+from langchain_core.messages import HumanMessage
+from langgraph.types import Command
+
+from app.graph.live_reply import ReplyStream
+from app.main import new_replies, run_graph
+from app.timing import describe_steps, take_steps
+
+log = logging.getLogger(__name__)
+
+Event = dict[str, Any]
+
+
+class AnswerStopped(BaseException):
+    """Raised in the chat node when the user presses Stop. A BaseException, like Ctrl+C, so the
+    node's own error handling doesn't turn it into a reply."""
+
+
+class Busy(Exception):
+    """Another turn is still running."""
+
+
+class TurnRunner:
+    def __init__(self, graph: Any, reply_stream: ReplyStream) -> None:
+        self.graph = graph
+        self.reply_stream = reply_stream
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+
+    @property
+    def busy(self) -> bool:
+        return self._lock.locked()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def send(self, thread_id: str, text: str) -> Iterator[Event]:
+        return self._start(thread_id, {"messages": [HumanMessage(text)]})
+
+    def answer_approval(self, thread_id: str, approved: bool) -> Iterator[Event]:
+        return self._start(thread_id, Command(resume={"approved": approved}))
+
+    def _start(self, thread_id: str, payload: Any) -> Iterator[Event]:
+        if not self._lock.acquire(blocking=False):
+            raise Busy("The assistant is still working on the last message.")
+        self._stop.clear()
+        events: queue.Queue[Event | None] = queue.Queue()
+        worker = threading.Thread(target=self._run, args=(thread_id, payload, events.put),
+                                  name="turn", daemon=True)
+        worker.start()
+        return _drain(events)
+
+    def _run(self, thread_id: str, payload: Any, emit: Callable[[Event | None], None]) -> None:
+        config = {"configurable": {"thread_id": thread_id}}
+        parts: list[str] = []
+
+        def on_piece(piece: str) -> None:
+            if self._stop.is_set():
+                raise AnswerStopped()
+            parts.append(piece)
+            emit({"type": "part", "text": piece})
+
+        take_steps()
+        started = time.monotonic()
+        self.reply_stream.listener = on_piece
+        try:
+            result = run_graph(self.graph, payload, config,
+                               lambda intent, reason: emit({"type": "route", "intent": intent,
+                                                            "reason": reason}))
+            streamed = "".join(parts).strip()
+            for reply in new_replies(result):
+                if streamed and reply == streamed:
+                    streamed = ""  # the browser already has it, piece by piece
+                    emit({"type": "reply_end"})
+                    continue
+                emit({"type": "reply", "text": reply})
+            if result.get("__interrupt__"):
+                value = result["__interrupt__"][0].value
+                emit({"type": "approval", "summary": str(value.get("summary", ""))})
+        except AnswerStopped:
+            emit({"type": "stopped"})
+        except Exception as exc:  # the page must always get an answer
+            log.exception("Web turn failed")
+            emit({"type": "error", "text": f"Something went wrong: {exc}"})
+        finally:
+            self.reply_stream.listener = None
+            emit({"type": "done", "seconds": round(time.monotonic() - started, 1),
+                  "steps": describe_steps(take_steps())})
+            emit(None)
+            self._lock.release()
+
+
+def _drain(events: queue.Queue[Event | None]) -> Iterator[Event]:
+    while True:
+        event = events.get()
+        if event is None:
+            return
+        yield event
+
+
+def sse(events: Iterator[Event]) -> Iterator[str]:
+    """Server-Sent Events framing."""
+    for event in events:
+        yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"

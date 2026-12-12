@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local assistant</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <h1>Local assistant</h1>
+      <p id="model" class="muted"></p>
+    </div>
+    <button id="new-thread" type="button" class="primary wide">New conversation</button>
+    <nav aria-label="Views" class="tabs">
+      <button type="button" class="tab" data-view="chat" aria-pressed="true">Chat</button>
+      <button type="button" class="tab" data-view="activity" aria-pressed="false">Activity</button>
+    </nav>
+    <h2 class="label">Conversations</h2>
+    <ul id="threads" class="threads"></ul>
+  </aside>
+
+  <main>
+    <section id="chat-view" class="view" aria-label="Chat">
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <div id="approval" class="approval" hidden>
+        <h2>Approval needed</h2>
+        <pre id="approval-summary"></pre>
+        <div class="row">
+          <button id="approve" type="button" class="primary">Approve</button>
+          <button id="decline" type="button">Decline</button>
+        </div>
+      </div>
+      <form id="composer" class="composer">
+        <label for="input" class="visually-hidden">Message</label>
+        <textarea id="input" rows="2" maxlength="4000"
+                  placeholder="Ask, search the web, or work with your files... (Enter sends, Shift+Enter for a new line)"></textarea>
+        <div class="row">
+          <button id="send" type="submit" class="primary">Send</button>
+          <button id="stop" type="button" hidden>Stop</button>
+        </div>
+      </form>
+      <p id="status" class="status muted" role="status"></p>
+    </section>
+
+    <section id="activity-view" class="view" aria-label="Activity" hidden>
+      <div class="row space">
+        <h2>File and document activity</h2>
+        <button id="refresh" type="button">Refresh</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Time</th><th>Event</th><th>Details</th></tr></thead>
+          <tbody id="audit"></tbody>
+        </table>
+      </div>
+      <h2>App log (last 150 lines)</h2>
+      <pre id="log" class="log"></pre>
+      <h2>Folders the assistant may use</h2>
+      <ul id="folders" class="plain"></ul>
+    </section>
+  </main>
+</body>
+</html>

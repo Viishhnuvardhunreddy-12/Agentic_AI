@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     # about 30 s of speech; the full reply stays on screen
     voice_max_spoken_chars: int = Field(450, ge=100, description="longer replies are cut when spoken")
 
+    # --- Web UI (Stage 8): http://127.0.0.1:<port>, this laptop only ---
+    web_port: int = Field(8765, ge=1024, le=65535)
+
     # --- Logging ---
     log_level: str = "INFO"
 

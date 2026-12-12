@@ -282,13 +282,26 @@ Structured output with Ollama (lessons from Stage 5):
 - The user paused Telugu for voice (Dec 2026: 0/2 recognised, slowest in tokens) and uses English
   and Hindi: `ASSISTANT_VOICE_LANGUAGES='["en", "hi"]'` in their own `.env`. Telugu code, voices
   and the clock's Telugu answers stay; typed Telugu still works. Re-enable by adding "te".
-- Push-to-talk in the terminal only (Enter to start and stop); no global hotkey (would need
+- Push-to-talk in the terminal only (Enter to start); no global hotkey (would need
   keyboard access for the whole desktop). The mic is open only while recording; audio stays in
   memory, never on disk. Audit `voice_input` logs seconds, language and length, not the words.
+- Speech detection (`app/voice/vad.py`): the Silero VAD model that faster-whisper already ships
+  (`assets/silero_vad_v6.onnx`, onnxruntime, CPU, about 7 ms per second of audio). No new package:
+  the `silero-vad` pip package would pull in PyTorch (about 2 GB). `SpeechDetector`: 0.2 s of
+  speech starts a recording, `ASSISTANT_VOICE_END_SILENCE_S` (1.0 s) of silence ends it; while
+  waiting, only about a second of audio is held (0.3 s pre-roll), the rest is dropped.
+  `AudioIO.record_speech` runs the detection in the main thread (the audio callback only queues
+  blocks) and polls stdin for Enter with `select`. Push-to-talk now stops by itself after a pause
+  (Enter still stops it; `ASSISTANT_VOICE_AUTO_STOP=false` = the old Enter-to-stop).
+  `/handsfree`: after each answer (and after its speech has finished, so the mic never records the
+  assistant) it listens again by itself; Enter gives the typing prompt once; nobody speaking for
+  `ASSISTANT_VOICE_HANDSFREE_WAIT_S` (30 s) or Ctrl+C pauses hands-free. No wake word: anything
+  said in the room while it listens is sent, which is why it pauses itself. Approvals stay typed.
+  Tested with a fake "loud = speech" model plus the real model on noise; real speech: laptop check.
 - Approvals stay typed y/n, never spoken: a misheard "yes" must not change files. In voice mode
   the assistant says "I need your approval..." and the CLI shows replies before the approval box.
 - Check without the chat: `python -m benchmarks.voice_check` (devices, level, language scores,
-  real-time factor, peak memory). Hands-free (VAD, `silero-vad`) comes after push-to-talk works.
+  real-time factor, peak memory).
 
 ## Time and date (clock)
 
@@ -400,7 +413,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 4 | File tools and security layer (permissions, approvals, audit) | done (file agent eval 12/12) |
 | 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | done (document eval 11/11, 8/9) |
 | 6 | SearXNG (Docker) and research subgraph | done (research eval live 3/3, fixed 2/3; multi-step and document updates checked on the laptop) |
-| 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | in progress (push-to-talk and live answers built; laptop check next, then VAD) |
+| 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | built (push-to-talk, live answers, auto-stop and hands-free); laptop check next |
 | 8 | FastAPI web UI: chat, approvals, history, logs | |
 | 9 | Docker Compose: app and SearXNG; Ollama stays on the host | |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |

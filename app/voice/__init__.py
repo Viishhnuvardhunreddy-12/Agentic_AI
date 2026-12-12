@@ -7,3 +7,7 @@ class VoiceError(Exception):
 
 class RecordingCancelled(VoiceError):
     """Ctrl+C while recording: nothing is sent to the assistant."""
+
+
+class ListenTimeout(VoiceError):
+    """Hands-free listening heard nobody speak for a while."""

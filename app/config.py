@@ -89,6 +89,12 @@ class Settings(BaseSettings):
     voice_input_device: str = ""   # "" = system default; or a device number/name
     voice_output_device: str = ""
     voice_max_record_s: int = Field(60, ge=5, le=300)
+    # speech detection (Silero VAD, bundled with faster-whisper): recording stops by itself
+    # after a pause; /handsfree listens again after every answer
+    voice_auto_stop: bool = True
+    voice_end_silence_s: float = Field(1.0, ge=0.3, le=5.0, description="pause that ends a recording")
+    voice_vad_threshold: float = Field(0.5, gt=0.0, lt=1.0, description="speech probability that counts as speech")
+    voice_handsfree_wait_s: int = Field(30, ge=5, le=600, description="hands-free stops after this long without speech")
     # about 30 s of speech; the full reply stays on screen
     voice_max_spoken_chars: int = Field(450, ge=100, description="longer replies are cut when spoken")
 

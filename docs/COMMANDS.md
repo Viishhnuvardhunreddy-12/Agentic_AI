@@ -69,7 +69,8 @@ Type these at the `you>` prompt.
 | `/threads` | Lists saved conversations; the current one is marked with `*`. |
 | `/folders` | Shows the folders the assistant may use and where new documents are saved. |
 | `/audit` | Shows the last 10 file, document and research operations. |
-| `/voice` | Turns voice on: Enter on an empty line starts recording, Enter again stops it. |
+| `/voice` | Turns voice on: Enter on an empty line starts recording; it stops by itself when you pause for a second (Enter also stops it). |
+| `/handsfree` | After each answer it listens again by itself, no Enter needed. Press Enter to type instead. It pauses after 30 seconds without speech, or with Ctrl+C. `/handsfree off` turns it off. Approvals are still typed. |
 | `/voice off` | Back to typing only. |
 | `/lang` | Shows the speech language. `/lang auto` detects it; `/lang en`, `/lang te`, `/lang hi` fix it. |
 | `/quit` | Leaves the chat (same as `/exit`). The conversation is saved. |

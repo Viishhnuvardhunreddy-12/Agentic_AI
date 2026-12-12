@@ -29,7 +29,9 @@ trafilatura~=2.4.0                  # pulls the main article text out of a web p
 faster-whisper~=1.2.1               # speech-to-text (runs on CPU, int8; MIT licence)
 piper-tts~=1.9.0                    # text-to-speech (runs on CPU; GPL-3.0, fine for personal use)
 sounddevice~=0.5.6                  # microphone/speaker access (needs: sudo apt install libportaudio2)
-# silero-vad~=6.3                   # hands-free mode later (push-to-talk needs no extra package)
+# Speech detection (auto-stop, /handsfree) uses the Silero VAD model that faster-whisper already
+# ships, run by onnxruntime (installed with faster-whisper): no extra package. The silero-vad
+# package is not needed (it would pull in PyTorch, about 2 GB).
 
 # --- Stage 8: web UI ---------------------------------------------------------
 # fastapi~=0.166.0                  # local API and web UI backend

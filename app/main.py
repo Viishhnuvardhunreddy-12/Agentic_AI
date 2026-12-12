@@ -50,7 +50,10 @@ HELP = """Commands:
   /threads   list saved conversations
   /folders   show which folders the assistant may access (and where new documents go)
   /audit     show the last 10 file and document operations
-  /voice     talk instead of typing: press Enter on an empty line to speak (/voice off to stop)
+  /voice     talk instead of typing: press Enter on an empty line to speak (/voice off to stop);
+             the recording stops by itself when you pause
+  /handsfree after each answer it listens again by itself, no Enter needed (/handsfree off);
+             it pauses after a while without speech. Approvals are always typed.
   /lang      speech language: /lang auto (default), /lang en, /lang te, /lang hi
   Ctrl+C     while recording: cancel it; while it answers or speaks: stop that answer
   /help      show this help
@@ -275,7 +278,19 @@ def build_voice(settings: Settings, audit: AuditLog, thread_id: Callable[[], str
     tts = TextToSpeech(settings.voice_tts_voices, settings.piper_voices_dir,
                        max_chars=settings.voice_max_spoken_chars)
     io = AudioIO(settings.voice_input_device, settings.voice_output_device, settings.voice_max_record_s)
-    return VoiceSession(stt, tts, io, audit, thread_id=thread_id)
+    detector = None
+    if settings.voice_auto_stop:
+        from app.voice import VoiceError
+        from app.voice.vad import SpeechDetector, silero_probabilities
+
+        try:
+            prob = silero_probabilities()
+            detector = lambda: SpeechDetector(prob, threshold=settings.voice_vad_threshold,  # noqa: E731
+                                              end_silence_s=settings.voice_end_silence_s)
+        except VoiceError as exc:
+            print(f"⚠️ {exc}")
+    return VoiceSession(stt, tts, io, audit, thread_id=thread_id, detector=detector,
+                        handsfree_wait_s=settings.voice_handsfree_wait_s)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -350,25 +365,44 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"⚠️ Could not resume the pending plan: {exc}")
 
         voice = None
+        handsfree = False
         if args.voice:
             voice = start_voice(settings, audit, lambda: thread_id)
 
         while True:
-            try:
-                text = input("\nyou (Enter = talk)> " if voice else "\nyou> ").strip()
-            except (EOFError, KeyboardInterrupt):
-                print("\n👋 Saved. Bye!")
-                return 0
-            if not text and voice:
-                text = listen(voice)
+            text = ""
+            if voice and handsfree:
+                print()
+                text, handsfree = listen_handsfree(voice)
+            if not text:
+                try:
+                    text = input("\nyou (Enter = talk)> " if voice else "\nyou> ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    print("\n👋 Saved. Bye!")
+                    return 0
+                if not text and voice:
+                    text = listen(voice)
             if not text:
                 continue
             if text in ("/voice", "/voice on"):
                 voice = voice or start_voice(settings, audit, lambda: thread_id)
                 continue
             if text == "/voice off":
-                voice = None
+                voice, handsfree = None, False
                 print("🔇 Voice off. Type your messages.")
+                continue
+            if text in ("/handsfree", "/handsfree on"):
+                voice = voice or start_voice(settings, audit, lambda: thread_id)
+                if voice and voice.can_detect_speech:
+                    handsfree = True
+                    print("🎙️ Hands-free on: after each answer I listen again by myself. "
+                          "Press Enter to type instead, /handsfree off to stop.")
+                elif voice:
+                    print("⚠️ Hands-free needs speech detection (ASSISTANT_VOICE_AUTO_STOP=true).")
+                continue
+            if text == "/handsfree off":
+                handsfree = False
+                print("Hands-free off. Press Enter on an empty line to talk.")
                 continue
             if text.startswith("/lang"):
                 set_language(voice, settings, text)
@@ -437,20 +471,38 @@ def start_voice(settings: Settings, audit: AuditLog, thread_id: Callable[[], str
     return voice
 
 
-def listen(voice) -> str:
-    from app.voice import VoiceError
-
-    from app.voice import RecordingCancelled
+def listen_handsfree(voice) -> tuple[str, bool]:
+    """(what was said, whether to stay hands-free). Nobody speaking for a while, or Ctrl+C,
+    pauses hands-free; Enter without speaking gives the typing prompt once."""
+    from app.voice import ListenTimeout
 
     try:
-        heard = voice.listen()
+        return listen(voice, handsfree=True, raise_timeout=True), True
+    except ListenTimeout as exc:
+        print(f"  ({exc} Hands-free paused: press Enter to talk, or /handsfree to listen again.)")
+        return "", False
+
+
+def listen(voice, *, handsfree: bool = False, raise_timeout: bool = False) -> str:
+    from app.voice import ListenTimeout, RecordingCancelled, VoiceError
+
+    try:
+        heard = voice.listen(handsfree=handsfree)
     except RecordingCancelled:
         print("  (recording cancelled; nothing was sent)")
+        if handsfree:
+            raise ListenTimeout("Cancelled.") from None
+        return ""
+    except ListenTimeout:
+        if raise_timeout:
+            raise
         return ""
     except VoiceError as exc:
         print(f"⚠️ {exc}")
         return ""
     if not heard.text:
+        if handsfree and not heard.audio_s:
+            return ""  # Enter before anyone spoke: the typing prompt comes next
         if heard.unclear:
             print(f"  (I heard speech but couldn't make out the words [{voice.describe(heard)}]. "
                   "Please try again, or fix the language with /lang en, /lang te or /lang hi.)")

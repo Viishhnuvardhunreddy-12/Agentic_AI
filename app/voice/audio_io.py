@@ -7,13 +7,17 @@ memory and never written to disk. Needs the system library: sudo apt install lib
 from __future__ import annotations
 
 import logging
+import queue
+import select
+import sys
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 
-from app.voice import RecordingCancelled, VoiceError
+from app.voice import ListenTimeout, RecordingCancelled, VoiceError
 from app.voice.speech_to_text import SAMPLE_RATE
 
 log = logging.getLogger(__name__)
@@ -38,6 +42,19 @@ def resample(audio: np.ndarray, rate: int, target: int = SAMPLE_RATE) -> np.ndar
     x_old = np.linspace(0.0, 1.0, num=len(audio), endpoint=False)
     x_new = np.linspace(0.0, 1.0, num=n, endpoint=False)
     return np.interp(x_new, x_old, audio).astype(np.float32)
+
+
+def stdin_enter(timeout: float) -> bool:
+    """True when Enter was pressed (the typed line is read and dropped); waits up to timeout."""
+    try:
+        ready, _, _ = select.select([sys.stdin], [], [], timeout)
+    except (OSError, ValueError):  # no real terminal (e.g. tests): never "pressed"
+        time.sleep(timeout)
+        return False
+    if ready:
+        sys.stdin.readline()
+        return True
+    return False
 
 
 def _device(value: str) -> int | str | None:
@@ -90,6 +107,55 @@ class AudioIO:
             print(f"  (stopped at the {int(self.max_seconds)} second limit)")
         audio = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
         return resample(audio, rate)
+
+    def record_speech(self, detector: Any, *, wait_s: float | None = None,
+                      enter_pressed: Callable[[float], bool] | None = None) -> np.ndarray | None:
+        """Record until the speaker has finished (the detector hears a short silence), Enter is
+        pressed, or max_seconds. With wait_s (hands-free), give up when nobody starts speaking
+        in that time. Returns 16 kHz mono float32, or None when no speech was recorded.
+        The detection runs here, not in the audio callback, so the sound card is never kept waiting."""
+        enter_pressed = enter_pressed or stdin_enter
+        blocks: queue.Queue[np.ndarray] = queue.Queue()
+
+        def callback(indata, frames, _time, status) -> None:
+            if status:
+                log.debug("audio status: %s", status)
+            blocks.put(indata[:, 0].copy())
+
+        stream, rate = self._open_input(callback)
+        started_at = time.monotonic()
+        try:
+            with stream:
+                while True:
+                    if enter_pressed(0.05):
+                        break
+                    while not blocks.empty():
+                        detector.feed(resample(blocks.get_nowait(), rate))
+                    if detector.ended:
+                        break
+                    waited = time.monotonic() - started_at
+                    if not detector.started and wait_s is not None and waited > wait_s:
+                        raise ListenTimeout(f"No speech for {int(wait_s)} seconds.")
+                    if waited > self.max_seconds:
+                        print(f"  (stopped at the {int(self.max_seconds)} second limit)")
+                        break
+        except KeyboardInterrupt as exc:  # Ctrl+C: drop the recording
+            raise RecordingCancelled("Recording cancelled.") from exc
+        audio = detector.audio()
+        return audio if len(audio) else None
+
+    def _open_input(self, callback: Callable) -> tuple[Any, int]:
+        try:
+            return self.sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
+                                       device=self.input_device, callback=callback), SAMPLE_RATE
+        except Exception:
+            # the device doesn't offer 16 kHz: record at its own rate and convert
+            rate = int(self.sd.query_devices(self.input_device, "input")["default_samplerate"])
+            try:
+                return self.sd.InputStream(samplerate=rate, channels=1, dtype="float32",
+                                           device=self.input_device, callback=callback), rate
+            except Exception as exc:
+                raise VoiceError(f"I couldn't open the microphone: {exc}") from exc
 
     def stop(self) -> None:
         """Stop what is playing now (called from another thread than play())."""

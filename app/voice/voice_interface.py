@@ -29,8 +29,11 @@ APPROVAL_NOTICE = "I need your approval. Please read the plan on the screen and 
 
 class VoiceSession:
     def __init__(self, stt: SpeechToText, tts: TextToSpeech, io: Any, audit: AuditLog,
-                 *, thread_id: Callable[[], str] = lambda: "") -> None:
+                 *, thread_id: Callable[[], str] = lambda: "",
+                 detector: Callable[[], Any] | None = None, handsfree_wait_s: float = 30) -> None:
         self.stt = stt
+        self.detector = detector  # makes a SpeechDetector; None = press Enter to stop
+        self.handsfree_wait_s = handsfree_wait_s
         self.tts = tts
         self.io = io
         self.audit = audit
@@ -42,8 +45,24 @@ class VoiceSession:
         self._worker: threading.Thread | None = None
         self.begin_turn()
 
-    def listen(self, wait: Callable[[str], Any] = input) -> Transcript:
-        audio = self.io.record_until_enter(wait)
+    @property
+    def can_detect_speech(self) -> bool:
+        return self.detector is not None
+
+    def listen(self, wait: Callable[[str], Any] = input, *, handsfree: bool = False) -> Transcript:
+        """Record one request and turn it into text. With speech detection the recording ends
+        after a pause; hands-free also starts by itself (ListenTimeout when nobody speaks)."""
+        if self.detector is not None:
+            print("  listening (hands-free)... speak now, or press Enter to type" if handsfree
+                  else "  recording... it stops when you pause (Enter stops it too)")
+            audio = self.io.record_speech(self.detector(),
+                                          wait_s=self.handsfree_wait_s if handsfree else None)
+            if audio is None:
+                return Transcript("")  # Enter before anyone spoke
+        elif handsfree:
+            raise VoiceError("Hands-free needs speech detection (ASSISTANT_VOICE_AUTO_STOP=true).")
+        else:
+            audio = self.io.record_until_enter(wait)
         result = self.stt.transcribe(audio)
         # what was said is the chat message itself; the audit log only notes that voice was used
         self.audit.record("voice_input", thread_id=self.thread_id(), seconds=round(result.audio_s, 1),

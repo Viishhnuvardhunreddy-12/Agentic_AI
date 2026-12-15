@@ -243,6 +243,15 @@ Structured output with Ollama (lessons from Stage 5):
   block of text -> for a document the multi-step agent calls `research.run(for_document=True)`
   (DOCUMENT_STYLE: 3-6 short paragraphs, one aspect each), and `split_long_paragraphs` (code,
   only adds breaks) splits any paragraph of more than 4 sentences, in chat answers too.
+- Laptop run, web UI (15 Dec 2026): "create a folder /ML inside /assistant_workspace and research
+  gradient descents ... save that pdf inside the /reports folder". (1) "/ML" was silently dropped:
+  `created_folders()` (code: create/make/add [a/another/new] folder|directory X [inside Y])
+  now puts those folders in the SAME approval as the move (`FileTools.combine`); a folder the move
+  creates anyway is skipped. (2) "Done: Move .../gradient_descents.pdf" didn't say where to, so the
+  follow-up "move the above PDF to /ML" reused the old generated_documents/ path and failed:
+  move titles now name the destination ("Move X to ~/assistant_workspace/reports"), and
+  `_locate_source` finds a missing source by file name in the allowed folders (only when exactly
+  one match; two or more -> asks which; the plan note says where it was found; still approved).
 - Route fix in code (`routing.upgrade_route`): router says research but the message names a
   document format (pdf, word document, excel, ...) -> multi_step. Seen on the laptop: "check
   these models and put the info in the PDF" went to research and nothing was saved.
@@ -402,6 +411,8 @@ Structured output with Ollama (lessons from Stage 5):
   Send are locked meanwhile, and the server refuses a new message (409) while a plan waits. The
   approval is resumed with `Command(resume={"approved": ...})` like the CLI. Reload-safe: the
   pending plan is read from the checkpoint (`GET /api/threads/{id}` -> `pending`).
+- After an approval the web runner sends only replies newer than the pause (seen on the laptop:
+  the research answer and "Saved ..." appeared again after Approve; the CLI already tracked this).
 - Activity tab: audit tail (`/api/audit`), last lines of `logs/assistant.log` (`/api/log`, read
   from the end), allowed folders and the documents folder.
 - No voice in the browser yet (the terminal keeps voice).

@@ -193,3 +193,28 @@ def test_create_title_names_the_new_folder_not_the_existing_base(ft):
     plan = tools.plan_create_folders("/assistant_workspace", ["gen_ai"])
     assert [o.dst for o in plan.operations] == [str(home / "assistant_workspace" / "gen_ai")]
     assert plan.title.startswith("Create ") and plan.title.endswith("assistant_workspace/gen_ai")
+
+
+def test_a_moved_file_is_found_by_name_and_the_plan_says_so(tmp_path):
+    # seen on the laptop: the model asked to move ".../generated_documents/gradient_descents.pdf"
+    # after it had already been moved to reports/
+    from app.security.audit import AuditLog
+    from app.security.permissions import PathGuard
+    from app.tools.file_tools import FileTools
+
+    ws = tmp_path / "assistant_workspace"
+    (ws / "reports").mkdir(parents=True)
+    (ws / "reports" / "gradient_descents.pdf").write_bytes(b"%PDF")
+    tools = FileTools(PathGuard(ws, []), AuditLog(tmp_path / "a.jsonl"))
+    plan = tools.plan_move("/assistant_workspace/generated_documents/gradient_descents.pdf", "/ML")
+    move = [o for o in plan.operations if o.op == "move"][0]
+    assert move.src == str(ws / "reports" / "gradient_descents.pdf") and move.dst == str(ws / "ML" / "gradient_descents.pdf")
+    assert any("found it in ~/assistant_workspace/reports" in n or "found it in" in n for n in plan.notes)
+    assert plan.title.endswith(" to " + tools.guard.display(ws / "ML"))
+
+    (ws / "old").mkdir()
+    (ws / "old" / "gradient_descents.pdf").write_bytes(b"%PDF")  # two candidates: ask, don't guess
+    import pytest
+    from app.security.permissions import PermissionDenied
+    with pytest.raises(PermissionDenied, match="2 files named gradient_descents.pdf"):
+        tools.plan_move("generated_documents/gradient_descents.pdf", "/ML")

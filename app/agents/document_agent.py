@@ -310,7 +310,26 @@ _FOLDER_PATTERNS = [
     re.compile(_PREP + r"(?:a\s+|the\s+)?folder\s+(?:called|named)\s+['\"]?([\w.-]+)", re.I),  # in a folder called x
 ]
 _IT = re.compile(_PREP + r"(it|there|that folder|this folder)\b", re.I)
-_CREATED = re.compile(r"\bcreate\s+(?:a\s+|the\s+)?(?:new\s+)?folder\s+(?:called\s+|named\s+)?['\"]?((?:~/|/)?[\w.-]+(?:/[\w.-]+)*)", re.I)
+_PATH = r"((?:~/|/)?[\w.-]+(?:/[\w.-]+)*)"
+# "create a folder /ML inside /assistant_workspace", "make another new directory called notes"
+_CREATED = re.compile(r"\b(?:create|make|add)\s+(?:(?:a|an|the|another|one\s+more|new)\s+)*"
+                      r"(?:folder|directory)\s+(?:called\s+|named\s+)?['\"]?" + _PATH +
+                      r"['\"]?(?:\s+(?:inside|in|under|within)\s+(?:the\s+|my\s+)?" + _PATH + r")?", re.I)
+
+
+def created_folders(message: str) -> list[str]:
+    """Folders the user asks to create in the same message as a document ("create a folder /ML
+    inside /assistant_workspace and ... put it in a PDF"). Seen on the laptop: this part was
+    silently dropped. Code (PathGuard) checks each path; the user approves the plan."""
+    out = []
+    for m in _CREATED.finditer(message):
+        name, parent = m.group(1).rstrip("."), (m.group(2) or "").rstrip(".")
+        if parent.lower() in ("it", "there", "folder", "the", "a"):
+            parent = ""
+        path = f"{parent.rstrip('/')}/{name.lstrip('/')}" if parent else name
+        if path not in out:
+            out.append(path)
+    return out
 
 
 def requested_folder(message: str) -> str | None:
@@ -325,9 +344,9 @@ def requested_folder(message: str) -> str | None:
     found = [(m.start(), m.group(1)) for pat in _FOLDER_PATTERNS for m in pat.finditer(tail)]
     if found:
         return min(found)[1].rstrip(".")
-    created = _CREATED.search(message)
+    created = created_folders(message)
     if _IT.search(tail) and created:
-        return created.group(1).rstrip(".")
+        return created[0]
     return None
 
 
@@ -655,17 +674,37 @@ class DocumentAgent:
         (the research path may only create files there), then code plans a move into the
         folder the user named. Moving needs the user's approval like any other move."""
         folder = requested_folder(asked)
-        if not folder or self.file_tools is None:
+        to_create = created_folders(asked)
+        if (not folder and not to_create) or self.file_tools is None:
             return result
-        try:
-            plan = self.file_tools.plan_move(str(saved), folder)
-        except PermissionDenied as exc:
-            self.audit.record("denied", thread_id=thread, tool="doc_save_folder", reason=str(exc))
-            return {**result, "messages": [*result["messages"], AIMessage(
-                f"I kept it there and didn't put it in {folder}: {exc}")]}
-        if not plan.operations:
+        plans, problems = [], []
+        move = None
+        if folder:
+            try:
+                move = self.file_tools.plan_move(str(saved), folder)
+            except PermissionDenied as exc:
+                self.audit.record("denied", thread_id=thread, tool="doc_save_folder", reason=str(exc))
+                problems.append(f"I kept it there and didn't put it in {folder}: {exc}")
+        target = next((Path(o.dst).parent for o in (move.operations if move else []) if o.op == "move"), None)
+        for new in to_create:  # "create a folder /ML ..." in the same message: same approval
+            try:
+                create = self.file_tools.plan_create_folders(new)
+            except PermissionDenied as exc:
+                self.audit.record("denied", thread_id=thread, tool="doc_create_folder", reason=str(exc))
+                problems.append(f"I didn't create {new}: {exc}")
+                continue
+            if target is not None and all(target == Path(o.dst) or target.is_relative_to(o.dst)
+                                          for o in create.operations):
+                continue  # the move puts the document in it and creates it anyway
+            plans.append(create)
+        if move is not None:
+            plans.append(move)
+        if problems:
+            result = {**result, "messages": [*result["messages"], AIMessage("\n".join(problems))]}
+        plan = self.file_tools.combine(*plans) if plans else None
+        if plan is None or not plan.operations:
             return result
-        log.info("offering to move %s into %s", saved, folder)
+        log.info("offering file plan after saving %s: %s", saved, plan.title)
         return {**result, "file_plan": {**plan.to_dict(), "needs_approval": True}}
 
     def _saved(self, path, fmt: str) -> str:
@@ -678,5 +717,5 @@ class DocumentAgent:
         return {"handoff": None, "messages": [AIMessage(text)]}
 
 
-__all__ = ["DocumentAgent", "DocRequest", "requested_folder", "describe_update", "last_answer", "last_saved_document", "TableContent", "READABLE", "NOT_A_DOCUMENT_REPLY",
+__all__ = ["DocumentAgent", "DocRequest", "requested_folder", "created_folders", "describe_update", "last_answer", "last_saved_document", "TableContent", "READABLE", "NOT_A_DOCUMENT_REPLY",
            "make_llm_parser", "make_llm_text_writer", "make_llm_table_writer"]

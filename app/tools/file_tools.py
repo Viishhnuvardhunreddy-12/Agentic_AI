@@ -269,8 +269,47 @@ class FileTools:
             raise PermissionDenied(f"'{raw}' is a top-level allowed folder and cannot be moved or trashed.")
         return src
 
+    def find_by_name(self, name: str, *, max_depth: int = 6, max_entries: int = 20000) -> list[Path]:
+        """Files called `name` anywhere in the allowed folders (hidden folders, .trash and
+        symlinks skipped; the search stops after max_entries entries)."""
+        found: list[Path] = []
+        seen = 0
+        for root in self.guard.roots:
+            base_depth = len(root.path.parts)
+            for dirpath, dirnames, filenames in os.walk(root.path, followlinks=False):
+                seen += len(dirnames) + len(filenames)
+                if seen > max_entries:
+                    return found
+                depth = len(Path(dirpath).parts) - base_depth
+                dirnames[:] = [] if depth >= max_depth else sorted(d for d in dirnames if not d.startswith("."))
+                if name in filenames:
+                    p = Path(dirpath) / name
+                    if p.is_file() and not p.is_symlink():
+                        found.append(p)
+        return found
+
+    def _locate_source(self, raw: str) -> tuple[Path, list[str]]:
+        """The source path, or, when it doesn't exist there, the only file with that name in the
+        allowed folders (seen on the laptop: the model reused a PDF's old path after the PDF had
+        been moved). The plan's notes say so, and the user approves the real path."""
+        try:
+            return self._check_source(raw), []
+        except PermissionDenied as exc:
+            name = Path(raw.strip().strip("'\"")).name
+            if "does not exist" not in str(exc) or not Path(name).suffix or name.startswith("."):
+                raise
+            matches = self.find_by_name(name)
+            if len(matches) == 1:
+                src = self._check_source(str(matches[0]))
+                return src, [f"{name} isn't at {raw}; found it in {self.guard.display(src.parent)}."]
+            if matches:
+                where = ", ".join(self.guard.display(m.parent) for m in matches[:5])
+                raise PermissionDenied(f"'{raw}' does not exist, and there are {len(matches)} files named "
+                                       f"{name} (in {where}). Please say which one.") from exc
+            raise
+
     def plan_move(self, source: str, destination: str) -> Plan:
-        src = self._check_source(source)
+        src, found_notes = self._locate_source(source)
         dst = self.guard.resolve(destination)
         if dst.is_dir():
             dst = dst / src.name  # "move X into folder"
@@ -280,8 +319,10 @@ class FileTools:
             return Plan(f"Move {src.name}", notes=["Source and destination are the same. Nothing to do."])
         if src.is_dir() and dst.is_relative_to(src):
             raise PermissionDenied("Cannot move a folder into itself.")
-        plan = Plan(f"Move {self.guard.display(src)}")
         final = _unique(dst, set())
+        # name the destination: the model reads this "Done: ..." line later to find the file
+        plan = Plan(f"Move {self.guard.display(src)} to {self.guard.display(final.parent)}",
+                    notes=list(found_notes))
         if final != dst:
             plan.notes.append(f"{dst.name} already exists at the destination; will be saved as {final.name}.")
         if not final.parent.exists():
@@ -317,14 +358,15 @@ class FileTools:
         return plan
 
     def plan_rename(self, path: str, new_name: str) -> Plan:
-        src = self._check_source(path)
+        src, found_notes = self._locate_source(path)
         name = new_name.strip()
         if not name or "/" in name or "\\" in name or name in (".", "..") or name.startswith("."):
             raise PermissionDenied(f"'{new_name}' is not a valid plain file name.")
         dst = src.with_name(name)
         if dst.exists():
             raise PermissionDenied(f"'{name}' already exists in {self.guard.display(src.parent)}; not overwriting.")
-        return Plan(f"Rename {src.name} to {name}", [Operation("move", str(dst), str(src))])
+        return Plan(f"Rename {self.guard.display(src)} to {name}", [Operation("move", str(dst), str(src))],
+                    found_notes)
 
     def plan_organize_by_type(self, folder: str) -> Plan:
         base = self._folder(folder)
@@ -352,12 +394,24 @@ class FileTools:
         return plan
 
     def plan_trash(self, path: str) -> Plan:
-        src = self._check_source(path)
+        src, found_notes = self._locate_source(path)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         dst = _unique(self.guard.trash / f"{stamp}_{src.name}", set())
         return Plan(f"Move {self.guard.display(src)} to the assistant trash",
                     [Operation("trash", str(dst), str(src))],
-                    ["Nothing is deleted; it can be restored from ~/assistant_workspace/.trash."])
+                    [*found_notes, "Nothing is deleted; it can be restored from ~/assistant_workspace/.trash."])
+
+    @staticmethod
+    def combine(*plans: Plan) -> Plan:
+        """One plan (one approval) from several, e.g. "create folder ML" + "move the PDF to reports"."""
+        ops: list[Operation] = []
+        for p in plans:
+            for o in p.operations:
+                if not any((o.op, o.dst, o.src) == (k.op, k.dst, k.src) for k in ops):
+                    ops.append(o)
+        titles = [p.title for p in plans if p.operations]
+        return Plan("; ".join(titles) or (plans[0].title if plans else ""), ops,
+                    [n for p in plans for n in p.notes])
 
     def check_plan_size(self, plan: Plan) -> None:
         if len(plan.operations) > self.max_operations:

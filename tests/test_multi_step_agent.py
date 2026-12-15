@@ -251,3 +251,35 @@ def test_research_for_a_document_asks_for_paragraphs(home):
     graph, _, _, _ = make(home, parser, answer=answer)
     new_replies(graph, "Find the latest Ubuntu LTS release and put it in a PDF")
     assert DOCUMENT_STYLE in answer.seen[0][0].content
+
+
+# ---------------------------------------------------------------- laptop run, 15 Dec 2026
+GRADIENT = ("create a folder /ML  inside /assistant_workspace and research on Types of gradient descents "
+            "and their uses and put the info in a pdf and save that pdf inside the /reports folder")
+
+
+def test_folder_to_create_is_in_the_same_approval_and_done_names_the_destination(home):
+    # seen on the laptop: "/ML" was never created, and "Done: Move .../gradient_descents.pdf" didn't say
+    # where the PDF went, so the next request looked for it in generated_documents/
+    parser = Recorder(DocRequest(action="write", format="pdf", source="new", path="", title="Gradient descent",
+                                 filename="gradient_descents"))
+    graph, out, _ = make_with_files(home, parser)
+    first = graph.invoke({"messages": [HumanMessage(GRADIENT)]}, CFG)
+    summary = first["__interrupt__"][0].value["summary"]
+    assert "ML" in summary and "reports" in summary  # one approval for both
+    done = graph.invoke(Command(resume={"approved": True}), CFG)
+    ws = home / "assistant_workspace"
+    assert (ws / "ML").is_dir() and (ws / "reports" / "gradient_descents.pdf").exists()
+    text = done["messages"][-1].content
+    assert text.startswith("Done: Create") and "gradient_descents.pdf to " in text
+    assert text.split(" to ")[-1].startswith(str(ws / "reports")) or "/reports." in text
+
+
+def test_created_folders_are_read_from_the_message():
+    from app.agents.document_agent import created_folders
+
+    assert created_folders(GRADIENT) == ["/assistant_workspace/ML"]
+    assert created_folders("create another folder /ML in the /assistant_workspace and move it") == \
+        ["/assistant_workspace/ML"]
+    assert created_folders("make a new directory named gen_ai in Documents") == ["Documents/gen_ai"]
+    assert created_folders("research X and save it in /reports") == []

@@ -89,11 +89,17 @@ class TurnRunner:
         started = time.monotonic()
         self.reply_stream.listener = on_piece
         try:
+            # after an approval, the replies from before the pause are already on the page
+            # (seen on the laptop: the research answer and "Saved ..." appeared twice)
+            already = 0
+            if isinstance(payload, Command):
+                snapshot = self.graph.get_state(config)
+                already = len(new_replies(snapshot.values)) if snapshot else 0
             result = run_graph(self.graph, payload, config,
                                lambda intent, reason: emit({"type": "route", "intent": intent,
                                                             "reason": reason}))
             streamed = "".join(parts).strip()
-            for reply in new_replies(result):
+            for reply in new_replies(result)[already:]:
                 if streamed and reply == streamed:
                     streamed = ""  # the browser already has it, piece by piece
                     emit({"type": "reply_end"})

@@ -181,3 +181,25 @@ def test_activity_shows_audit_and_log(tmp_path):
     lines = client.get("/api/log?lines=5").json()["lines"]
     assert lines == ["line 295", "line 296", "line 297", "line 298", "line 299"]
     assert client.get("/api/info").json()["folders"] == ["/ws"]
+
+
+def test_after_approval_earlier_replies_are_not_sent_again(tmp_path):
+    # seen on the laptop: after Approve, the research answer and "Saved ..." appeared a second time
+    def answer(state):
+        return {"messages": [AIMessage("Research answer [1]."), AIMessage("Saved report.pdf.")]}
+
+    def plan(state):
+        decision = interrupt({"type": "approval", "summary": "Move report.pdf to /reports"})
+        return {"messages": [AIMessage("Done: moved." if decision["approved"] else "Cancelled.")]}
+
+    g = StateGraph(AssistantState)
+    g.add_node("answer", answer)
+    g.add_node("plan", plan)
+    g.add_edge(START, "answer")
+    g.add_edge("answer", "plan")
+    g.add_edge("plan", END)
+    client, *_ = make_client(tmp_path, g.compile(checkpointer=InMemorySaver()))
+    first = events(client.post("/api/threads/t4/messages", json={"text": "research and save"}))
+    assert [e["text"] for e in first if e["type"] == "reply"] == ["Research answer [1].", "Saved report.pdf."]
+    second = events(client.post("/api/threads/t4/approval", json={"approved": True}))
+    assert [e["text"] for e in second if e["type"] == "reply"] == ["Done: moved."]

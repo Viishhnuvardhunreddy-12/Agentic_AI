@@ -2,7 +2,7 @@
 
 A spoken request goes through exactly the same graph as a typed one: same router, same
 agents, same approval rules. Approvals are still answered by typing y or n, never by voice
-(a misheard "yes" must not move or replace files).
+(a misheard "yes" must not replace a document).
 
 A chat answer is spoken sentence by sentence while the model is still writing the rest
 (`speak_part`, a background thread), so the first words come after a second or two instead

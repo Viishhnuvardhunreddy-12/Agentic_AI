@@ -2,7 +2,7 @@
 
     python -m app.web          then open the link it prints (it contains a one-time token)
 
-Security (the page can move files, so it is treated like the terminal):
+Security (the page can change the assistant's documents, so it is treated like the terminal):
 - listens on 127.0.0.1 only; another computer on the network cannot reach it;
 - a random token per start: the printed link sets it as an HttpOnly, SameSite=Strict cookie,
   and every /api call needs it (other programs or users on the laptop can't drive it);

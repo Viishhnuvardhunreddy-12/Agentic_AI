@@ -59,8 +59,8 @@ function addMessage(role, text) {
 function showEmpty() {
   const p = document.createElement("p");
   p.className = "empty";
-  p.textContent = "Ask a question, search the web, write a document, or organise your files. " +
-    "Moves, renames and deletions always wait for your approval.";
+  p.textContent = "Ask a question, search the web, or make a PDF, Word, Excel or Markdown document. " +
+    "Changes to a document I made always wait for your approval.";
   $("messages").appendChild(p);
 }
 
@@ -253,14 +253,14 @@ async function loadActivity() {
   $("log").textContent = log.lines.join("\n") || "(empty)";
   const folders = $("folders");
   folders.textContent = "";
+  const saved = document.createElement("li");
+  saved.textContent = `New documents are saved in: ${info.documents} (pdfs, docs, spreadsheets, mds, texts)`;
+  folders.appendChild(saved);
   for (const f of info.folders) {
     const li = document.createElement("li");
-    li.textContent = f;
+    li.textContent = `Reads documents from: ${f}`;
     folders.appendChild(li);
   }
-  const li = document.createElement("li");
-  li.textContent = `New documents are saved in: ${info.documents}`;
-  folders.appendChild(li);
 }
 
 function showView(name) {

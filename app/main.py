@@ -30,9 +30,7 @@ from app.agents.document_agent import (
     make_llm_table_writer,
     make_llm_text_writer,
 )
-from app.agents.file_agent import FileAgent, make_llm_tool_caller
 from app.agents.multi_step_agent import MultiStepAgent
-from app.agents.open_agent import OpenAgent
 from app.agents.research_agent import ResearchAgent, make_llm_answerer, make_llm_query_maker
 from app.config import Settings, get_settings
 from app.graph.live_reply import ReplyStream
@@ -42,9 +40,7 @@ from app.llm import OllamaUnavailable, check_ollama, make_chat_model
 from app.memory.checkpointer import list_threads, sqlite_checkpointer
 from app.security.audit import AuditLog
 from app.security.permissions import PathGuard, PermissionDenied
-from app.tools.document_tools import DocumentTools
-from app.tools.file_tools import FileTools
-from app.tools.opener import Opener
+from app.tools.document_tools import TYPE_FOLDERS, DocumentTools
 from app.timing import describe_steps, take_steps
 from app.tools.web_tools import SafeFetcher, SearxClient
 
@@ -53,8 +49,8 @@ log = logging.getLogger("app")
 HELP = """Commands:
   /new       start a new conversation
   /threads   list saved conversations
-  /folders   show which folders the assistant may access (and where new documents go)
-  /audit     show the last 10 file and document operations
+  /folders   show where new documents go and which folders it may read
+  /audit     show the last 10 document and research events
   /voice     talk instead of typing: press Enter on an empty line to speak (/voice off to stop);
              the recording stops by itself when you pause
   /handsfree after each answer it listens again by itself, no Enter needed (/handsfree off);
@@ -93,20 +89,6 @@ def print_history(graph, config: dict) -> None:
         who = "you" if isinstance(m, HumanMessage) else "assistant"
         text = str(m.content).replace("\n", " ")
         print(f"  {who}: {text[:100]}{'…' if len(text) > 100 else ''}")
-
-
-def build_file_agent(settings: Settings, guard: PathGuard, audit: AuditLog) -> FileAgent:
-    tools = FileTools(
-        guard,
-        audit,
-        max_entries=settings.max_listing_entries,
-        max_operations=settings.max_plan_operations,
-        max_hash_bytes=settings.max_hash_bytes,
-    )
-    caller = make_llm_tool_caller(make_chat_model(settings, temperature=0.0,
-                                                  max_tokens=settings.tool_max_tokens))
-    return FileAgent(tools, caller, context_messages=settings.router_context_messages,
-                     handoff_to="document")
 
 
 def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog) -> DocumentAgent:
@@ -157,12 +139,11 @@ class Assistant:
 
     settings: Settings
     audit: AuditLog
-    file_agent: FileAgent
+    guard: PathGuard
     document_agent: DocumentAgent
     research_agent: ResearchAgent
     chat_model: Any
     router: Any
-    opener: Opener | None = None
 
     def graph(self, checkpointer, reply_stream: ReplyStream | None = None):
         s = self.settings
@@ -190,11 +171,9 @@ def build_assistant(settings: Settings) -> Assistant:
                                              max_tokens=settings.router_max_tokens))
     guard = PathGuard(settings.workspace_dir, settings.extra_roots)
     audit = AuditLog(settings.audit_log)
-    file_agent = build_file_agent(settings, guard, audit)
     document_agent = build_document_agent(settings, guard, audit)
     research_agent = build_research_agent(settings, audit)
-    opener = Opener(guard, settings.open_apps, documents_dir=document_agent.tools.output_dir)
-    return Assistant(settings, audit, file_agent, document_agent, research_agent, chat_model, router, opener)
+    return Assistant(settings, audit, guard, document_agent, research_agent, chat_model, router)
 
 
 def pending_interrupts(graph, config: dict) -> list:
@@ -397,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, PermissionDenied) as exc:  # e.g. a dangerous root in .env
         print(f"❌ File access settings rejected: {exc}")
         return 1
-    audit, file_agent, document_agent = assistant.audit, assistant.file_agent, assistant.document_agent
+    audit, guard, document_agent = assistant.audit, assistant.guard, assistant.document_agent
 
     reply_stream = ReplyStream()  # the chat answer, sentence by sentence, while it is written
     with sqlite_checkpointer(settings.checkpoint_db) as checkpointer:
@@ -416,15 +395,16 @@ def main(argv: list[str] | None = None) -> int:
         config = {"configurable": {"thread_id": thread_id}}
         print_history(graph, config)
 
-        # A plan may have been waiting for approval when the app last closed.
+        # A document change may have been waiting for approval when the app last closed.
+        # (A file plan from before Dec 2026 is no longer pending: that step doesn't exist now.)
         pending = pending_interrupts(graph, config)
         if pending:
-            print("\n  (a file plan from last time is still waiting for your answer)")
+            print("\n  (a document change from last time is still waiting for your answer)")
             try:
                 run_turn(graph, Command(resume={"approved": ask_approval(pending[0].value)}), config, False)
             except Exception as exc:
                 log.exception("Resuming pending plan failed")
-                print(f"⚠️ Could not resume the pending plan: {exc}")
+                print(f"⚠️ Could not resume the pending change: {exc}. Type /new to start a new conversation.")
 
         voice = None
         handsfree = False
@@ -485,13 +465,15 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  {'*' if t == thread_id else ' '} {t}")
                 continue
             if text == "/folders":
-                for root in file_agent.guard.roots:
-                    print(f"  {root.path}")
-                print("  (hidden folders such as .ssh and .config are always blocked)")
                 print(f"  new documents are saved in: {document_agent.tools.output_dir}")
+                print(f"    {', '.join(TYPE_FOLDERS.values())} (one folder per type)")
+                print("  documents it may read (never changes anything there):")
+                for root in guard.roots:
+                    print(f"    {root.path}")
+                print("  (hidden folders such as .ssh and .config are always blocked)")
                 continue
             if text == "/audit":
-                for e in file_agent.audit.tail(10) or [{"event": "(no file activity yet)"}]:
+                for e in audit.tail(10) or [{"event": "(no activity yet)"}]:
                     detail = e.get("tool") or e.get("op") or e.get("title") or e.get("action") or ""
                     where = e.get("dst") or e.get("path") or ""
                     print(f"  {e.get('ts', '')} {e['event']:<14} {detail} {where}")

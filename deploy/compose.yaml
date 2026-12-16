@@ -11,9 +11,10 @@
 #   on your network can't reach it. Web pages are fetched with the same checks as on the laptop.
 # - Runs as YOUR user id, not root: files it creates in your folders belong to you, and it can't
 #   touch anything your user can't.
-# - Only these folders are mounted: assistant_workspace, Downloads, Documents (the same allowed
-#   roots as without Docker), plus the project's data/ and logs/ (shared with the terminal chat)
-#   and your .env (read-only). The rest of your home folder isn't in the container at all.
+# - Only these folders are mounted: assistant_workspace (new documents), Downloads and Documents
+#   (READ-ONLY: the assistant only reads documents there), plus the project's data/ and logs/
+#   (shared with the terminal chat) and your .env (read-only). The rest of your home folder
+#   isn't in the container at all.
 #   A folder that doesn't exist stops the start (create_host_path: false) instead of Docker
 #   creating it owned by root.
 # - Read-only root filesystem, all Linux capabilities dropped, no-new-privileges, memory and
@@ -55,10 +56,12 @@ services:
       - type: bind
         source: ${HOST_HOME}/Downloads
         target: ${HOST_HOME}/Downloads
+        read_only: true
         bind: {create_host_path: false}
       - type: bind
         source: ${HOST_HOME}/Documents
         target: ${HOST_HOME}/Documents
+        read_only: true
         bind: {create_host_path: false}
     read_only: true
     tmpfs:

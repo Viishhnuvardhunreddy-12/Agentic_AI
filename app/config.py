@@ -9,10 +9,8 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-from app.tools.opener import DEFAULT_APPS, check_apps
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -22,7 +20,7 @@ class Settings(BaseSettings):
         env_prefix="ASSISTANT_",
         env_file=PROJECT_ROOT / ".env",
         env_file_encoding="utf-8",
-        extra="ignore",
+        extra="ignore",  # e.g. ASSISTANT_OPEN_APPS from before Dec 2026 is simply ignored
     )
 
     # --- LLM (local Ollama only) ---
@@ -44,18 +42,17 @@ class Settings(BaseSettings):
     data_dir: Path = PROJECT_ROOT / "data"
     logs_dir: Path = PROJECT_ROOT / "logs"
 
-    # --- Filesystem access (Stage 4) ---
-    # The assistant's own folder. Relative paths from the model resolve here.
+    # --- Folders ---
+    # The assistant's own folder: new documents (generated_documents/), the trash for replaced
+    # versions (.trash/). Relative paths from the model resolve here.
     workspace_dir: Path = Path.home() / "assistant_workspace"
-    # Extra folders the assistant may read and (with approval) change.
+    # Extra folders the assistant may READ documents from ("summarise the PDF in Downloads").
+    # It never changes, moves or deletes anything there. [] = only its own folder.
     # In .env use JSON: ASSISTANT_EXTRA_ROOTS='["~/Downloads", "~/Documents"]'
     extra_roots: list[Path] = [Path.home() / "Downloads", Path.home() / "Documents"]
-    max_plan_operations: int = Field(500, ge=1, description="refuse plans that touch more files")
-    max_listing_entries: int = Field(200, ge=10, description="cap on items shown by read tools")
-    max_hash_bytes: int = Field(500 * 2**20, ge=1, description="skip larger files when hashing")
 
     # --- Documents (Stage 5) ---
-    # New documents are saved here (inside the workspace, so the file agent can move them).
+    # New documents are saved here, one subfolder per type: pdfs, docs, spreadsheets, mds, texts.
     documents_subdir: str = "generated_documents"
     doc_max_read_chars: int = Field(12_000, ge=1000, description="text from one file sent to the model")
     doc_max_pdf_pages: int = Field(30, ge=1)
@@ -65,7 +62,6 @@ class Settings(BaseSettings):
     doc_parse_max_tokens: int = Field(300, ge=100, description="length cap for the request-JSON call")
     chat_max_tokens: int = Field(512, ge=64, description="length cap for a chat reply")
     router_max_tokens: int = Field(120, ge=32, description="length cap for the route decision")
-    tool_max_tokens: int = Field(512, ge=64, description="length cap for a file-agent tool call")
 
     # --- Web research (Stage 6) ---
     searxng_url: str = "http://127.0.0.1:8888"
@@ -102,15 +98,6 @@ class Settings(BaseSettings):
 
     # --- Web UI (Stage 8): http://127.0.0.1:<port>, this laptop only ---
     web_port: int = Field(8765, ge=1024, le=65535)
-
-    # --- Opening apps: "open firefox" starts only these (name -> program and its arguments).
-    # Never a shell or interpreter; no shell characters. Files and folders need no entry here.
-    open_apps: dict[str, list[str]] = Field(default_factory=lambda: dict(DEFAULT_APPS))
-
-    @field_validator("open_apps")
-    @classmethod
-    def _safe_apps(cls, v: dict[str, list[str]]) -> dict[str, list[str]]:
-        return check_apps(v)
 
     # --- Logging ---
     log_level: str = "INFO"

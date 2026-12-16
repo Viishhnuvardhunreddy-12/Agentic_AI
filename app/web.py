@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
         graph = assistant.graph(checkpointer, reply_stream)
         info = {
             "model": settings.model,
-            "folders": [str(root.path) for root in assistant.file_agent.guard.roots],
+            "folders": [str(root.path) for root in assistant.guard.roots],
             "documents": str(assistant.document_agent.tools.output_dir),
         }
         app = create_app(graph, TurnRunner(graph, reply_stream), token=token, port=port,

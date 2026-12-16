@@ -30,8 +30,9 @@ def test_only_the_allowed_folders_are_mounted():
                        "${HOST_HOME}/Downloads", "${HOST_HOME}/Documents"}
     for v in APP["volumes"]:
         assert v["type"] == "bind" and v["bind"]["create_host_path"] is False  # no root-owned folders
-    env_mount = next(v for v in APP["volumes"] if v["target"] == "/app/.env")
-    assert env_mount["read_only"] is True
+    read_only = {v["target"] for v in APP["volumes"] if v.get("read_only")}
+    # documents are only READ from Downloads and Documents (documents-only, Dec 2026)
+    assert read_only == {"/app/.env", "${HOST_HOME}/Downloads", "${HOST_HOME}/Documents"}
     assert "/var/run/docker.sock" not in str(APP["volumes"])
 
 

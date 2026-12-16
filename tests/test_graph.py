@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Annotated, TypedDict
+
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langchain_core.outputs import ChatGenerationChunk
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph.message import add_messages
 
 from app.graph.nodes import STUB_REPLIES
 from app.graph.routing import RouteDecision, file_management_reply, is_file_management, route_after_supervisor
@@ -142,6 +145,7 @@ def test_router_format_single_message_has_no_context_block():
     "open the folder named downloads",
     "please organize my Downloads",
     "create a folder ML",
+    "Create a Python project folder with src and tests",
     "make a new directory called notes in Documents",
     "can you rename notes.txt to todo.txt",
     "delete report.pdf",
@@ -192,3 +196,36 @@ def test_router_has_no_files_intent():
     assert INTENTS == ("chat", "research", "document", "multi_step")
     with pytest.raises(ValueError):
         RouteDecision(reason="x", intent="files")
+
+
+def test_a_conversation_paused_on_an_old_file_approval_still_works(chat_model, router):
+    """Before Dec 2026 a conversation could be paused on the file agent's approval. That step no
+    longer exists: nothing is left waiting, a resume does nothing, and a new message gets an answer."""
+    from langgraph.graph import END, START, StateGraph
+    from langgraph.types import Command, interrupt
+
+    def ask(_state):
+        interrupt({"type": "file_plan_approval", "summary": "Move x"})
+        return {}
+
+    saver = InMemorySaver()
+    old = StateGraph(OldState)
+    old.add_node("supervisor", lambda s: {"file_plan": {"title": "Organize"}})
+    old.add_node("file_approval", ask)
+    old.add_edge(START, "supervisor")
+    old.add_edge("supervisor", "file_approval")
+    old.add_edge("file_approval", END)
+    cfg = {"configurable": {"thread_id": "old"}}
+    assert old.compile(checkpointer=saver).invoke({"messages": [HumanMessage("organize")]}, cfg)["__interrupt__"]
+
+    graph = build_graph(chat_model, router, saver)
+    assert not [i for t in graph.get_state(cfg).tasks for i in t.interrupts]
+    graph.invoke(Command(resume={"approved": True}), cfg)  # nothing happens, nothing breaks
+    assert run(graph, "hello again", thread="old")["messages"][-1].content == "reply 1"
+
+
+class OldState(TypedDict, total=False):
+    """The state of a conversation from before Dec 2026 (it had a file plan)."""
+
+    messages: Annotated[list, add_messages]
+    file_plan: dict | None

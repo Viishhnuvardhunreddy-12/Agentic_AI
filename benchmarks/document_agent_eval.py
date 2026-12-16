@@ -170,12 +170,12 @@ def main() -> int:
     with tmp_ctx:
         for request, ctx, check in E2E_CASES:
             print(f"  ...   {request[:60]}", end="\r", flush=True)
-            before = set(tools.output_dir.glob("*")) if tools.output_dir.exists() else set()
+            before = written(tools.output_dir)
             t = time.time()
             result = agent.node({"messages": [*ctx, HumanMessage(request)]},
                                 {"configurable": {"thread_id": "eval"}})
             reply = str(result["messages"][-1].content)
-            new = sorted(set(tools.output_dir.glob("*")) - before) if tools.output_dir.exists() else []
+            new = sorted(written(tools.output_dir) - before)
             for f in new:
                 shutil.copy2(f, out_dir / f.name)
             ok = bool(check(reply, new))
@@ -187,6 +187,12 @@ def main() -> int:
     print(f"Open the written files to judge their quality: {out_dir}")
     good = p_pass >= len(PARSE_CASES) - 1 and e_pass >= len(E2E_CASES) - 1
     return 0 if good else 2  # target: at most one miss in each part
+
+
+def written(folder: Path) -> set[Path]:
+    """Documents in the output folder and its type folders (pdfs/, docs/, ...), not .sources."""
+    return {p for p in folder.rglob("*") if p.is_file() and ".sources" not in p.parts} \
+        if folder.exists() else set()
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ from app.tools.web_tools import SafeFetcher, extract_main_text
 
 def test_every_model_call_has_an_output_cap_and_the_model_stays_loaded():
     s = Settings(_env_file=None)
-    assert (s.chat_max_tokens, s.router_max_tokens, s.tool_max_tokens) == (512, 120, 512)
+    assert (s.chat_max_tokens, s.router_max_tokens) == (512, 120)
     assert s.keep_alive == "30m"
     model = make_chat_model(s, max_tokens=s.chat_max_tokens)
     assert model.num_predict == 512 and any(isinstance(c, ModelCallLogger) for c in model.callbacks)
@@ -39,7 +39,7 @@ def test_main_builds_capped_models():
     source = inspect.getsource(main)
     assert "make_chat_model(settings, max_tokens=settings.chat_max_tokens)" in source
     assert "max_tokens=settings.router_max_tokens" in source
-    assert "max_tokens=settings.tool_max_tokens" in source
+    assert "max_tokens=settings.doc_parse_max_tokens" in source
 
 
 # ---------------------------------------------------------------- chat reply that hits the cap

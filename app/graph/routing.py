@@ -94,7 +94,7 @@ _FILE_REQUEST = re.compile(
     r"^\s*" + _POLITE +
     r"(?:move|rename|copy|delete|remove|trash|organi[sz]e|tidy\s+up|clean\s+up|unzip|zip|launch|"
     r"open(?![\s-]+source\b)|"
-    r"(?:create|make|add)\s+(?:(?:a|an|the|another|new|one\s+more)\s+)*(?:sub)?(?:folder|directory)\b|"
+    r"(?:create|make|add|set\s+up)\s+(?:[\w-]+\s+){0,3}?(?:sub)?(?:folders?|director(?:y|ies))\b|"
     r"(?:list|show)\s+(?:me\s+)?(?:all\s+)?(?:the\s+|my\s+)*(?:files|folders|everything\s+in)\b|"
     r"find\s+(?:all\s+)?(?:the\s+|my\s+)*duplicates?\b|find\s+duplicate\b)", re.I)
 _ASKS_RESEARCH = re.compile(

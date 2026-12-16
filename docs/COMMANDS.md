@@ -58,7 +58,7 @@ folder with the virtual environment active (section 1).
 | `python -m app.main --voice` | Starts with voice on: press Enter on an empty line to speak. |
 | `python -m app.main --thread work --debug --voice` | Options can be combined. |
 | `Ctrl+C` (at the `you>` prompt) | Leaves the chat. The conversation is saved. |
-| `python -m app.web` | Starts the web page instead of the terminal chat (Stage 8). It prints a link like `http://127.0.0.1:8765/?token=...`; open it in your browser on this laptop. The page has chat, Approve/Decline buttons for file changes, your earlier conversations and an Activity tab (file actions and the app log). `Ctrl+C` in the terminal stops it. |
+| `python -m app.web` | Starts the web page instead of the terminal chat (Stage 8). It prints a link like `http://127.0.0.1:8765/?token=...`; open it in your browser on this laptop. The page has chat, Approve/Decline buttons for file changes, your earlier conversations and an Activity tab (file actions and the app log). While research or a document is worked on, grey lines show each step, and Stop also ends it between steps. `Ctrl+C` in the terminal stops the server. |
 | `python -m app.web --open` | Same, and opens the link in your browser for you. |
 | `python -m app.web --port 8800` | Uses another port if 8765 is taken. |
 
@@ -82,6 +82,7 @@ Type these at the `you>` prompt.
 | `Ctrl+C` (while it speaks) | Stops the spoken reply; the text stays on screen. |
 | `Ctrl+C` (while recording) | Cancels the recording; nothing is sent. |
 | `Ctrl+C` (while it is answering) | Stops that answer, and the model stops writing too (the graphics card is free again); the chat stays open (type `/quit` to leave). A chat answer appears, and is spoken, sentence by sentence while it is written. |
+| (lines starting with `  ...`) | Progress notes while research or a document is worked on: "Searching the web for: ...", "Reading 4 pages: ...", "Writing the PDF document". Each reply appears as soon as its step is done. |
 
 ## 5. Things you can ask (examples)
 
@@ -98,12 +99,22 @@ Type these at the `you>` prompt.
 | `What is the time right now?` / `What's the date today?` | Answered instantly from the laptop clock (also in Hindi and Telugu). |
 | `What time is it in Tokyo?` | Uses the time-zone database (offline, exact); unknown places are searched on the web. |
 | `What is the time in Africa?` / `in USA?` | One short sentence with the main time zones (up to 4) and the date. |
+| `What's the time and weather in Hyderabad?` | The time comes instantly from the laptop clock; then only the weather is searched on the web (also "हैदराबाद में समय और मौसम क्या है"). Without a city it asks for one. |
 | `What is the latest LTS release of Ubuntu?` | Searches the web and answers with numbered sources. |
 | `Find the latest Google AI model and put it in a PDF` | Researches, then saves the cited answer as a PDF (two replies). |
 | `Research Nipah virus, put it in a PDF and save it in /reports` | Same, then asks `y`/`n` to move the new PDF into `~/assistant_workspace/reports` (created if needed). |
 | `Add this to the above created PDF` | Updates that PDF after you approve; the old version goes to the trash. |
 | `Change the title of that PDF to ...` | The model edits the document; you see the changes and approve. |
 | `Put this in a new PDF` | Always makes a new file, even if one exists. |
+| `Add a row to marks.xlsx: Anu, 70` | Spreadsheet edit: the approval lists every change ("Add row: Anu \| 70"); the old version goes to the trash. |
+| `Change Ravi's marks to 90 in marks.xlsx` / `Delete Sita from the spreadsheet` | Changes or deletes rows after you approve. Formulas, formatting and other sheets stay. |
+| `Add a column Grade to marks.xlsx` / `Rename the column Phone to Mobile` | Column changes, after you approve. |
+| `Add these rows to the spreadsheet` | Adds the rows of a table from the previous answer (no model call). |
+| `Add Anu to Downloads/marks.xlsx` | A spreadsheet the assistant didn't make is never changed: the edit is saved as `marks_edited.xlsx` in `generated_documents/`. |
+| `Open my Downloads folder` / `Open the reports folder` | Opens the folder in the file manager (allowed folders only). |
+| `Open that PDF` / `Open gd.pdf` | Opens the last saved document, or a file found by name, in its usual app. Scripts and programs are never opened. |
+| `Open Firefox` / `Open the calculator` | Starts an app from the fixed list (`ASSISTANT_OPEN_APPS`). |
+| `Open youtube.com` | Opens the website in your default browser. |
 
 ## 6. Web search (SearXNG in Docker)
 
@@ -165,6 +176,7 @@ Conversations are saved in `data/checkpoints.sqlite` on the laptop only.
 | `tail -n 5 logs/audit.jsonl \| python -m json.tool --json-lines` | The same, pretty-printed and easier to read. |
 | `grep '"event": "approved"' logs/audit.jsonl \| tail -n 10` | Only the operations you approved (`rejected`, `denied`, `doc_replaced`, `research_search` work the same way). |
 | `grep injection_removed logs/audit.jsonl` | Times when text aimed at an AI was removed from a file or web page. |
+| `grep '"event": "open"' logs/audit.jsonl \| tail -n 10` | The last things the assistant opened (or refused to open, with the reason). |
 
 ## 10. Files the assistant made, and the trash
 
@@ -218,7 +230,7 @@ Settings live in `~/Agentic_AI/.env` (private, never committed). `.env.example` 
 | Command | What it does |
 |---|---|
 | `cp .env.example .env` | Creates your settings file from the example (only if you don't have one yet). |
-| `nano .env` | Edits settings, e.g. `ASSISTANT_MODEL`, `ASSISTANT_EXTRA_ROOTS`, voice names. Save: `Ctrl+O`, Enter; exit: `Ctrl+X`. |
+| `nano .env` | Edits settings, e.g. `ASSISTANT_MODEL`, `ASSISTANT_EXTRA_ROOTS`, voice names, `ASSISTANT_OPEN_APPS` (the apps "open ..." may start; never a shell). Save: `Ctrl+O`, Enter; exit: `Ctrl+X`. |
 | `grep ASSISTANT_ .env` | Shows the settings you have changed. |
 | `python -c "from app.config import get_settings; print(get_settings().model_dump())"` | Prints every setting as the app sees it (useful to check a change took effect). |
 
@@ -237,6 +249,9 @@ Settings live in `~/Agentic_AI/.env` (private, never committed). `.env.example` 
 | A file seems gone | `ls -lt ~/assistant_workspace/.trash/` | Move it back with `mv`. |
 | Something else failed | `tail -n 50 logs/assistant.log` | Send the error lines to Claude. |
 | "I can't write .../logs/assistant.log" | `ls -l data logs` | `sudo chown -R "$USER:$USER" data logs` |
+| "Firefox isn't installed" (open) | `which firefox` | Install the app, or change its program name in `ASSISTANT_OPEN_APPS` in `.env`. |
+| "There is no desktop here to open windows on" | `echo $DISPLAY $WAYLAND_DISPLAY` | Start the assistant from a terminal on the desktop (not over SSH or in Docker). |
+| "changed after I made the plan" (spreadsheet) | (none) | The file was edited while the approval waited; ask again. |
 
 ## 16. Docker: web page and SearXNG together (Stage 9)
 

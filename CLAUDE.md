@@ -73,7 +73,9 @@ START → supervisor (structured-JSON router, no tools)
           ├─ research    → research subgraph: search → fetch → extract → cite (untrusted)
           ├─ document    → document subgraph: read | write → render | update → APPROVAL → replace
           ├─ multi_step  → research, then document (code picks the steps)
-          └─ clock       → time/date from the laptop clock (chosen by code, before the router)
+          ├─ clock       → time/date from the laptop clock (chosen by code, before the router);
+          │                "time and weather in X" → clock, then research for the weather only
+          └─ open        → open a folder/file/website/listed app (chosen by code, no model)
         → respond → END
 State: SQLite checkpointer (threads). Long-term memory: SQLite store.
 ```
@@ -155,7 +157,8 @@ Structured output with Ollama (lessons from Stage 5):
   model call; `doc_execute`), and the old version goes to `.trash`. Files the assistant didn't
   make are never replaced: the edit becomes "<name> edited" in generated_documents/. Each
   Markdown document keeps its source in `generated_documents/.sources/` (hidden from the model);
-  PDFs without one are rebuilt from their text (`pdf_text_to_markdown`). XLSX updates: not yet.
+  PDFs without one are rebuilt from their text (`pdf_text_to_markdown`). XLSX updates: see
+  "Additions (Dec 2026)" below (operations, not a rewrite).
 - Handoff: when the file agent's model answers NOT_A_FILE_TASK, `file_plan` sets `handoff`
   and the graph goes to `document`, which clears it. The document agent never hands back (no loops).
 
@@ -386,8 +389,7 @@ Structured output with Ollama (lessons from Stage 5):
   the approval notice) waits for the queue first; the CLI waits until speech has finished before
   the next prompt (so the mic never records the assistant), and Ctrl+C stops the speech
   (`stop_speaking`: queued sentences are dropped, `AudioIO.stop`).
-- Not done yet: splitting "time and weather in X" (today the whole question goes to web research,
-  so the time comes from a web page instead of the clock).
+- "Time and weather in X" is split by code since Dec 2026 (see Additions below).
 
 ## Web UI (Stage 8, as built)
 
@@ -445,6 +447,54 @@ Structured output with Ollama (lessons from Stage 5):
   only the 3 folders visible in HOME, code and /etc not writable, SearXNG /healthz 200 from the
   app container. Found: root-owned logs/ made the app crash; it now prints the chown fix.
 
+## Additions (Dec 2026, after Stage 9; 373 tests)
+
+Built in the cloud session on 16 Dec 2026, checked with fake models and a real browser page; the
+laptop check with the real model is next.
+
+- **Time and weather together** (`clock.split_clock_question`, `ClockAgent`): "what's the time
+  and weather in Hyderabad" (also Hindi/Telugu, "weather and time in X", "time in X and the
+  weather there"). The clock node answers the time; the state's `followup` ("What is the weather
+  in Hyderabad?") sends the turn on to the research node, which researches only that
+  (`ResearchAgent.run(question=...)` replaces the user's message for the query and the answer).
+  Topics split: weather, forecast, temperature, climate, humidity, air quality, rain, news. Unknown
+  place: research gets the whole question as before; no place: the time plus "which city?".
+  The supervisor sets `followup` every turn, so it never carries over.
+- **Progress notes** (`ReplyStream.progress`, `live_reply.tell`): the research agent reports
+  "Choosing what to search for", "Searching the web for: ...", "Found N results. Reading K pages:
+  sites", "Writing the answer from N sources"; the document agent its slow model calls. The front
+  end sets `progress_listener` for one turn (CLI prints "  ... note"; web sends a `progress`
+  event, shown as grey lines + status bar). A failing listener is only logged; a BaseException
+  from it (web Stop, Ctrl+C) ends the turn between steps. `run_graph(on_state=...)` runs after
+  every step, so each reply appears when its step is done (the time before the weather search),
+  in both front ends. Voice: whole replies go through the background speech queue
+  (`VoiceSession.speak_reply`), so speaking doesn't hold up the next step.
+- **Spreadsheet edits** (`app/tools/sheet_edits.py`): the model sees the sheet as numbered rows
+  (`row N: a | b`; long sheets: first rows + last 3, within `max_edit_chars`) and returns
+  `SheetEdits` (strict JSON: a list of add_row / set_cell / delete_row / add_column /
+  rename_column, every field required). Code checks each (row exists, column by name in any case
+  or by letter, value count fits, at most 60) and applies them with openpyxl on the real workbook
+  (other sheets, formatting, formulas kept): renames and cell changes, new columns, deletions
+  from the bottom up, then new rows, so every row number means the row the user saw. Values typed
+  like new sheets (`_typed`, "=" stays text). Own files: approval lists every change; at execute
+  the file's SHA-256 must match the plan and the operations are checked again; old version to
+  .trash. User's files: "<name> edited.xlsx" in generated_documents/, no approval. "Add these
+  rows" with a table in the previous answer: add_row per row, no model call. Note: new rows go
+  after the last row with data, i.e. below a "Total" row if the sheet has one.
+- **Open tool** (`app/tools/opener.py`, `app/agents/open_agent.py`; idea from Freefall, MIT, without
+  its mouse/keyboard control): code-routed before the router like the clock, no model. Only when
+  the WHOLE message is "open/launch X" (English) or "X खोलो"/"X తెరువు" ("open X and summarise it"
+  goes to the router). Folders/files via PathGuard, else found by name in the allowed folders
+  (one match only); "that PDF" = last Saved/Updated reply (found after a move too); http(s)
+  websites; apps only from `ASSISTANT_OPEN_APPS` (validated: no shells/interpreters/sudo, no
+  shell characters). Opened with `xdg-open` or the program itself via `subprocess.Popen` with an
+  argument list (never a shell), detached. Only viewable file types (`OPENABLE`: documents,
+  images, audio, video); scripts, programs, .desktop and .html are refused. No desktop
+  (`DISPLAY`/`WAYLAND_DISPLAY` unset, e.g. Docker) gives a clear message. No approval (nothing
+  changes); audit event `open` (target, ok, kind or error). Other "open ..." messages ("open a new
+  chat") still go to the router.
+- The chat prompt's capability list now mentions editing documents and opening things.
+
 ## Directory layout (grows stage by stage)
 
 ```
@@ -453,7 +503,7 @@ app/
   main.py              entry point (CLI first, API later)
   graph/               state.py, nodes.py, routing.py, workflow.py
   agents/              supervisor and specialist subgraphs
-  tools/               file, folder, document, search tools (pure Python, validated)
+  tools/               file, document, sheet_edits, web, clock, opener (pure Python, validated)
   security/            permissions.py, approvals.py, audit.py
   memory/              checkpointer.py, memory_store.py
   voice/               speech_to_text.py, text_to_speech.py, voice_interface.py
@@ -482,6 +532,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | built (push-to-talk, live answers, auto-stop and hands-free); laptop check next |
 | 8 | FastAPI web UI: chat, approvals, history, logs | done (laptop, real model: research + PDF + folder create/move with approvals; 3 faults fixed 15 Dec) |
 | 9 | Docker Compose: app and SearXNG; Ollama stays on the host | built (image built and run in the cloud session); laptop check next |
+| + | Additions: time+weather, progress notes, Excel edits, open tool | built (Dec 2026, 373 tests); laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

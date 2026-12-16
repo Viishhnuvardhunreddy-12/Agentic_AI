@@ -13,9 +13,10 @@ No cloud LLMs and no paid APIs. Target hardware: 16 GB RAM, RTX 3050 with 4 GB V
 | 4 | File tools and security layer | ✅ done (file agent eval 12/12, laptop chat test passed) |
 | 5 | Document read/write (PDF, DOCX, MD, TXT, XLSX) | ✅ done (document eval 11/11 and 8/9) |
 | 6 | SearXNG web research | ✅ done |
-| 7 | Voice (faster-whisper and Piper) | 🧪 push-to-talk built, validating on laptop |
-| 8 | Web UI (FastAPI) | ⏳ |
-| 9 | Docker Compose | ⏳ |
+| 7 | Voice (faster-whisper and Piper) | 🧪 built (push-to-talk, auto-stop, hands-free); laptop check next |
+| 8 | Web UI (FastAPI) | ✅ done (laptop, real model) |
+| 9 | Docker Compose | 🧪 built; laptop check next |
+| + | Time and weather together, progress notes, Excel edits, "open" tool | 🧪 built (Dec 2026); laptop check next |
 | 10 | OpenShell / NemoClaw sandboxing | ⏳ |
 
 ## Documentation

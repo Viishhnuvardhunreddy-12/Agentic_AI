@@ -3,10 +3,13 @@
 This document explains **exactly what happens inside the application**: which component does
 what, where each message travels, what is stored where, and what happens when something fails.
 
-- **Part A** describes what is **built and running today** (Stages 3–5). Everything in Part A matches
-  the code in `app/`.
-- **Part B** describes what is **planned** (Stages 6–10). It is marked 🔮 so you can tell it
-  apart from what exists.
+- **Part A** describes what is **built and running today** (Stages 3–9, plus the December 2026
+  additions: time and weather together, progress notes, spreadsheet edits and the "open" tool).
+  Everything in Part A matches the code in `app/`.
+- **Part B** was the plan written before Stages 6–9. Those are now built and described in Part A;
+  only Stage 10 (the OpenShell/NemoClaw sandbox evaluation) is still ahead. It is marked 🔮.
+
+> Last updated: 16 December 2026.
 
 > **Viewing the diagrams:** they are written in Mermaid. GitHub renders them automatically.
 > In VS Code, install the extension *"Markdown Preview Mermaid Support"*
@@ -16,7 +19,7 @@ what, where each message travels, what is stored where, and what happens when so
 
 ## Contents
 
-- **Part A: What exists today (Stages 3–7)**
+- **Part A: What exists today (Stages 3–9 and the December 2026 additions)**
   - [A1. The big picture](#a1-the-big-picture)
   - [A2. Startup: what happens when you run `python -m app.main`](#a2-startup)
   - [A3. One message, end to end (sequence diagram)](#a3-one-message-end-to-end)
@@ -36,6 +39,12 @@ what, where each message travels, what is stored where, and what happens when so
   - [A17. Research agent (Stage 6): SearXNG, safe page fetching, citations](#a17-research-agent)
   - [A18. Multi-step agent (Stage 6): research, then save as a document](#a18-multi-step-agent)
   - [A19. Voice (Stage 7): push-to-talk, speech in and out](#a19-voice)
+  - [A20. Web UI (Stage 8): the browser page](#a20-web-ui)
+  - [A21. Docker (Stage 9): the web page and SearXNG in containers](#a21-docker)
+  - [A22. Time and weather together](#a22-time-and-weather-together)
+  - [A23. Progress notes and replies shown step by step](#a23-progress-notes)
+  - [A24. Spreadsheet (Excel) edits](#a24-spreadsheet-edits)
+  - [A25. Opening folders, files, websites and apps](#a25-opening-things)
 - **Part B: What is planned (🔮 Stages 6–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
   - [B2. File agent flow with approval (now built, see A15)](#b2-file-agent-flow-with-approval)
@@ -43,14 +52,14 @@ what, where each message travels, what is stored where, and what happens when so
   - [B4. Document flow (now built, see A16)](#b4-document-flow)
   - [B5. Multi-step flow](#b5-multi-step-flow)
   - [B6. Voice flow](#b6-voice-flow)
-  - [B7. Web UI flow](#b7-web-ui-flow)
+  - [B7. Web UI flow (now built, see A20)](#b7-web-ui-flow)
   - [B8. Security layers](#b8-security-layers)
   - [B9. Final storage map](#b9-final-storage-map)
 - [Glossary](#glossary)
 
 ---
 
-# Part A: What exists today (Stages 3–7)
+# Part A: What exists today (Stages 3–9 and the December 2026 additions)
 
 ## A1. The big picture
 
@@ -209,23 +218,38 @@ state.
 ```mermaid
 stateDiagram-v2
     [*] --> supervisor: START
+    supervisor --> clock: code - time/date question
+    supervisor --> open: code - "open ..."
     supervisor --> chat: intent = chat
     supervisor --> file_plan: intent = files
     supervisor --> research: intent = research
     supervisor --> document: intent = document
     supervisor --> multi_step: intent = multi_step
+    clock --> research: "...and the weather" (followup)
+    clock --> [*]: END
+    open --> [*]: END
     chat --> [*]: END
     file_plan --> file_approval: changes need approval
     file_plan --> file_execute: safe changes in workspace
+    file_plan --> document: not a file task (handoff)
     file_plan --> [*]: read-only answer or nothing to do
     file_approval --> file_execute: you approved
     file_approval --> [*]: you rejected
     file_execute --> [*]: END
     research --> [*]: END
+    document --> doc_approval: update of an existing document
+    document --> file_approval: "save it in /reports" (move)
     document --> [*]: END
+    multi_step --> doc_approval: research added to a document
+    multi_step --> file_approval: new document moved to a folder
     multi_step --> [*]: END
+    doc_approval --> doc_execute: you approved
+    doc_approval --> [*]: you rejected
+    doc_execute --> [*]: END
 
     note right of supervisor
+        Code first: clock and open requests
+        never reach the model. Otherwise
         1 LLM call, JSON only, no tools.
         Error or unknown intent → chat
     end note
@@ -238,12 +262,14 @@ stateDiagram-v2
 
 | Node | Built in | Reads from state | Writes to state | Calls Ollama? |
 |---|---|---|---|---|
-| `supervisor` | `nodes.py → build_nodes()` | `messages` (last 4 Human/AI) | `intent`, `route_reason` | yes (router) |
+| `supervisor` | `workflow.py` (code checks) + `nodes.py → build_nodes()` | `messages` (last 4 Human/AI) | `intent`, `route_reason`, `followup` | only when code didn't decide |
+| `clock` | `agents/clock_agent.py` | last user message | `messages` (+1 answer from the laptop clock) | no |
+| `open` | `agents/open_agent.py` | last user message, last "Saved ..." reply | `messages` (+1 "Opened ...") | no |
 | `chat` | `nodes.py` | `messages` (last 20) | `messages` (+1 AIMessage) | yes (chat model) |
 | `file_plan` | `agents/file_agent.py` | `messages` (last 4) | `file_plan` and/or `messages` | yes (tool loop, 1–4 calls) |
 | `file_approval` | `agents/file_agent.py` | `file_plan` | `file_approved` (+ message if rejected) | no (waits for you) |
 | `file_execute` | `agents/file_agent.py` | `file_plan` | `messages` (+ result), clears `file_plan` | no |
-| `research` | `agents/research_agent.py` | `messages` (last 4) | `messages` (+1 answer with sources) | yes (2 calls) |
+| `research` | `agents/research_agent.py` | `messages` (last 4), or `followup` | `messages` (+1 answer with sources), clears `followup` | yes (2 calls) |
 | `document` | `agents/document_agent.py` | `messages` (last 6) | `messages` (+1) or `doc_plan`, clears `handoff` | yes (1–2 calls, more for big tables) |
 | `doc_approval` | `agents/document_agent.py` | `doc_plan` | `doc_approved` (+ message if rejected) | no (waits for you) |
 | `doc_execute` | `agents/document_agent.py` | `doc_plan` | `messages` (+ result), clears `doc_plan` | no |
@@ -265,10 +291,14 @@ Defined in `app/graph/state.py`:
 ```python
 class AssistantState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]  # whole conversation
-    intent: Literal["chat","files","research","document","multi_step"]
+    intent: Intent            # chat, files, research, document, multi_step (+ clock, open by code)
     route_reason: str
     file_plan: dict | None    # Stage 4: pending plan of file operations
     file_approved: bool       # Stage 4: your answer at the approval pause
+    handoff: str | None       # Stage 5: the file agent passed the request to the document agent
+    doc_plan: dict | None     # Stage 5/6: pending update of an existing document (or spreadsheet)
+    doc_approved: bool
+    followup: str | None      # Dec 2026: what research answers after the clock ("weather in X")
 ```
 
 **How updates merge:**
@@ -279,6 +309,8 @@ class AssistantState(TypedDict, total=False):
 | `intent` | default → **replace** | Every turn, the supervisor overwrites the previous turn's intent |
 | `route_reason` | default → **replace** | Same as `intent` |
 | `file_plan`, `file_approved` | default → **replace** | Set by the file agent; cleared after execution or rejection |
+| `doc_plan`, `doc_approved` | default → **replace** | Set by the document agent for an update; cleared after execution or rejection |
+| `followup` | default → **replace** | Set by the supervisor every turn (usually to nothing), so a weather question never carries over to the next turn |
 
 **Example: the state after two turns** (what is saved in SQLite):
 
@@ -591,21 +623,38 @@ Agentic_AI/
 ├── app/
 │   ├── config.py              Settings class; reads .env; data/log paths
 │   ├── llm.py                 check_ollama() health check; make_chat_model() → ChatOllama
-│   ├── main.py                CLI: args, logging, startup checks, chat loop, /commands
+│   ├── main.py                CLI: args, logging, startup checks, chat loop, /commands;
+│   │                          build_assistant() (also used by the web UI), run_graph(), run_turn()
+│   ├── web.py                 python -m app.web: starts the web UI on 127.0.0.1
+│   ├── timing.py              "step X took Y s", model-call token counts
 │   ├── agents/
 │   │   ├── file_agent.py      tool schemas, FILE_AGENT_PROMPT, FileAgent (plan/approval/execute nodes)
-│   │   └── document_agent.py  DocRequest/TableContent schemas, prompts, DocumentAgent (one node)
+│   │   ├── document_agent.py  DocRequest/TableContent/SheetEdits, prompts, DocumentAgent (+ approval/execute)
+│   │   ├── research_agent.py  ResearchAgent: query, search, fetch, answer, date/number checks, sources
+│   │   ├── multi_step_agent.py research, then document (code picks the steps)
+│   │   ├── clock_agent.py     time/date by code; "time and weather" split
+│   │   └── open_agent.py      "open ..." by code
 │   ├── tools/
 │   │   ├── file_tools.py      FileTools: read tools, planners, Plan/Operation, execute_plan()
-│   │   └── document_tools.py  DocumentTools: capped readers, Markdown parser, PDF/DOCX/MD/TXT/XLSX writers
+│   │   ├── document_tools.py  DocumentTools: capped readers, Markdown parser, PDF/DOCX/MD/TXT/XLSX writers
+│   │   ├── sheet_edits.py     spreadsheet edit operations: read numbered rows, check, apply (openpyxl)
+│   │   ├── web_tools.py       SearxClient, SafeFetcher (public sites only, robots.txt, limits)
+│   │   ├── clock.py           time zones, clock questions, "time and weather" splitter
+│   │   └── opener.py          Opener: allowed folders, viewable file types, listed apps, no shell
 │   ├── security/
 │   │   ├── permissions.py     PathGuard: allowed roots, symlink/../hidden checks
+│   │   ├── injection.py       clean_untrusted(): drops text aimed at an AI from files and pages
 │   │   └── audit.py           AuditLog: append-only logs/audit.jsonl
 │   ├── graph/
 │   │   ├── state.py           AssistantState, Intent, INTENTS
-│   │   ├── routing.py         ROUTER_PROMPT, RouteDecision schema, route_after_supervisor()
+│   │   ├── routing.py         ROUTER_PROMPT, RouteDecision schema, route_after_supervisor(), upgrade_route()
 │   │   ├── nodes.py           make_llm_router(), build_nodes(): supervisor, chat, stubs
+│   │   ├── live_reply.py      LiveReply (sentence by sentence), ReplyStream (pieces + progress notes)
 │   │   └── workflow.py        build_graph(): wires nodes + edges, compiles with checkpointer
+│   ├── api/                   web UI: server.py (FastAPI, security checks), turns.py (TurnRunner, SSE),
+│   │                          static/ (index.html, app.js, style.css)
+│   ├── voice/                 speech_to_text.py, text_to_speech.py, audio_io.py, vad.py,
+│   │                          voice_interface.py, download.py
 │   └── memory/
 │       └── checkpointer.py    sqlite_checkpointer() context manager; list_threads()
 ├── benchmarks/
@@ -613,7 +662,8 @@ Agentic_AI/
 │   ├── router_eval.py         Stage 3: real router on 23 prompts
 │   ├── file_agent_eval.py     Stage 4: real file-tool choices in a throwaway sandbox
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     73 unit tests, fake models, no Ollama needed
+├── tests/                     373 unit tests, fake models, no Ollama needed
+├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
 ├── README.md                  quick start and status
@@ -916,6 +966,9 @@ flowchart TD
 Audit events: `doc_update_planned` (path, source, old_chars, new_chars), `approved` /
 `rejected`, `doc_replaced` (path, format, bytes, old_version).
 
+Spreadsheets take a different route inside the same flow (no Markdown rewrite): see
+[A24](#a24-spreadsheet-edits).
+
 ### Checking it on the real model
 
 ```bash
@@ -1020,15 +1073,148 @@ flowchart TD
 | Piper voice | CPU (ONNX) | on first use per language | missing Telugu/Hindi voice: the English voice says "read it on the screen" |
 | sounddevice | PortAudio via PipeWire | when voice starts | default device unless `ASSISTANT_VOICE_INPUT_DEVICE` is set |
 
-Privacy: the microphone is open only between the two Enter presses; audio is never written to
-disk; the audit event `voice_input` has seconds, language, length and timing, not the words.
+Privacy: the microphone is open only while recording; audio is never written to disk; the audit
+event `voice_input` has seconds, language, length and timing, not the words.
+
+Since the first version: the recording stops by itself after a pause (Silero VAD, bundled with
+faster-whisper; `ASSISTANT_VOICE_END_SILENCE_S`), `/handsfree` listens again after each answer,
+chat answers are spoken sentence by sentence while they are written, whole replies (research,
+documents) are spoken in the background so the next step doesn't wait, and Hindi and Telugu are
+written by the bigger `large-v3-turbo` model. Telugu voice input is paused on the laptop for now
+(`ASSISTANT_VOICE_LANGUAGES='["en", "hi"]'`).
+
+## A20. Web UI
+
+`python -m app.web` starts a page at `http://127.0.0.1:8765` (this laptop only). It uses the
+**same graph** as the terminal chat (`build_assistant()`), the same conversations and the same
+approvals; only the front end differs.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant S as FastAPI (app/api/server.py)
+    participant T as TurnRunner (app/api/turns.py)
+    participant G as LangGraph graph
+    B->>S: POST /api/threads/{id}/messages {text}
+    S->>T: send() (one turn at a time, a second gets 409)
+    T->>G: run_graph() in a worker thread
+    G-->>T: route, live sentences, progress notes, replies after each step
+    T-->>B: Server-Sent Events: route, part, progress, reply, approval, done
+    B->>S: POST /api/threads/{id}/approval {approved}
+    S->>T: answer_approval() -> Command(resume=...)
+```
+
+Security: a new random token per start (printed as a link; becomes an HttpOnly, SameSite=Strict
+cookie), Host and Origin checks (DNS rebinding, other websites), a strict Content Security Policy
+(no inline script, nothing from the internet), and the page inserts text only with
+`textContent`. Stop ends a live chat answer at its next sentence, and a research or document turn
+at its next step.
+
+## A21. Docker
+
+`deploy/compose.yaml` runs the web UI (image from the `Dockerfile`, Ubuntu 24.04 + Python 3.12)
+and SearXNG. Ollama stays on the host (GPU); voice stays in the terminal chat on the host.
+The app container uses the host network (reaches Ollama on 127.0.0.1:11434; the page still binds
+127.0.0.1), runs as your user id, mounts only the workspace, Downloads, Documents, `data/`,
+`logs/` and `.env` (read-only) at the same paths, and has a read-only root file system, no Linux
+capabilities, 1 GB of memory and 256 processes at most. Inside Docker there is no desktop, so the
+"open" tool says it can't open windows there.
+
+## A22. Time and weather together
+
+"What's the time and weather in Hyderabad?" used to go to web research as a whole, so the time
+came from a web page. Code now splits it (`app/tools/clock.py → split_clock_question`):
+
+```mermaid
+flowchart LR
+    Q["what's the time and weather in Hyderabad?"] --> SP{"code: clock words +<br/>weather/temperature/news?"}
+    SP -->|yes, known place| C["clock node:<br/>'In Hyderabad it's 4:05 PM (IST) ...'"]
+    C -->|"followup = 'What is the weather in Hyderabad?'"| R["research node:<br/>searches only the weather"]
+    SP -->|no place| A["time + 'which city?'"]
+    SP -->|unknown place| W["research gets the whole question"]
+```
+
+- Works in English, Hindi ("हैदराबाद में समय और मौसम क्या है") and Telugu.
+- Only weather-like topics (weather, forecast, temperature, humidity, air quality, rain) and news
+  are split, so "the time and space complexity of quicksort" is left alone.
+- `followup` is reset by the supervisor every turn, so it never carries over.
+- The clock's answer is shown at once; the weather follows when research is done (A23).
+
+## A23. Progress notes
+
+Research and document answers can take 10-60 seconds on the laptop. They now report what they
+are doing, and every reply is shown as soon as its step is done.
+
+| Step | Note shown |
+|---|---|
+| research, query | "Choosing what to search for" |
+| research, search | "Searching the web for: London weather" (and "Nothing found, trying a shorter search: ...") |
+| research, pages | "Found 8 results. Reading 4 pages: bbc.com, weather.com, ..." |
+| research, answer | "Writing the answer from 4 sources" |
+| document | "Reading report.pdf", "Writing the PDF document", "Writing the spreadsheet", "Writing rows: 40 of 100 done", "Rewriting report.docx", "Working out the changes to marks.xlsx" |
+
+How it travels: the agents call `tell(self.progress, note)`; `progress` is
+`ReplyStream.progress`, whose listener is set for one turn by the front end. The terminal prints
+`  ... note`; the web page shows grey lines under the last reply and the note in the status bar.
+A broken listener never breaks the answer. `run_graph(on_state=...)` is called after every step,
+so a reply (the clock's time, a research answer before "Saved ...") appears before the next step
+starts. In the web UI, Stop is checked at each note, so research can be stopped between steps.
+
+## A24. Spreadsheet edits
+
+"Add a row to marks.xlsx", "change Ravi's marks to 90", "add a column Grade", "delete Sita",
+"rename Phone to Mobile". The model never rewrites the sheet.
+
+```mermaid
+flowchart TD
+    U["update request for an .xlsx"] --> V["code: the sheet as numbered rows<br/>(row 1 = header; long sheets: first rows + last 3)"]
+    V --> M["model: a list of operations (strict JSON)<br/>add_row · set_cell · delete_row · add_column · rename_column"]
+    U -->|"add the table from your previous answer"| T["code: one add_row per table row<br/>(no model call)"]
+    M & T --> K["code checks each operation:<br/>row exists, column exists, values fit, at most 60"]
+    K -->|a bad operation| E["clear message, nothing written"]
+    K --> O{"made by the<br/>assistant?"}
+    O -->|no| N["'name edited.xlsx' in generated_documents/<br/>yours is untouched"]
+    O -->|yes| AP["approval lists every change:<br/>'Row 2, Marks: 78 -> 90'"]
+    AP -->|y| X["file unchanged since the plan? (SHA-256)<br/>old version -> .trash, edited file in place"]
+    AP -->|n| C["Cancelled"]
+```
+
+- Applied with openpyxl to the real workbook: other sheets, formatting and existing formulas stay.
+- Row numbers mean the rows the user saw: changes first, then deletions from the bottom up,
+  then new rows at the end.
+- New values are typed like new spreadsheets: numbers stay numbers, leading zeros stay text,
+  and text starting with "=" is stored as text, never as a formula.
+- Code: `app/tools/sheet_edits.py`, `DocumentAgent._update_sheet`, `DocumentTools.replace_sheet`
+  and `edited_sheet_copy`. Tests: `tests/test_sheet_edits.py`.
+
+## A25. Opening things
+
+"Open my Downloads folder", "open that PDF", "open gd.pdf", "open Firefox", "open youtube.com",
+"डाउनलोड्स फोल्डर खोलो". Like the clock, code decides before the router model, and no model is
+involved: the target comes from your own words (`app/tools/opener.py`, `app/agents/open_agent.py`).
+The idea comes from Freefall (an MIT-licensed voice agent), without its mouse and keyboard control.
+
+| Target | How it is found | Opened with |
+|---|---|---|
+| A folder or file | PathGuard (allowed folders only); if it isn't at the named place, by name in the allowed folders (one match only, else "which one?") | `xdg-open`, the desktop's default app |
+| "that PDF", "the above document" | the last "Saved/Updated ..." reply; still found after a move | `xdg-open` |
+| A website | http(s) only | `xdg-open` (your default browser) |
+| An app | only names in `ASSISTANT_OPEN_APPS` (Firefox, Chrome, Files, Calculator, Text Editor, VS Code, LibreOffice) | the program itself, started without a shell |
+
+Safety: only viewable file types are opened (documents, pictures, audio, video), never scripts,
+programs, `.desktop` launchers or web pages, because "opening" those can run code. The app list
+refuses shells and interpreters (bash, python, sudo, ...) and shell characters. A message that
+asks for more than opening ("open report.pdf and summarise it") goes to the router as before.
+Opening changes nothing, so there is no approval; every attempt is audit-logged (`open`: target,
+ok, kind or error). Without a desktop (Docker) it says so.
 
 ---
 
-# Part B: What is planned (🔮 Stages 6–10)
+# Part B: What was planned (Stages 6–9 now built; 🔮 Stage 10 ahead)
 
-> Nothing in Part B exists yet. It shows where each future piece plugs into the Part A flow,
-> so the code doesn't need to be rewritten later.
+> Part B is the plan written before Stages 6–9. Those stages are now built and described in
+> Part A (A17-A21); the diagrams below are kept to show the original design. Still ahead:
+> Stage 10, evaluating the OpenShell/NemoClaw sandbox around the finished assistant.
 
 ## B1. Full target architecture
 
@@ -1209,10 +1395,10 @@ flowchart TB
 | Audit log of every tool call | `logs/audit.jsonl` | 4 ✅ |
 | Assistant's own work area | `~/assistant_workspace/` | 4 ✅ |
 | "Deleted" files | `~/assistant_workspace/.trash/` | 4 ✅ |
-| Generated PDFs, DOCX and other files | `generated_documents/` | 5 🔮 |
+| Generated PDFs, DOCX, XLSX and other files | `~/assistant_workspace/generated_documents/` | 5 ✅ |
 | Long-term memory (facts about you) | `data/memory.sqlite` | 4–5 🔮 |
-| SearXNG config | `docker/searxng/` | 6 🔮 |
-| Voice models (Whisper, Piper) | `~/.cache/…` / `models/` | 7 🔮 |
+| SearXNG config | `deploy/searxng/` | 6 ✅ |
+| Voice models (Whisper, Piper) | `data/voice_models/` | 7 ✅ |
 
 ---
 
@@ -1223,7 +1409,7 @@ flowchart TB
 | **LangGraph** | The library that runs the assistant as a graph of steps (nodes) with saved state |
 | **Node** | One step in the graph: a Python function that receives the state and returns an update |
 | **Edge / conditional edge** | The arrow to the next node; a conditional edge picks the next node from the state |
-| **State** | The dictionary passed through the graph (`messages`, `intent`, `route_reason`) |
+| **State** | The dictionary passed through the graph (`messages`, `intent`, `route_reason`, plans, `followup`) |
 | **Reducer** | The rule for merging a node's update into the state (`add_messages` = append) |
 | **Thread** | One conversation, identified by `thread_id` |
 | **Checkpoint** | A saved snapshot of the state after a step, stored in SQLite |
@@ -1234,3 +1420,5 @@ flowchart TB
 | **Ollama** | The local server that runs the language model on your GPU and CPU |
 | **KV cache** | The model's working memory for the current context; takes VRAM |
 | **Stub** | A placeholder node that replies "not built yet" until its stage is implemented |
+| **Progress note** | A short line ("Searching the web for ...") a slow step sends while it works |
+| **Sheet operation** | One checked spreadsheet change (add_row, set_cell, delete_row, add_column, rename_column) |

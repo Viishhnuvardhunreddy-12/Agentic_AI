@@ -32,6 +32,7 @@ from app.agents.document_agent import (
 )
 from app.agents.file_agent import FileAgent, make_llm_tool_caller
 from app.agents.multi_step_agent import MultiStepAgent
+from app.agents.open_agent import OpenAgent
 from app.agents.research_agent import ResearchAgent, make_llm_answerer, make_llm_query_maker
 from app.config import Settings, get_settings
 from app.graph.live_reply import ReplyStream
@@ -43,6 +44,7 @@ from app.security.audit import AuditLog
 from app.security.permissions import PathGuard, PermissionDenied
 from app.tools.document_tools import DocumentTools
 from app.tools.file_tools import FileTools
+from app.tools.opener import Opener
 from app.timing import describe_steps, take_steps
 from app.tools.web_tools import SafeFetcher, SearxClient
 
@@ -162,6 +164,7 @@ class Assistant:
     research_agent: ResearchAgent
     chat_model: Any
     router: Any
+    opener: Opener | None = None
 
     def graph(self, checkpointer, reply_stream: ReplyStream | None = None):
         s = self.settings
@@ -177,6 +180,7 @@ class Assistant:
             research_agent=self.research_agent,
             multi_step_agent=MultiStepAgent(self.research_agent, self.document_agent, self.audit),
             clock_agent=ClockAgent(self.audit),
+            open_agent=OpenAgent(self.opener, self.audit) if self.opener is not None else None,
             max_history_messages=s.max_history_messages,
             router_context_messages=s.router_context_messages,
             reply_stream=reply_stream,
@@ -194,7 +198,8 @@ def build_assistant(settings: Settings) -> Assistant:
     # same FileTools as the file agent: "save it in /reports" becomes a move it approves
     document_agent = build_document_agent(settings, guard, audit, file_agent.tools)
     research_agent = build_research_agent(settings, audit)
-    return Assistant(settings, audit, file_agent, document_agent, research_agent, chat_model, router)
+    opener = Opener(guard, settings.open_apps, documents_dir=document_agent.tools.output_dir)
+    return Assistant(settings, audit, file_agent, document_agent, research_agent, chat_model, router, opener)
 
 
 def pending_interrupts(graph, config: dict) -> list:

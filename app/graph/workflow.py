@@ -10,8 +10,9 @@
                         │            └─ doc_approval ─ doc_execute (update) ──┤
                         ├─ research  (search, read pages, answer with sources) ──┤
                         ├─ multi_step  (research, then document; may update) ───┤
-                        └─ clock (code) ─┬─ (time/date) ─────────────────────────┤
-                                         └─ research ("...and the weather") ─────┘
+                        ├─ clock (code) ─┬─ (time/date) ─────────────────────────┤
+                        │                └─ research ("...and the weather") ─────┤
+                        └─ open (code: a folder, file, website or listed app) ──┘
                            (code moves "research" to multi_step when the message
                             also names a document format)
 """
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
     from app.agents.document_agent import DocumentAgent
     from app.agents.file_agent import FileAgent
     from app.agents.multi_step_agent import MultiStepAgent
+    from app.agents.open_agent import OpenAgent
     from app.agents.research_agent import ResearchAgent
     from app.graph.live_reply import ReplyStream
 
@@ -49,6 +51,7 @@ def build_graph(
     research_agent: "ResearchAgent | None" = None,
     multi_step_agent: "MultiStepAgent | None" = None,
     clock_agent: "ClockAgent | None" = None,
+    open_agent: "OpenAgent | None" = None,
     max_history_messages: int = 20,
     router_context_messages: int = 4,
     reply_stream: "ReplyStream | None" = None,
@@ -66,6 +69,8 @@ def build_graph(
     def supervisor(state: AssistantState) -> dict:
         # code decides first where it can: time/date questions never reach the router model
         decided = clock_agent.route(state) if clock_agent is not None else None
+        if decided is None and open_agent is not None:  # "open my Downloads folder"
+            decided = open_agent.route(state)
         if decided is None:
             decided = model_router(state)
         decided = upgrade_route(decided, state) if multi_step_agent is not None else decided
@@ -96,6 +101,10 @@ def build_graph(
         graph.add_conditional_edges("clock", lambda s: "research" if s.get("followup") else "end",
                                     {"research": "research", "end": END})
         destinations["clock"] = "clock"
+    if open_agent is not None:
+        add_node("open", open_agent.node)
+        graph.add_edge("open", END)
+        destinations["open"] = "open"
     if file_agent is not None:
         add_node("file_plan", file_agent.plan_node)
         add_node("file_approval", file_agent.approval_node)
@@ -132,8 +141,8 @@ def build_graph(
 
     graph.add_edge(START, "supervisor")
     def route(state: AssistantState) -> str:
-        if state.get("intent") == "clock" and "clock" in destinations:
-            return "clock"
+        if state.get("intent") in ("clock", "open") and state["intent"] in destinations:
+            return state["intent"]
         return route_after_supervisor(state)
 
     graph.add_conditional_edges("supervisor", route, destinations)

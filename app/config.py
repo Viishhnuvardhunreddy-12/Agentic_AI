@@ -9,8 +9,10 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.tools.opener import DEFAULT_APPS, check_apps
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -100,6 +102,15 @@ class Settings(BaseSettings):
 
     # --- Web UI (Stage 8): http://127.0.0.1:<port>, this laptop only ---
     web_port: int = Field(8765, ge=1024, le=65535)
+
+    # --- Opening apps: "open firefox" starts only these (name -> program and its arguments).
+    # Never a shell or interpreter; no shell characters. Files and folders need no entry here.
+    open_apps: dict[str, list[str]] = Field(default_factory=lambda: dict(DEFAULT_APPS))
+
+    @field_validator("open_apps")
+    @classmethod
+    def _safe_apps(cls, v: dict[str, list[str]]) -> dict[str, list[str]]:
+        return check_apps(v)
 
     # --- Logging ---
     log_level: str = "INFO"

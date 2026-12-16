@@ -26,6 +26,7 @@ from app.agents.clock_agent import ClockAgent
 from app.agents.document_agent import (
     DocumentAgent,
     make_llm_parser,
+    make_llm_sheet_editor,
     make_llm_table_writer,
     make_llm_text_writer,
 )
@@ -127,6 +128,9 @@ def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog,
         answerer=make_llm_text_writer(make_chat_model(settings, temperature=0.1,
                                                       max_tokens=settings.doc_max_output_tokens)),
         file_tools=file_tools,
+        # spreadsheet edits: a list of operations as strict JSON, checked by code
+        sheet_editor=make_llm_sheet_editor(make_chat_model(settings, temperature=0.0,
+                                                           max_tokens=settings.doc_max_output_tokens)),
     )
 
 

@@ -16,6 +16,7 @@ Pure Python, no model calls. Safety rules enforced here, not by the model:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -404,13 +405,87 @@ class DocumentTools:
             tmp.unlink(missing_ok=True)
             log.exception("Rendering the update of %s failed", path)
             raise DocumentError(f"Writing the {fmt.upper()} file failed: {exc}") from exc
+        trashed = self._swap_in(path, tmp)
+        self._save_source(path, markdown)
+        self.audit.record("doc_replaced", thread_id=thread_id, path=path, format=fmt,
+                          bytes=path.stat().st_size, old_version=trashed)
+        return trashed
+
+    def _swap_in(self, path: Path, tmp: Path) -> Path:
+        """Move the current file to the workspace trash and the new version (tmp) into its place."""
         self.guard.trash.mkdir(parents=True, exist_ok=True)
         trashed = _unique(self.guard.trash / f"{time.strftime('%Y%m%d-%H%M%S')}_{path.name}", set())
         os.replace(path, trashed)   # same filesystem: an atomic rename
         os.replace(tmp, path)
-        self._save_source(path, markdown)
-        self.audit.record("doc_replaced", thread_id=thread_id, path=path, format=fmt,
-                          bytes=path.stat().st_size, old_version=trashed)
+        return trashed
+
+    # ------------------------------------------------------------------ spreadsheet edits
+    def sheet_view(self, path: Path, sheet: str = "", max_chars: int = 4500):
+        """The sheet as numbered rows (app.tools.sheet_edits.SheetView) for the model."""
+        from app.tools.sheet_edits import read_sheet
+
+        path = self.guard.resolve(path, must_exist=True)
+        self._check_size(path)
+        try:
+            return read_sheet(path, sheet, max_chars)
+        except DocumentError:
+            raise
+        except Exception as exc:
+            log.warning("Reading %s failed: %s", path, exc)
+            raise DocumentError(f"I couldn't read {path.name}: it may be damaged or in an unusual format.") from exc
+
+    def _check_size(self, path: Path) -> None:
+        size = path.stat().st_size
+        if size > self.max_file_bytes:
+            raise DocumentError(
+                f"{path.name} is {_human_size(size)}, over the {_human_size(self.max_file_bytes)} limit.")
+
+    @staticmethod
+    def fingerprint(path: Path) -> str:
+        """SHA-256 of a file: an approved edit is applied only to the file the user saw."""
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                h.update(block)
+        return h.hexdigest()
+
+    def edited_sheet_copy(self, path: Path, checked, *, thread_id: str = "") -> Path:
+        """Apply checked spreadsheet edits to a NEW file "<name> edited.xlsx" in
+        generated_documents/ (for files the assistant didn't make: those are never replaced)."""
+        from app.tools.sheet_edits import apply_ops
+
+        path = self.guard.resolve(path, must_exist=True)
+        dest = self._reserve(self._new_path(f"{path.stem} edited", "", "xlsx"))
+        try:
+            apply_ops(path, dest, checked)
+        except Exception as exc:
+            dest.unlink(missing_ok=True)
+            log.exception("Editing a copy of %s failed", path)
+            raise DocumentError(f"Writing the edited spreadsheet failed: {exc}") from exc
+        self._audit_written(dest, "xlsx", thread_id, edited_from=path, changes=len(checked.ops))
+        return dest
+
+    def replace_sheet(self, path: Path, checked, *, expected_sha256: str, thread_id: str = "") -> Path:
+        """Apply approved spreadsheet edits to one of the assistant's own files. The file must be
+        unchanged since the plan was made; the old version goes to the trash. Returns its trash path."""
+        from app.tools.sheet_edits import apply_ops
+
+        path = self.guard.resolve(path, must_exist=True)
+        if not self.is_own_document(path):
+            raise PermissionDenied(f"{path.name} wasn't made by the assistant, so it isn't replaced.")
+        if self.fingerprint(path) != expected_sha256:
+            raise DocumentError(f"{path.name} changed after I made the plan, so I didn't touch it. "
+                                "Please ask again.")
+        tmp = path.with_name(f".{path.stem}.new{path.suffix}")
+        try:
+            apply_ops(path, tmp, checked)
+        except Exception as exc:
+            tmp.unlink(missing_ok=True)
+            log.exception("Editing %s failed", path)
+            raise DocumentError(f"Writing the spreadsheet failed: {exc}") from exc
+        trashed = self._swap_in(path, tmp)
+        self.audit.record("doc_replaced", thread_id=thread_id, path=path, format="xlsx",
+                          bytes=path.stat().st_size, old_version=trashed, changes=len(checked.ops))
         return trashed
 
     def write_table(self, columns: list[str], rows: list[list[str]], *, title: str = "",

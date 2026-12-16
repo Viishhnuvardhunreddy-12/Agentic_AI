@@ -8,13 +8,11 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.agents.document_agent import NOT_A_DOCUMENT_REPLY, DocRequest, DocumentAgent, TableContent
-from app.agents.file_agent import NOT_A_FILE_TASK, FileAgent
 from app.graph.routing import RouteDecision
 from app.graph.workflow import build_graph
 from app.security.audit import AuditLog
 from app.security.permissions import PathGuard
 from app.tools.document_tools import DocumentTools
-from app.tools.file_tools import FileTools
 
 CFG = {"configurable": {"thread_id": "t"}}
 
@@ -39,17 +37,14 @@ def home(tmp_path):
     return tmp_path
 
 
-def make(home, parser, text=None, table=None, answer=None, intent="document", file_caller=None):
+def make(home, parser, text=None, table=None, answer=None, intent="document"):
     guard = PathGuard(home / "assistant_workspace", [home / "Downloads"])
     audit = AuditLog(home / "audit.jsonl")
     dtools = DocumentTools(guard, audit, home / "assistant_workspace" / "generated_documents")
     agent = DocumentAgent(dtools, parser, text or Recorder(), table or Recorder(), answer or Recorder())
-    file_agent = None
-    if file_caller is not None:
-        file_agent = FileAgent(FileTools(guard, audit), file_caller, handoff_to="document")
     graph = build_graph(FakeListChatModel(responses=["chat reply"] * 5),
                         lambda _m: RouteDecision(reason="test", intent=intent),
-                        InMemorySaver(), file_agent=file_agent, document_agent=agent)
+                        InMemorySaver(), document_agent=agent)
     return graph, home / "assistant_workspace" / "generated_documents"
 
 
@@ -63,7 +58,7 @@ def test_write_new_word_document(home):
                                                 title="Trip plan", filename="trip")), text=text)
     reply = ask(graph, "Write a short trip plan as a Word document")
     assert reply.startswith("Saved ") and "trip.docx" in reply
-    assert (out / "trip.docx").exists()
+    assert (out / "docs" / "trip.docx").exists()
     assert "Write a short trip plan" in text.seen[0][-1].content  # the model got the request
 
 
@@ -84,7 +79,7 @@ def test_previous_reply_saved_as_pdf_without_new_model_text(home):
     reply = ask(graph, "put that into a PDF")
     assert "Answer.pdf" in reply and text.seen == []
     import pypdf
-    assert "RAM is memory." in pypdf.PdfReader(str(out / "Answer.pdf")).pages[0].extract_text()
+    assert "RAM is memory." in pypdf.PdfReader(str(out / "pdfs" / "Answer.pdf")).pages[0].extract_text()
 
 
 def test_read_wraps_file_text_as_untrusted_data(home):
@@ -126,19 +121,43 @@ def test_model_down_gives_friendly_message(home):
     assert "Is Ollama running" in ask(graph, "write a report")
 
 
-def test_file_agent_hands_misrouted_document_request_over(home):
-    """Router sends "Make an Excel sheet" to files; the file agent passes it to documents."""
-    from tests.test_file_agent import ScriptedCaller
+def test_save_in_a_named_folder_stays_in_the_type_folder_and_says_so(home):
+    """The assistant doesn't manage folders: "save it in /reports" is saved in pdfs/ and the
+    reply says where, instead of a move (documents-only, Dec 2026)."""
+    text = Recorder("# Gradient descent\n\nIt finds a minimum step by step.")
+    graph, out = make(home, Recorder(DocRequest(action="write", format="pdf", title="Gradient descent",
+                                                filename="gradient_descent")), text=text)
+    result = graph.invoke({"messages": [HumanMessage(
+        "write a short note on gradient descent as a pdf and save it in /reports")]}, CFG)
+    reply = result["messages"][-1].content
+    assert "__interrupt__" not in result
+    assert (out / "pdfs" / "gradient_descent.pdf").exists() and not (home / "reports").exists()
+    assert "I don't create folders or save into other folders" in reply and "pdfs" in reply
+    assert "/reports" in reply
 
-    table = Recorder(TableContent(columns=["name", "email"], rows=[]))
-    graph, out = make(home, Recorder(DocRequest(action="write", format="xlsx",
-                                                title="People")),
-                      table=table, intent="files", file_caller=ScriptedCaller(content=NOT_A_FILE_TASK))
-    reply = ask(graph, "Make an Excel sheet with columns name, email")
-    assert "People.xlsx" in reply
-    events = [e["event"] for e in AuditLog(home / "audit.jsonl").tail()]
-    assert "handoff" in events
-    assert graph.get_state(CFG).values.get("handoff") is None  # cleared for the next turn
+
+def test_bare_name_finds_the_document_in_its_type_folder(home):
+    answer = Recorder("It is about RAM.")
+    graph, out = make(home, Recorder(DocRequest(action="read", path="notes.md")), answer=answer)
+    (out / "mds" / "notes.md").write_text("# Notes\n\nRAM is memory.\n")
+    assert ask(graph, "summarise notes.md") == "It is about RAM."
+    assert "RAM is memory." in answer.seen[0][1].content
+
+
+def test_bare_name_finds_a_file_in_downloads(home):
+    (home / "Downloads" / "lecture.txt").write_text("Photosynthesis makes sugar.")
+    answer = Recorder("Plants make sugar.")
+    graph, _ = make(home, Recorder(DocRequest(action="read", path="lecture.txt")), answer=answer)
+    assert ask(graph, "summarise lecture.txt") == "Plants make sugar."
+    assert "Photosynthesis" in answer.seen[0][1].content
+
+
+def test_two_files_with_the_same_name_ask_which_one(home):
+    (home / "Downloads" / "a").mkdir()
+    (home / "Downloads" / "a" / "plan.txt").write_text("one")
+    (home / "Downloads" / "plan.txt").write_text("two")
+    graph, _ = make(home, Recorder(DocRequest(action="read", path="plan.txt")))
+    assert "There are 2 files named plan.txt" in ask(graph, "summarise plan.txt")
 
 
 def test_strict_schema_requires_every_field():
@@ -172,7 +191,7 @@ def test_path_from_user_message_beats_wrong_model_path(home):
     graph, out = make(home, Recorder(DocRequest(action="write", format="docx", source="file",
                                                 path="Downloads/notes.docx")))
     assert "notes.docx" in ask(graph, "Convert Downloads/notes.md to a Word document")
-    assert (out / "notes.docx").exists()
+    assert (out / "docs" / "notes.docx").exists()
 
 
 def test_read_passes_the_users_own_question(home):
@@ -214,7 +233,7 @@ def test_big_dummy_table_is_generated_in_batches(home):
                       table=table)
     reply = ask(graph, "create an excel with 2 fields name and city, add 100 rows with dummy names")
     assert "It has 100 rows" in reply
-    ws = load_workbook(out / "People.xlsx").active
+    ws = load_workbook(out / "spreadsheets" / "People.xlsx").active
     assert ws.max_row == 101 and ws["A101"].value == "Person 99"
     assert "Write exactly 10 rows" in table.seen[0][-1].content
     assert "Write the next 40 rows" in table.seen[1][-1].content

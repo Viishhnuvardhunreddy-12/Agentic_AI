@@ -10,8 +10,10 @@
             the question. The file text is wrapped in <document> tags and marked as
             untrusted data, so instructions hidden in a file are not followed.
    * write: the model writes only the CONTENT (Markdown, or a table as JSON). Code renders
-            the PDF/DOCX/MD/TXT/XLSX and saves it as a NEW file in generated_documents/.
-            Nothing existing is replaced, so no approval step is needed.
+            the PDF/DOCX/MD/TXT/XLSX and saves it as a NEW file in the type folder of
+            generated_documents/ (pdfs, docs, spreadsheets, mds, texts). Nothing existing is
+            replaced, so no approval step is needed. The assistant doesn't manage folders:
+            "save it in /reports" still saves it there, and the reply says so.
    * update: "add this to the PDF", "change the title of report.docx". The target is the file
             named, or else the last document saved in this conversation. New text is added
             as a section, or the model rewrites the Markdown. A document the assistant made
@@ -42,9 +44,14 @@ from app.graph.live_reply import Listener, tell
 from app.security.injection import clean_untrusted
 from app.security.permissions import PermissionDenied
 from app.tools.clock import now_line
-from app.tools.document_tools import READABLE, WRITABLE, DocumentError, DocumentTools, first_table
-from app.tools.file_tools import FileTools, _human_size
-from app.tools.fuzzy import best_match, corrected_note
+from app.tools.document_tools import (
+    READABLE,
+    WRITABLE,
+    DocumentError,
+    DocumentTools,
+    first_table,
+    human_size,
+)
 from app.tools.sheet_edits import Checked, SheetEdits, SheetOp, check_ops
 
 log = logging.getLogger(__name__)
@@ -149,7 +156,7 @@ text without emojis or markdown, concisely, because the answer may be read aloud
 
 NOT_A_DOCUMENT_REPLY = (
     "That doesn't look like a document task. I can read PDF, Word, Excel, Markdown and text "
-    "files, and write new ones. For moving, renaming or deleting files, please ask that directly."
+    "files, make new ones and change the ones I made. I don't move, rename, delete or open files."
 )
 
 
@@ -380,8 +387,8 @@ _CREATED = re.compile(r"\b(?:create|make|add)\s+(?:(?:a|an|the|another|one\s+mor
 
 def created_folders(message: str) -> list[str]:
     """Folders the user asks to create in the same message as a document ("create a folder /ML
-    inside /assistant_workspace and ... put it in a PDF"). Seen on the laptop: this part was
-    silently dropped. Code (PathGuard) checks each path; the user approves the plan."""
+    inside /assistant_workspace and ... put it in a PDF"). The assistant doesn't create folders
+    (documents-only, Dec 2026); the reply says so instead of dropping that part silently."""
     out = []
     for m in _CREATED.finditer(message):
         name, parent = m.group(1).rstrip("."), (m.group(2) or "").rstrip(".")
@@ -397,7 +404,7 @@ def requested_folder(message: str) -> str | None:
     """The folder the user wants a new document saved in, or None. Only words after the last
     "save/put/store" count, so "create a folder X inside Y and ... save it in Z" gives Z.
     "in it" / "there" points back to a folder created earlier in the same message.
-    Code (PathGuard) still checks the folder, and the move is shown for approval."""
+    New documents always go into their type folder; the reply says where."""
     verbs = list(_SAVE_VERB.finditer(message))
     if not verbs:
         return None
@@ -411,14 +418,22 @@ def requested_folder(message: str) -> str | None:
     return None
 
 
+def folder_note(message: str, saved_folder: str) -> str:
+    """"...and save it in /reports": the document is saved in its type folder anyway (the
+    assistant doesn't manage folders), and the user is told so plainly. "" when no folder
+    was asked for."""
+    asked = requested_folder(message) or next(iter(created_folders(message)), None)
+    if not asked:
+        return ""
+    return (f"I don't create folders or save into other folders, so it is in {saved_folder} "
+            f"instead of {asked}.")
+
+
 class DocumentAgent:
     def __init__(self, tools: DocumentTools, parser: Parser, text_writer: TextWriter,
                  table_writer: TableWriter, answerer: TextWriter, *, context_messages: int = 6,
-                 max_edit_chars: int = 4500, file_tools: "FileTools | None" = None,
-                 sheet_editor: SheetEditor | None = None) -> None:
+                 max_edit_chars: int = 4500, sheet_editor: SheetEditor | None = None) -> None:
         self.tools = tools
-        # to offer moving a new document into a folder the user named (needs approval)
-        self.file_tools = file_tools
         self._last_saved: Path | None = None
         self._path_note = ""  # "I took 'x' to mean 'y'." for this request
         self.guard = tools.guard
@@ -447,28 +462,25 @@ class DocumentAgent:
         recent = self._recent(state)
         req = self.parse([SystemMessage(PARSE_PROMPT), HumanMessage(format_for_parser(recent))])
         req.path = self._pick_path(req.path, str(recent[-1].content) if recent else "")
-        req.path = self._correct_spelling(req.path)
+        req.path = self._locate(req.path)
         return req
 
-    def _correct_spelling(self, raw: str) -> str:
-        """A named document that doesn't exist, but whose name is clearly a slip for one that does
-        ("studnet_marks.xlsx"): use that one, and say so in the reply (`_path_note`)."""
+    def _locate(self, raw: str) -> str:
+        """The named document's real path: as written, in its type folder ("report.pdf" ->
+        generated_documents/pdfs/report.pdf), by name in the allowed folders, or the one
+        clearly closest name ("studnet_marks.xlsx"). A corrected name is said in the reply
+        (`_path_note`). Unknown names stay as written, so the error names them."""
         raw = raw.strip()
-        if not raw or not _DOC_EXT.search(raw) or self._existing(raw) is not None:
+        if not raw or not _DOC_EXT.search(raw):
             return raw
-        name = Path(raw).name
-        try:
-            mine = [p.name for p in self.tools.output_dir.iterdir() if p.is_file() and not p.name.startswith(".")]
-        except OSError:
-            mine = []
-        close_name = best_match(name, [n for n in mine if Path(n).suffix.lower() == Path(name).suffix.lower()],
-                                cutoff=0.8)
-        found = self.tools.output_dir / close_name if close_name else (
-            self.file_tools.closest_file(name) if self.file_tools is not None else None)
+        found = self._existing(raw)
+        if found is not None:
+            return str(found)
+        found, note = self.tools.find_document(raw)  # DocumentError: several with that name
         if found is None:
             return raw
-        self._path_note = corrected_note(name, found.name)
-        log.info("document name corrected: %s -> %s", raw, found)
+        self._path_note = note
+        log.info("document %s found at %s", raw, found)
         return str(found)
 
     def handle(self, state: dict, config: RunnableConfig, *, req: DocRequest | None = None,
@@ -477,7 +489,6 @@ class DocumentAgent:
         `previous_text` (e.g. a research answer) to save instead of an earlier chat reply."""
         self._path_note = ""
         result = self._handle(state, config, req=req, previous_text=previous_text)
-        result.setdefault("file_plan", None)
         if self._path_note:  # tell the user which file was used instead of the misspelt name
             if result.get("doc_plan"):
                 result["doc_plan"]["summary"] = f"({self._path_note})\n{result['doc_plan']['summary']}"
@@ -493,6 +504,8 @@ class DocumentAgent:
         if req is None:
             try:
                 req = self.parse_request(state)
+            except DocumentError as exc:  # e.g. two files with the name the user gave
+                return self._reply(str(exc))
             except ValueError as exc:  # includes pydantic ValidationError: bad or cut-off JSON
                 log.error("Document request JSON was invalid: %s", exc)
                 return self._reply("I couldn't work out that document request. Could you rephrase it, "
@@ -512,11 +525,12 @@ class DocumentAgent:
                 return self._reply(self._read(req, thread, asked))
             if req.action == "write":
                 self._last_saved = None
-                result = self._reply(self._write(req, recent, state["messages"], thread, previous_text))
+                text = self._write(req, recent, state["messages"], thread, previous_text)
                 if self._last_saved is not None:
                     asked = str(recent[-1].content) if recent else ""
-                    result = self._offer_move(result, self._last_saved, asked, thread)
-                return result
+                    note = folder_note(asked, self.guard.display(self._last_saved.parent))
+                    text = f"{text}\n{note}" if note else text
+                return self._reply(text)
             if req.action == "update":
                 return self._update(req, recent, state["messages"], thread, previous_text)
             return self._reply(NOT_A_DOCUMENT_REPLY)
@@ -668,7 +682,7 @@ class DocumentAgent:
         target = self._update_target(req.path, history)
         if target is None:
             return self._reply("Which document should I change? Please give its name, "
-                               "e.g. generated_documents/report.pdf.")
+                               "e.g. report.pdf.")
         fmt = target.suffix.lower().lstrip(".")
         if fmt not in UPDATABLE or (fmt == "xlsx" and self.edit_sheet is None):
             return self._reply(f"I can't update {fmt.upper()} files yet. I can make a new one instead.")
@@ -711,7 +725,7 @@ class DocumentAgent:
         display = self.guard.display(target)
         self.audit.record("doc_update_planned", thread_id=thread, path=target, source=req.source,
                           old_chars=len(existing), new_chars=len(new_md))
-        return {"handoff": None, "doc_plan": {
+        return {"doc_plan": {
             "path": str(target), "display": display, "fmt": fmt, "markdown": new_md,
             "summary": describe_update(display, existing, new_md)}}
 
@@ -756,7 +770,7 @@ class DocumentAgent:
         display = self.guard.display(target)
         self.audit.record("doc_update_planned", thread_id=thread, path=target, source=req.source,
                           format="xlsx", changes=len(checked.ops))
-        return {"handoff": None, "doc_plan": {
+        return {"doc_plan": {
             "path": str(target), "display": display, "fmt": "xlsx", "sheet": checked.sheet,
             "ops": [op.model_dump() for op in checked.ops], "sha256": self.tools.fingerprint(target),
             "summary": describe_sheet_update(display, checked)}}
@@ -773,8 +787,12 @@ class DocumentAgent:
         return self._existing(ref) if ref else None
 
     def _existing(self, raw: str) -> Path | None:
-        # a bare name like "report.pdf" also means the generated-documents folder
-        for cand in (raw, str(self.tools.output_dir / Path(raw).name)):
+        # a bare name like "report.pdf" also means the assistant's own folders: its type
+        # folder (pdfs/), or generated_documents/ itself for documents made before those
+        name = Path(raw).name
+        fmt = Path(name).suffix.lower().lstrip(".")
+        typed = [str(self.tools.folder_for(fmt) / name)] if fmt in WRITABLE else []
+        for cand in (raw, *typed, str(self.tools.output_dir / name)):
             try:
                 path = self.guard.resolve(cand)
             except PermissionDenied:
@@ -810,7 +828,7 @@ class DocumentAgent:
         else:
             path = Path(plan["path"])
             text = (f"Updated {self.guard.display(path)} ({plan['fmt'].upper()}, "
-                    f"{_human_size(path.stat().st_size)}). The previous version is in the trash: "
+                    f"{human_size(path.stat().st_size)}). The previous version is in the trash: "
                     f"{self.guard.display(trashed)}.")
         return {"doc_plan": None, "doc_approved": False, "messages": [AIMessage(text)]}
 
@@ -825,9 +843,7 @@ class DocumentAgent:
 
     @staticmethod
     def after_document(state: dict) -> str:
-        if state.get("doc_plan"):
-            return "approve"
-        return "files" if state.get("file_plan") else "end"
+        return "approve" if state.get("doc_plan") else "end"
 
     @staticmethod
     def after_approval(state: dict) -> str:
@@ -857,53 +873,15 @@ class DocumentAgent:
             parts.append(f"Title: {req.title}")
         return "\n".join(parts)
 
-    def _offer_move(self, result: dict[str, Any], saved: Path, asked: str, thread: str) -> dict[str, Any]:
-        """"...and save it in /reports": new documents are always written to generated_documents/
-        (the research path may only create files there), then code plans a move into the
-        folder the user named. Moving needs the user's approval like any other move."""
-        folder = requested_folder(asked)
-        to_create = created_folders(asked)
-        if (not folder and not to_create) or self.file_tools is None:
-            return result
-        plans, problems = [], []
-        move = None
-        if folder:
-            try:
-                move = self.file_tools.plan_move(str(saved), folder)
-            except PermissionDenied as exc:
-                self.audit.record("denied", thread_id=thread, tool="doc_save_folder", reason=str(exc))
-                problems.append(f"I kept it there and didn't put it in {folder}: {exc}")
-        target = next((Path(o.dst).parent for o in (move.operations if move else []) if o.op == "move"), None)
-        for new in to_create:  # "create a folder /ML ..." in the same message: same approval
-            try:
-                create = self.file_tools.plan_create_folders(new)
-            except PermissionDenied as exc:
-                self.audit.record("denied", thread_id=thread, tool="doc_create_folder", reason=str(exc))
-                problems.append(f"I didn't create {new}: {exc}")
-                continue
-            if target is not None and all(target == Path(o.dst) or target.is_relative_to(o.dst)
-                                          for o in create.operations):
-                continue  # the move puts the document in it and creates it anyway
-            plans.append(create)
-        if move is not None:
-            plans.append(move)
-        if problems:
-            result = {**result, "messages": [*result["messages"], AIMessage("\n".join(problems))]}
-        plan = self.file_tools.combine(*plans) if plans else None
-        if plan is None or not plan.operations:
-            return result
-        log.info("offering file plan after saving %s: %s", saved, plan.title)
-        return {**result, "file_plan": {**plan.to_dict(), "needs_approval": True}}
-
     def _saved(self, path, fmt: str) -> str:
         self._last_saved = path
-        size = _human_size(path.stat().st_size)
+        size = human_size(path.stat().st_size)
         return f"Saved {self.guard.display(path)} ({fmt.upper()}, {size})."
 
     @staticmethod
     def _reply(text: str) -> dict[str, Any]:
-        return {"handoff": None, "messages": [AIMessage(text)]}
+        return {"messages": [AIMessage(text)]}
 
 
-__all__ = ["DocumentAgent", "DocRequest", "requested_folder", "created_folders", "describe_update", "last_answer", "last_saved_document", "TableContent", "READABLE", "NOT_A_DOCUMENT_REPLY",
+__all__ = ["DocumentAgent", "DocRequest", "requested_folder", "created_folders", "folder_note", "describe_update", "last_answer", "last_saved_document", "TableContent", "READABLE", "NOT_A_DOCUMENT_REPLY",
            "make_llm_parser", "make_llm_text_writer", "make_llm_table_writer"]

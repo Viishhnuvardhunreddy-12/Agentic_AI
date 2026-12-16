@@ -109,8 +109,7 @@ def build_file_agent(settings: Settings, guard: PathGuard, audit: AuditLog) -> F
                      handoff_to="document")
 
 
-def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog,
-                         file_tools: FileTools | None = None) -> DocumentAgent:
+def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog) -> DocumentAgent:
     tools = DocumentTools(
         guard,
         audit,
@@ -129,7 +128,6 @@ def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog,
         table_writer=make_llm_table_writer(writer),
         answerer=make_llm_text_writer(make_chat_model(settings, temperature=0.1,
                                                       max_tokens=settings.doc_max_output_tokens)),
-        file_tools=file_tools,
         # spreadsheet edits: a list of operations as strict JSON, checked by code
         sheet_editor=make_llm_sheet_editor(make_chat_model(settings, temperature=0.0,
                                                            max_tokens=settings.doc_max_output_tokens)),
@@ -195,8 +193,7 @@ def build_assistant(settings: Settings) -> Assistant:
     guard = PathGuard(settings.workspace_dir, settings.extra_roots)
     audit = AuditLog(settings.audit_log)
     file_agent = build_file_agent(settings, guard, audit)
-    # same FileTools as the file agent: "save it in /reports" becomes a move it approves
-    document_agent = build_document_agent(settings, guard, audit, file_agent.tools)
+    document_agent = build_document_agent(settings, guard, audit)
     research_agent = build_research_agent(settings, audit)
     opener = Opener(guard, settings.open_apps, documents_dir=document_agent.tools.output_dir)
     return Assistant(settings, audit, file_agent, document_agent, research_agent, chat_model, router, opener)

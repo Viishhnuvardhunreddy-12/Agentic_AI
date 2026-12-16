@@ -67,7 +67,7 @@ def test_research_then_pdf_saves_the_cited_answer(home):
     assert len(replies) == 2
     assert "Ubuntu 26.04 [1]" in replies[0] and "https://ubuntu.example/releases" in replies[0]
     assert replies[1].startswith("Saved ") and "ubuntu.pdf" in replies[1]
-    saved = " ".join(p.extract_text() for p in PdfReader(out / "ubuntu.pdf").pages)
+    saved = " ".join(p.extract_text() for p in PdfReader(out / "pdfs" / "ubuntu.pdf").pages)
     assert "Ubuntu 26.04" in saved and "https://ubuntu.example/releases" in saved
     assert text_writer.seen == []  # the document came from the research, not from model memory
     plan = [e for e in audit.tail(30) if e["event"] == "multi_step_plan"][0]
@@ -80,7 +80,7 @@ def test_failed_research_saves_nothing(home):
     replies = new_replies(graph, "Search the latest Google model and save it as a PDF")
     assert replies[0] == "SearXNG is not running."
     assert "didn't save a document" in replies[1]
-    assert not out.exists() or not any(out.iterdir())
+    assert not any(p.is_file() for p in out.rglob("*"))  # the type folders stay empty
 
 
 def test_existing_file_skips_the_web(home):
@@ -133,12 +133,8 @@ def test_source_lines_stay_separate_in_documents():
 
 
 # ---------------------------------------------------------------- "...and save it in /reports"
-from langgraph.types import Command  # noqa: E402
-
 from app.agents.document_agent import requested_folder  # noqa: E402
-from app.agents.file_agent import FileAgent  # noqa: E402
 from app.agents.research_agent import candidate_queries, tidy_query  # noqa: E402
-from app.tools.file_tools import FileTools  # noqa: E402
 
 NIPAH = ("create a folder /reports inside /assistant_workspace  and research on Nipha virus and put the info "
          "in a pdf and save that pdf inside the /reports folder")
@@ -196,51 +192,34 @@ def test_empty_search_tries_a_shorter_query_and_names_busy_engines(home):
     assert not ok and "didn't respond (google, bing)" in text
 
 
-def make_with_files(home, parser):
+def make_research_doc(home, parser):
     guard = PathGuard(home / "assistant_workspace", [home / "Downloads"])
     audit = AuditLog(home / "audit.jsonl")
     out = home / "assistant_workspace" / "generated_documents"
-    files = FileTools(guard, audit)
-    document = DocumentAgent(DocumentTools(guard, audit, out), parser, Recorder(), Recorder(), Recorder(),
-                             file_tools=files)
+    document = DocumentAgent(DocumentTools(guard, audit, out), parser, Recorder(), Recorder(), Recorder())
     research = ResearchAgent(FakeSearch(RESULTS), FakeFetcher(PAGES), audit,
                              Recorder(SearchQuery(query="Nipha virus research report PDF 2026")),
                              Recorder("Ubuntu 26.04 came out in April 2026 [1]."), today=lambda: date(2026, 12, 10))
     graph = build_graph(FakeListChatModel(responses=["chat"]),
                         lambda _m: RouteDecision(reason="t", intent="multi_step"), InMemorySaver(),
-                        file_agent=FileAgent(files, lambda _m: None), document_agent=document,
-                        research_agent=research, multi_step_agent=MultiStepAgent(research, document, audit))
+                        document_agent=document, research_agent=research,
+                        multi_step_agent=MultiStepAgent(research, document, audit))
     return graph, out, research
 
 
-def test_research_pdf_saved_into_named_folder_after_approval(home):
+def test_research_pdf_asked_for_a_folder_is_saved_in_pdfs_and_says_so(home):
+    """Documents-only (Dec 2026): no folders are made and nothing is moved; the PDF goes to
+    pdfs/ and the reply says so. No approval is needed."""
     parser = Recorder(DocRequest(action="write", format="pdf", source="new", path="", title="Nipah", filename="nipah"))
-    graph, out, research = make_with_files(home, parser)
-    first = graph.invoke({"messages": [HumanMessage(NIPAH)]}, CFG)
+    graph, out, research = make_research_doc(home, parser)
+    result = graph.invoke({"messages": [HumanMessage(NIPAH)]}, CFG)
     assert research.search.queries == ["Nipha virus research report"]       # no PDF, no 2026
-    pause = first["__interrupt__"][0].value
-    assert pause["type"] == "file_plan_approval"
-    assert (out / "nipah.pdf").exists()                                    # saved first, nothing moved yet
-    done = graph.invoke(Command(resume={"approved": True}), CFG)
-    target = home / "assistant_workspace" / "reports" / "nipah.pdf"
-    assert target.exists() and not (out / "nipah.pdf").exists()
-    assert done["messages"][-1].content.startswith("Done: Move")
-
-
-def test_declined_move_keeps_the_document(home):
-    parser = Recorder(DocRequest(action="write", format="pdf", source="new", path="", title="", filename="nipah"))
-    graph, out, _ = make_with_files(home, parser)
-    graph.invoke({"messages": [HumanMessage(NIPAH)]}, CFG)
-    graph.invoke(Command(resume={"approved": False}), CFG)
-    assert (out / "nipah.pdf").exists() and not (home / "assistant_workspace" / "reports").exists()
-
-
-def test_folder_outside_the_allowed_ones_keeps_the_document(home):
-    parser = Recorder(DocRequest(action="write", format="pdf", source="new", path="", title="", filename="n"))
-    graph, out, _ = make_with_files(home, parser)
-    replies = new_replies(graph, "research it, put it in a pdf and save it in /etc/reports")
-    assert (out / "n.pdf").exists()
-    assert "didn't put it in /etc/reports" in replies[-1] and "outside the allowed folders" in replies[-1]
+    assert "__interrupt__" not in result
+    assert (out / "pdfs" / "nipah.pdf").exists()
+    assert not (home / "assistant_workspace" / "reports").exists()
+    last = result["messages"][-1].content
+    assert last.startswith("Saved ") and "pdfs/nipah.pdf" in last
+    assert "I don't create folders or save into other folders" in last
 
 
 def test_research_for_a_document_asks_for_paragraphs(home):
@@ -258,21 +237,14 @@ GRADIENT = ("create a folder /ML  inside /assistant_workspace and research on Ty
             "and their uses and put the info in a pdf and save that pdf inside the /reports folder")
 
 
-def test_folder_to_create_is_in_the_same_approval_and_done_names_the_destination(home):
-    # seen on the laptop: "/ML" was never created, and "Done: Move .../gradient_descents.pdf" didn't say
-    # where the PDF went, so the next request looked for it in generated_documents/
+def test_folder_to_create_is_named_in_the_reply(home):
     parser = Recorder(DocRequest(action="write", format="pdf", source="new", path="", title="Gradient descent",
                                  filename="gradient_descents"))
-    graph, out, _ = make_with_files(home, parser)
-    first = graph.invoke({"messages": [HumanMessage(GRADIENT)]}, CFG)
-    summary = first["__interrupt__"][0].value["summary"]
-    assert "ML" in summary and "reports" in summary  # one approval for both
-    done = graph.invoke(Command(resume={"approved": True}), CFG)
-    ws = home / "assistant_workspace"
-    assert (ws / "ML").is_dir() and (ws / "reports" / "gradient_descents.pdf").exists()
-    text = done["messages"][-1].content
-    assert text.startswith("Done: Create") and "gradient_descents.pdf to " in text
-    assert text.split(" to ")[-1].startswith(str(ws / "reports")) or "/reports." in text
+    graph, out, _ = make_research_doc(home, parser)
+    replies = new_replies(graph, "create a folder /ML and research gradient descent and put it in a pdf")
+    assert (out / "pdfs" / "gradient_descents.pdf").exists()
+    assert not (home / "assistant_workspace" / "ML").exists()
+    assert "instead of /ML" in replies[-1]
 
 
 def test_created_folders_are_read_from_the_message():

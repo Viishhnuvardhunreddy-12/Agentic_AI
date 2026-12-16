@@ -104,7 +104,7 @@ def test_model_rewrite_of_named_file(home):
     assert "-# Google models" in summary and "+# Google AI models 2026" in summary
     assert "<document>" in writer.seen[0][1].content and "Gemini 3.7 Flash" in writer.seen[0][1].content
     graph.invoke(Command(resume={"approved": True}), CFG)
-    assert tools.editable_text(tools.output_dir / "google.pdf").startswith("# Google AI models 2026")
+    assert tools.editable_text(tools.output_dir / "pdfs" / "google.pdf").startswith("# Google AI models 2026")
 
 
 def test_users_own_file_gets_an_edited_copy(home):
@@ -176,7 +176,7 @@ def test_old_pdf_without_source_keeps_its_structure(home):
             "developers who build software and web workflows every day [1].")
     path = tools.write_markdown_doc("pdf", f"# Google\n\n{body}\n\n## Price\n\nIt is cheap.\n\n- fast\n\n"
                                     "Sources:\n[1] Blog - https://b.org", filename="g")
-    (tools.output_dir / ".sources" / "g.pdf.md").unlink()  # made before sources were kept
+    (tools.output_dir / ".sources" / "pdfs" / "g.pdf.md").unlink()  # made before sources were kept
     text = tools.editable_text(path)
     assert text.startswith("# Google\n\n") and f"\n\n{body}\n\n" in text
     assert "## Price" in text and "- fast" in text and "[1] Blog - https://b.org" in text

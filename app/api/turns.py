@@ -5,13 +5,16 @@ in a worker thread; its events go to the browser as Server-Sent Events:
 
     {"type": "route", "intent": ..., "reason": ...}    which agent handles it
     {"type": "part", "text": ...}                       a sentence of a live chat answer
+    {"type": "progress", "text": ...}                   what a slow step is doing ("Searching ...")
     {"type": "reply", "text": ...}                      a whole reply (research, documents...)
     {"type": "approval", "summary": ...}                a plan waits for Approve / Decline
     {"type": "stopped"} / {"type": "error", "text": ...}
     {"type": "done", "seconds": ..., "steps": ...}
 
 Only one turn runs at a time (one model on a 4 GB GPU). The Stop button ends a live chat answer
-at its next sentence: the model's HTTP stream is closed, so Ollama stops writing too.
+at its next sentence: the model's HTTP stream is closed, so Ollama stops writing too. A research
+or document turn stops at its next progress note (between two steps, not inside a model call).
+Each reply is sent as soon as its step is done (the clock's time before the weather search).
 """
 
 from __future__ import annotations
@@ -85,9 +88,29 @@ class TurnRunner:
             parts.append(piece)
             emit({"type": "part", "text": piece})
 
+        def on_progress(note: str) -> None:
+            if self._stop.is_set():
+                raise AnswerStopped()
+            emit({"type": "progress", "text": note})
+
+        sent = 0  # replies of this turn already sent
+
+        def send_new(state: dict) -> None:
+            nonlocal sent
+            streamed = "".join(parts).strip()
+            for reply in new_replies(state)[already + sent:]:
+                sent += 1
+                if streamed and reply == streamed:
+                    streamed = ""  # the browser already has it, piece by piece
+                    parts.clear()
+                    emit({"type": "reply_end"})
+                    continue
+                emit({"type": "reply", "text": reply})
+
         take_steps()
         started = time.monotonic()
         self.reply_stream.listener = on_piece
+        self.reply_stream.progress_listener = on_progress
         try:
             # after an approval, the replies from before the pause are already on the page
             # (seen on the laptop: the research answer and "Saved ..." appeared twice)
@@ -97,14 +120,9 @@ class TurnRunner:
                 already = len(new_replies(snapshot.values)) if snapshot else 0
             result = run_graph(self.graph, payload, config,
                                lambda intent, reason: emit({"type": "route", "intent": intent,
-                                                            "reason": reason}))
-            streamed = "".join(parts).strip()
-            for reply in new_replies(result)[already:]:
-                if streamed and reply == streamed:
-                    streamed = ""  # the browser already has it, piece by piece
-                    emit({"type": "reply_end"})
-                    continue
-                emit({"type": "reply", "text": reply})
+                                                            "reason": reason}),
+                               on_state=send_new)
+            send_new(result)
             if result.get("__interrupt__"):
                 value = result["__interrupt__"][0].value
                 emit({"type": "approval", "summary": str(value.get("summary", ""))})
@@ -115,6 +133,7 @@ class TurnRunner:
             emit({"type": "error", "text": f"Something went wrong: {exc}"})
         finally:
             self.reply_stream.listener = None
+            self.reply_stream.progress_listener = None
             emit({"type": "done", "seconds": round(time.monotonic() - started, 1),
                   "steps": describe_steps(take_steps())})
             emit(None)

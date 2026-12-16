@@ -30,6 +30,7 @@ from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel
 
 from app.agents.document_agent import format_for_parser, strict_schema
+from app.graph.live_reply import Listener, tell
 from app.security.audit import AuditLog
 from app.security.injection import clean_untrusted
 from app.tools.web_tools import Page, SafeFetcher, SearchResult, SearxClient, WebError
@@ -95,6 +96,12 @@ def make_llm_answerer(llm: BaseChatModel) -> Answerer:
         return str(llm.invoke(list(messages)).content)
 
     return call
+
+
+def site_name(url: str) -> str:
+    """"en.wikipedia.org" from a URL, for progress notes."""
+    host = urlsplit(url).hostname or url
+    return host[4:] if host.startswith("www.") else host
 
 
 def pick_results(results: list[SearchResult], n: int) -> list[SearchResult]:
@@ -366,6 +373,8 @@ class ResearchAgent:
         self.chars_per_source = chars_per_source
         self.context_messages = context_messages
         self.today = today
+        # progress notes for the screen ("Searching the web for ..."); set by the front end
+        self.progress: Listener | None = None
 
     def node(self, state: dict, config: RunnableConfig) -> dict[str, Any]:
         text, _ = self.run(state, config, question=state.get("followup") or None)
@@ -409,10 +418,13 @@ class ResearchAgent:
 
     def _research(self, recent: list[AnyMessage], asked: str, thread: str,
                   for_document: bool = False) -> tuple[str, bool]:
+        tell(self.progress, "Choosing what to search for")
         made = self._query(recent, asked)
         results: list[SearchResult] = []
         tried = candidate_queries(made, asked)
-        for query in tried:  # a shorter query when the first finds nothing
+        for n, query in enumerate(tried):  # a shorter query when the first finds nothing
+            tell(self.progress, f"Searching the web for: {query}" if n == 0 else
+                 f"Nothing found, trying a shorter search: {query}")
             results = self.search.search(query)
             self.audit.record("research_search", thread_id=thread, query=query, results=len(results))
             if results:
@@ -424,6 +436,9 @@ class ResearchAgent:
             return f"The web search for \"{tried[0]}\" found nothing.{why}", False
 
         chosen = pick_results(results, self.max_sources)
+        sites = ", ".join(dict.fromkeys(site_name(r.url) for r in chosen))
+        tell(self.progress, f"Found {len(results)} results. Reading {len(chosen)} "
+                            f"page{'s' if len(chosen) != 1 else ''}: {sites}")
         pages = self.fetcher.fetch_many([r.url for r in chosen])
         sources, removed = [], 0
         for r, page in zip(chosen, pages):
@@ -451,6 +466,8 @@ class ResearchAgent:
             if page.updated:
                 date_note += f" updated=\"{page.updated}\""
             blocks.append(f'<source id="{i}" title="{title}"{date_note} ({kind})>\n{text}\n</source>')
+        tell(self.progress, f"Writing the answer from {len(sources)} "
+                            f"source{'s' if len(sources) != 1 else ''}")
         question = topic_question(asked)
         files_removed = bool(_TASK_WORDS.search(asked)) and not _TASK_WORDS.search(question)
         if question != asked.strip():

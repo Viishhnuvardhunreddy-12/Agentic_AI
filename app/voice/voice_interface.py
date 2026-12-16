@@ -84,6 +84,13 @@ class VoiceSession:
     def notify_approval(self) -> None:
         self.say([APPROVAL_NOTICE])
 
+    def speak_reply(self, text: str) -> None:
+        """Speak a whole reply in the background and return at once, so the next step of the
+        turn (the weather search after the clock's answer) doesn't wait for the speech.
+        Long replies are cut by the voice itself ("the rest is on the screen")."""
+        if text.strip():
+            self._enqueue(text)
+
     # ------------------------------------------------------------------ live chat answers
     def begin_turn(self) -> None:
         """A new answer: its spoken length starts from zero."""

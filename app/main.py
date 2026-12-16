@@ -161,6 +161,9 @@ class Assistant:
 
     def graph(self, checkpointer, reply_stream: ReplyStream | None = None):
         s = self.settings
+        progress = reply_stream.progress if reply_stream is not None else None
+        self.research_agent.progress = progress  # "Searching the web for ...", "Reading 4 pages"
+        self.document_agent.progress = progress  # "Writing the PDF document"
         return build_graph(
             self.chat_model,
             self.router,
@@ -228,15 +231,19 @@ def ask_approval(payload: dict) -> bool:
 
 
 def run_graph(graph, payload, config: dict,
-              on_route: Callable[[str, str], None] | None = None) -> dict:
+              on_route: Callable[[str, str], None] | None = None,
+              on_state: Callable[[dict], None] | None = None) -> dict:
     """What graph.invoke returns, but streamed: `on_route(intent, reason)` is called as soon as
-    the route is decided, and a live chat answer reaches its listener while it is written.
+    the route is decided, `on_state(state)` after every step (so a reply can be shown before
+    the next step starts), and a live chat answer reaches its listener while it is written.
     A single node runs in the caller's thread (no "custom"/"messages" modes), so Ctrl+C stops it."""
     latest: dict = {}
     interrupts: list = []
     for mode, data in graph.stream(payload, config, stream_mode=["updates", "values"]):
         if mode == "values":
             latest = data
+            if on_state is not None:
+                on_state(data)
         elif isinstance(data, dict):
             interrupts.extend(data.get("__interrupt__", ()))
             route = data.get("supervisor")
@@ -257,16 +264,21 @@ def print_route(intent: str, reason: str) -> None:
     print(f"  [route: {intent} | {reason}]")
 
 
+def print_progress(note: str) -> None:
+    print(f"  ... {note}", flush=True)
+
+
 def run_turn(graph, payload, config: dict, debug: bool, *,
              on_reply: Callable[[str], None] | None = None,
              on_approval: Callable[[], None] | None = None,
              live: ReplyStream | None = None,
              on_part: Callable[[str], None] | None = None) -> list[str]:
     """Run the graph and keep resolving approval pauses until the turn is finished.
-    Prints each new assistant reply as soon as it exists (a research answer appears before
-    the approval question that follows it) and returns them all. A chat answer appears
-    sentence by sentence while the model writes it (`live`); `on_part` gets each sentence
-    (the voice speaks it), `on_reply` every other reply."""
+    Prints each new assistant reply as soon as its step is done (the clock's time appears
+    before the weather search starts; a research answer before the approval question that
+    follows it) and returns them all. A chat answer appears sentence by sentence while the
+    model writes it (`live`); `on_part` gets each sentence (the voice speaks it), `on_reply`
+    every other reply. Research and document steps print progress notes while they work."""
     shown: list[str] = []
     parts: list[str] = []  # live pieces of the current graph call
 
@@ -280,11 +292,14 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
         parts.clear()
         if live is not None:
             live.listener = on_piece
+            live.progress_listener = print_progress
         try:
-            return run_graph(graph, p, config, print_route if debug and isinstance(p, dict) else None)
+            return run_graph(graph, p, config, print_route if debug and isinstance(p, dict) else None,
+                             on_state=show)
         finally:
             if live is not None:
                 live.listener = None
+                live.progress_listener = None
             if parts:
                 print()  # end the live line (also when Ctrl+C stopped it)
 
@@ -295,6 +310,8 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
             shown.append(reply)
             if streamed and reply == streamed:
                 streamed = ""  # already on the screen and spoken, piece by piece
+                print()  # end the live line
+                parts.clear()
                 continue
             print(f"assistant> {reply}")
             if on_reply:
@@ -480,7 +497,7 @@ def main(argv: list[str] | None = None) -> int:
                 if voice:
                     voice.begin_turn()
                 run_turn(graph, {"messages": [HumanMessage(text)]}, config, args.debug,
-                         on_reply=(lambda r: voice.say([r])) if voice else None,
+                         on_reply=voice.speak_reply if voice else None,
                          on_approval=voice.notify_approval if voice else None,
                          live=reply_stream, on_part=voice.speak_part if voice else None)
                 if voice:

@@ -35,6 +35,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.graph.live_reply import Listener, tell
 from app.security.injection import clean_untrusted
 from app.security.permissions import PermissionDenied
 from app.tools.clock import now_line
@@ -368,6 +369,8 @@ class DocumentAgent:
         # a model rewrite must fit in one answer (about 1500 output tokens): longer documents
         # can still be added to, which needs no rewrite
         self.max_edit_chars = max_edit_chars
+        # progress notes for the screen ("Writing the PDF"); set by the front end
+        self.progress: Listener | None = None
 
     def node(self, state: dict, config: RunnableConfig) -> dict[str, Any]:
         return self.handle(state, config)
@@ -447,6 +450,7 @@ class DocumentAgent:
             self.audit.record("injection_removed", thread_id=thread, path=res.path,
                               count=len(cleaned.removed), samples=[r[:120] for r in cleaned.removed[:3]])
         name = req.path.strip() or res.path.name
+        tell(self.progress, f"Reading {res.path.name}")
         reply = self.answer([
             SystemMessage(READ_PROMPT),
             HumanMessage(
@@ -493,6 +497,7 @@ class DocumentAgent:
         elif fmt == "xlsx":
             return self._write_table_from_model(req, recent, **common)
         else:
+            tell(self.progress, f"Writing the {fmt.upper()} document")
             md = _clean_markdown(self.write_text([
                 SystemMessage(f"{WRITE_PROMPT}\n{now_line()}"), *recent[:-1],
                 HumanMessage(self._brief(req, recent)),
@@ -505,6 +510,7 @@ class DocumentAgent:
         target = requested_row_count(str(recent[-1].content) if recent else "")
         first = target if target is None else min(target, 10)
         ask = brief if first is None else f"{brief}\nWrite exactly {first} rows now (more follow later)."
+        tell(self.progress, "Writing the spreadsheet")
         table = self.write_table([SystemMessage(f"{TABLE_PROMPT}\n{now_line()}"), *recent[:-1], HumanMessage(ask)])
         columns, rows = table.columns, [r for r in table.rows if len(r) == len(table.columns)]
 
@@ -515,6 +521,7 @@ class DocumentAgent:
             stalls = 0
             while len(rows) < target and stalls < 2:
                 want = min(batch, target - len(rows))
+                tell(self.progress, f"Writing rows: {len(rows)} of {target} done")
                 sample = "\n".join(" | ".join(r) for r in rows[-5:])
                 more = self.write_table([SystemMessage(f"{TABLE_PROMPT}\n{now_line()}"), HumanMessage(
                     f"{brief}\nColumns: {json.dumps(columns)}\n"
@@ -560,6 +567,7 @@ class DocumentAgent:
                     f"{target.name} is too long for me to rewrite safely in one go "
                     f"({len(existing):,} characters, limit {self.max_edit_chars:,}). "
                     "I can add new information to it instead.")
+            tell(self.progress, f"Rewriting {target.name}")
             new_md = _clean_markdown(self.write_text([
                 SystemMessage(f"{EDIT_PROMPT}\n{now_line()}"),
                 HumanMessage(f"<document>\n{existing}\n</document>\n\nRequest: {asked}\n\n"

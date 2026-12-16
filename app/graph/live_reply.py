@@ -15,8 +15,11 @@ the caller's thread, so Ctrl+C stops the model's HTTP stream directly (Ollama th
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
+
+log = logging.getLogger(__name__)
 
 Listener = Callable[[str], None]
 
@@ -29,14 +32,32 @@ _LETTER = re.compile(r"[^\W\d_]")
 
 
 class ReplyStream:
-    """Passes live reply pieces to a listener set by the caller for one turn (or to no one)."""
+    """Passes live reply pieces to a listener set by the caller for one turn (or to no one).
+    Also passes progress notes ("Searching the web for ...") from the slower agents, so a
+    research or document answer doesn't mean a minute with nothing on the screen."""
 
     def __init__(self) -> None:
         self.listener: Listener | None = None
+        self.progress_listener: Listener | None = None
 
     def emit(self, piece: str) -> None:
         if self.listener is not None and piece:
             self.listener(piece)
+
+    def progress(self, note: str) -> None:
+        if self.progress_listener is not None and note:
+            self.progress_listener(note)
+
+
+def tell(progress: Listener | None, note: str) -> None:
+    """Send a progress note. A failing listener is logged, never fatal; a BaseException from
+    it (the web UI's Stop, Ctrl+C) still ends the turn, between two steps."""
+    if progress is None:
+        return
+    try:
+        progress(note)
+    except Exception:
+        log.warning("Progress listener failed", exc_info=True)
 
 
 def _clean(piece: str) -> str:

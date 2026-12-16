@@ -81,6 +81,8 @@ main { overflow: hidden; display: flex; flex-direction: column; }
 .msg .who { display: block; font-size: 0.75rem; color: var(--muted); margin-bottom: 0.2rem; }
 .msg a { color: var(--accent); }
 .msg.note { align-self: center; background: none; border: none; color: var(--muted); font-size: 0.85rem; }
+.msg.progress { align-self: flex-start; background: none; border: none; color: var(--muted);
+  font-size: 0.85rem; white-space: pre-line; padding-top: 0; padding-bottom: 0; }
 .empty { margin: auto; text-align: center; color: var(--muted); max-width: 30rem; }
 
 .approval {

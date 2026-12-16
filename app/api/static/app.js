@@ -3,7 +3,7 @@
 // can quote web pages and documents, which must not run code here.
 
 const $ = (id) => document.getElementById(id);
-const state = { thread: localStorage.getItem("thread") || "", busy: false, live: null };
+const state = { thread: localStorage.getItem("thread") || "", busy: false, live: null, progress: null };
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -42,7 +42,7 @@ function addMessage(role, text) {
   box.querySelector(".empty")?.remove();
   const msg = document.createElement("div");
   msg.className = `msg ${role}`;
-  if (role !== "note") {
+  if (role !== "note" && role !== "progress") {
     const who = document.createElement("span");
     who.className = "who";
     who.textContent = role === "user" ? "You" : "Assistant";
@@ -148,7 +148,16 @@ function handleEvent(ev) {
     case "route":
       $("status").textContent = `Working (${ev.intent})...`;
       break;
+    case "progress":
+      // research and document steps: "Searching the web for ...", "Reading 4 pages: ..."
+      if (!state.progress) state.progress = { el: addMessage("progress", ""), text: "" };
+      state.progress.text += (state.progress.text ? "\n" : "") + ev.text;
+      state.progress.el.textContent = state.progress.text;
+      $("status").textContent = `${ev.text}...`;
+      $("messages").scrollTop = $("messages").scrollHeight;
+      break;
     case "part":
+      state.progress = null;
       if (!state.live) state.live = { el: addMessage("assistant", ""), text: "" };
       state.live.text += ev.text;
       fillText(state.live.el, state.live.text);
@@ -159,6 +168,7 @@ function handleEvent(ev) {
       break;
     case "reply":
       state.live = null;
+      state.progress = null;  // later notes (the weather search after the time) start a new block
       addMessage("assistant", ev.text);
       break;
     case "approval":
@@ -173,6 +183,7 @@ function handleEvent(ev) {
       break;
     case "done":
       state.live = null;
+      state.progress = null;
       setBusy(false, ev.steps ? `Took ${ev.seconds} s (${ev.steps})` : `Took ${ev.seconds} s`);
       break;
   }

@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.agents.document_agent import DocRequest, DocumentAgent
-from app.agents.multi_step_agent import FILE_OPS_REPLY, MultiStepAgent, format_from_words
+from app.agents.multi_step_agent import MultiStepAgent, format_from_words
 from app.agents.research_agent import ResearchAgent, SearchQuery
 from app.graph.routing import RouteDecision
 from app.graph.workflow import build_graph
@@ -111,12 +111,17 @@ def test_no_document_means_research_only(home):
     assert len(replies) == 1 and "Ubuntu 26.04" in replies[0]
 
 
-def test_file_changes_are_not_chained(home):
+def test_file_management_in_a_research_request_gets_the_fixed_reply(home):
+    from app.graph.routing import file_management_reply
+
     parser = Recorder(DocRequest(action="not_document", format="none", source="new",
                                  path="", title="", filename=""))
     search = FakeSearch(RESULTS)
     graph, _, _, _ = make(home, parser, search=search)
-    assert new_replies(graph, "Move my PDFs to Documents and then search for a PDF reader") == [FILE_OPS_REPLY]
+    replies = new_replies(graph, "Move my PDFs to Documents and then search for a PDF reader")
+    assert replies == [file_management_reply("~/" + str((home / "assistant_workspace" / "generated_documents")
+                                                         .relative_to(home)))] or \
+        replies[0].startswith("I don't manage files or folders")
     assert search.queries == []
 
 

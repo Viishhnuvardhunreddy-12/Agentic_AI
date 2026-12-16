@@ -1,20 +1,18 @@
 """Assemble the LangGraph graph.
 
-    START → supervisor ─┬─ chat ──────────────────────────────────────────┐
-                        ├─ files → file_plan ─┬─ file_approval ─┬─ file_execute ─┤
-                        │                     │  (interrupt)    └────────────────┤
-                        │                     ├─ file_execute (safe, workspace) ─┤
-                        │                     ├─ document (not a file task) ─────┤
-                        │                     └──────────────────────────────────┤
-                        ├─ document ─┬─ (read / write) ──────────────────────├─→ END
-                        │            └─ doc_approval ─ doc_execute (update) ──┤
-                        ├─ research  (search, read pages, answer with sources) ──┤
-                        ├─ multi_step  (research, then document; may update) ───┤
-                        ├─ clock (code) ─┬─ (time/date) ─────────────────────────┤
-                        │                └─ research ("...and the weather") ─────┤
-                        └─ open (code: a folder, file, website or listed app) ──┘
+    START → supervisor ─┬─ chat ──────────────────────────────────────────────┐
+                        ├─ document ─┬─ (read / write) ───────────────────────├─→ END
+                        │            └─ doc_approval ─ doc_execute (update) ───┤
+                        ├─ research  (search, read pages, answer with sources) ┤
+                        ├─ multi_step  (research, then document; may update) ──┤
+                        ├─ clock (code) ─┬─ (time/date) ───────────────────────┤
+                        │                └─ research ("...and the weather") ───┤
+                        └─ unsupported (code: file/folder management, fixed reply)┘
                            (code moves "research" to multi_step when the message
                             also names a document format)
+
+Documents-only since Dec 2026: no file agent and no open tool. Code answers "move/rename/
+delete/open/organize ..." requests itself, before the router model is asked.
 """
 
 from __future__ import annotations
@@ -26,17 +24,17 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
+from langchain_core.messages import AIMessage, HumanMessage
+
 from app.graph.nodes import Router, build_nodes
-from app.graph.routing import route_after_supervisor, upgrade_route
+from app.graph.routing import file_management_reply, is_file_management, route_after_supervisor, upgrade_route
 from app.graph.state import INTENTS, AssistantState
 from app.timing import timed
 
 if TYPE_CHECKING:
     from app.agents.clock_agent import ClockAgent
     from app.agents.document_agent import DocumentAgent
-    from app.agents.file_agent import FileAgent
     from app.agents.multi_step_agent import MultiStepAgent
-    from app.agents.open_agent import OpenAgent
     from app.agents.research_agent import ResearchAgent
     from app.graph.live_reply import ReplyStream
 
@@ -46,12 +44,10 @@ def build_graph(
     router: Router,
     checkpointer: BaseCheckpointSaver | None = None,
     *,
-    file_agent: "FileAgent | None" = None,
     document_agent: "DocumentAgent | None" = None,
     research_agent: "ResearchAgent | None" = None,
     multi_step_agent: "MultiStepAgent | None" = None,
     clock_agent: "ClockAgent | None" = None,
-    open_agent: "OpenAgent | None" = None,
     max_history_messages: int = 20,
     router_context_messages: int = 4,
     reply_stream: "ReplyStream | None" = None,
@@ -65,12 +61,15 @@ def build_graph(
     )  # the chat node reads the laptop clock itself (app.tools.clock.now_line)
 
     model_router = nodes["supervisor"]
+    documents = (document_agent.guard.display(document_agent.tools.output_dir)
+                 if document_agent is not None else None)
 
     def supervisor(state: AssistantState) -> dict:
         # code decides first where it can: time/date questions never reach the router model
         decided = clock_agent.route(state) if clock_agent is not None else None
-        if decided is None and open_agent is not None:  # "open my Downloads folder"
-            decided = open_agent.route(state)
+        if decided is None and is_file_management(_last_user_text(state)):
+            decided = {"intent": "unsupported",
+                       "route_reason": "code: file and folder management is not part of this assistant"}
         if decided is None:
             decided = model_router(state)
         decided = upgrade_route(decided, state) if multi_step_agent is not None else decided
@@ -84,8 +83,6 @@ def build_graph(
         graph.add_node(name, timed(name, fn))  # logs "step <name> took 1.2 s"
 
     for name, fn in nodes.items():
-        if name == "files" and file_agent is not None:
-            continue  # replaced by the real file agent below
         if name == "document" and document_agent is not None:
             fn = document_agent.node
         if name == "research" and research_agent is not None:
@@ -101,26 +98,14 @@ def build_graph(
         graph.add_conditional_edges("clock", lambda s: "research" if s.get("followup") else "end",
                                     {"research": "research", "end": END})
         destinations["clock"] = "clock"
-    if open_agent is not None:
-        add_node("open", open_agent.node)
-        graph.add_edge("open", END)
-        destinations["open"] = "open"
-    if file_agent is not None:
-        add_node("file_plan", file_agent.plan_node)
-        add_node("file_approval", file_agent.approval_node)
-        add_node("file_execute", file_agent.execute_node)
-        destinations["files"] = "file_plan"
-        graph.add_conditional_edges(
-            "file_plan", file_agent.after_plan,
-            # "handoff": the file agent found the request isn't a file task (only set when a
-            # document agent is wired in, see main.build_file_agent)
-            {"approve": "file_approval", "execute": "file_execute", "end": END,
-             "handoff": "document"},
-        )
-        graph.add_conditional_edges(
-            "file_approval", file_agent.after_approval, {"execute": "file_execute", "end": END}
-        )
-        graph.add_edge("file_execute", END)
+
+    def unsupported(state: AssistantState) -> dict:
+        """File and folder management: a fixed reply from code (no model, nothing touched)."""
+        return {"messages": [AIMessage(file_management_reply(documents))]}
+
+    add_node("unsupported", unsupported)
+    graph.add_edge("unsupported", END)
+    destinations["unsupported"] = "unsupported"
 
     # an update of an existing document pauses for approval after "document" or "multi_step"
     conditional: set[str] = set()
@@ -130,10 +115,8 @@ def build_graph(
         for name in ("document", "multi_step"):
             if name == "multi_step" and multi_step_agent is None:
                 continue
-            # "files": a new document the user wants in a folder -> the usual move approval
             graph.add_conditional_edges(name, document_agent.after_document,
-                                        {"approve": "doc_approval", "end": END,
-                                         "files": "file_approval" if file_agent is not None else END})
+                                        {"approve": "doc_approval", "end": END})
             conditional.add(name)
         graph.add_conditional_edges("doc_approval", document_agent.after_approval,
                                     {"execute": "doc_execute", "end": END})
@@ -141,7 +124,7 @@ def build_graph(
 
     graph.add_edge(START, "supervisor")
     def route(state: AssistantState) -> str:
-        if state.get("intent") in ("clock", "open") and state["intent"] in destinations:
+        if state.get("intent") in ("clock", "unsupported") and state["intent"] in destinations:
             return state["intent"]
         return route_after_supervisor(state)
 
@@ -151,3 +134,8 @@ def build_graph(
             graph.add_edge(intent, END)
 
     return graph.compile(checkpointer=checkpointer)
+
+
+def _last_user_text(state: AssistantState) -> str:
+    last = next((m for m in reversed(state.get("messages", [])) if isinstance(m, HumanMessage)), None)
+    return str(last.content) if last is not None else ""

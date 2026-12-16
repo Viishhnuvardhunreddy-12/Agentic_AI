@@ -110,7 +110,7 @@ def test_convert_existing_file(home):
 
 def test_not_a_document_task(home):
     graph, _ = make(home, Recorder(DocRequest(action="not_document")))
-    assert ask(graph, "move my photos") == NOT_A_DOCUMENT_REPLY
+    assert ask(graph, "tell me about photos") == NOT_A_DOCUMENT_REPLY
 
 
 def test_model_down_gives_friendly_message(home):

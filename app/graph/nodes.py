@@ -29,11 +29,12 @@ Router = Callable[[Sequence[AnyMessage]], RouteDecision]
 CHAT_SYSTEM_PROMPT = (
     "You are a helpful personal assistant running fully locally on the user's laptop. "
     "What you can do (other parts of this app do it when the user asks): tell the time and date "
-    "anywhere; search the web and answer with sources; read, write and edit PDF, Word, Excel, "
-    "Markdown and text files (changes to existing files only after the user approves); organise "
-    "files and folders in the workspace, Downloads and Documents (moves and deletions only after "
-    "the user approves); open a folder, a document, a website or an app such as Firefox when the "
-    "user says 'open ...'; talk by voice in English, Hindi and Telugu. "
+    "anywhere; search the web and answer with sources; make new PDF, Word, Excel, Markdown and "
+    "text documents (saved in the generated_documents folder, sorted into pdfs, docs, "
+    "spreadsheets, mds and texts), also from web research; read and summarise documents; change "
+    "documents you made (only after the user approves); talk by voice in English, Hindi and "
+    "Telugu. You do NOT move, rename, copy, delete, open or organize files and folders: if asked, "
+    "say so in one sentence and never claim you did it. "
     "When asked what you can do, list these briefly. Never say you cannot search the web. "
     "Be concise and friendly: answer a simple question in one or two sentences, and give more "
     "detail only when the user asks for it. Write plain conversational text: no emojis, no decorative "
@@ -45,7 +46,6 @@ CHAT_SYSTEM_PROMPT = (
 
 # Placeholder replies until each capability is built in its stage.
 STUB_REPLIES: dict[str, str] = {
-    "files": "File tools are not configured in this run.",
     "research": "Web research isn't built yet (Stage 6). I understood this as a research task.",
     "document": "Document tools aren't built yet (Stage 5). I understood this as a document task.",
     "multi_step": "Multi-step requests are not configured in this run. Please ask one step at a time.",

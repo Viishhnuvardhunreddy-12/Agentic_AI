@@ -13,10 +13,9 @@
 3. Save:     the document agent saves that cited answer as the requested file. If the
              research failed, nothing is saved (no document written from the model's memory).
 
-File operations (move, rename, trash) are not chained here: they need the user's approval,
-which pauses the graph. The user is asked to request them separately. The one exception is
-"...and save it in /reports": the document agent saves the new file as usual and then offers
-the move into that folder as its last step (the normal file approval).
+File and folder management (move, rename, delete, organize) is not part of the assistant
+(documents-only, Dec 2026): such a request gets the fixed reply. "...and save it in /reports"
+saves the document in its type folder, and the reply says so.
 Steps run inside this node with plain code, so the order is decided by code, not the model.
 """
 
@@ -30,6 +29,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 
 from app.agents.document_agent import DocRequest
+from app.graph.routing import file_management_reply
 from app.security.audit import AuditLog
 
 if TYPE_CHECKING:
@@ -48,11 +48,6 @@ _FORMATS: list[tuple[str, str]] = [
     (r"\b(document|report file|file)\b", "docx"),
 ]
 _FILE_OPS = re.compile(r"\b(move|rename|trash|delete|organi[sz]e)\b", re.I)
-
-FILE_OPS_REPLY = (
-    "I can't chain file changes (moving, renaming, deleting) with other steps, because each "
-    "change needs your approval first. Please ask for the file step on its own, then the rest."
-)
 
 
 def format_from_words(text: str) -> str | None:
@@ -79,8 +74,9 @@ class MultiStepAgent:
                           format=req.format if req else None)
         log.info("multi_step plan: %s", steps)
 
-        if steps == ["files"]:
-            return self._reply(FILE_OPS_REPLY)
+        if steps == ["files"]:  # moving, renaming, ...: not something this assistant does
+            docs = self.document.guard.display(self.document.tools.output_dir)
+            return self._reply(file_management_reply(docs))
         if steps == ["document"]:
             return self.document.handle(state, config, req=req)
 
@@ -98,8 +94,8 @@ class MultiStepAgent:
                 save = req.model_copy(update={"action": action, "source": "previous_reply",
                                               "path": req.path if action == "update" else ""})
                 result = self.document.handle(state, config, req=save, previous_text=answer)
-                return {**result, "messages": out + result.get("messages", []), "handoff": None}
-        return {"messages": out, "handoff": None}
+                return {**result, "messages": out + result.get("messages", [])}
+        return {"messages": out}
 
     # ------------------------------------------------------------------ planning
     def _plan(self, state: dict, asked: str) -> DocRequest | None:
@@ -132,7 +128,7 @@ class MultiStepAgent:
 
     @staticmethod
     def _reply(text: str) -> dict[str, Any]:
-        return {"handoff": None, "messages": [AIMessage(text)]}
+        return {"messages": [AIMessage(text)]}
 
 
-__all__ = ["MultiStepAgent", "format_from_words", "FILE_OPS_REPLY"]
+__all__ = ["MultiStepAgent", "format_from_words"]

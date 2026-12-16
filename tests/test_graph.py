@@ -9,7 +9,7 @@ from langchain_core.outputs import ChatGenerationChunk
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.graph.nodes import STUB_REPLIES
-from app.graph.routing import RouteDecision, route_after_supervisor
+from app.graph.routing import RouteDecision, file_management_reply, is_file_management, route_after_supervisor
 from app.graph.workflow import build_graph
 
 
@@ -21,7 +21,6 @@ def run(graph, text: str, thread: str = "t1") -> dict:
     ("text", "intent"),
     [
         ("hello there", "chat"),
-        ("organize my downloads folder", "files"),
         ("latest news on GPUs", "research"),
         ("make a pdf of this", "document"),
         ("search the latest laptops and write a pdf", "multi_step"),
@@ -49,7 +48,7 @@ def test_router_failure_falls_back_to_chat(chat_model):
         raise ValueError("invalid JSON from model")
 
     graph = build_graph(chat_model, broken_router, InMemorySaver())
-    result = run(graph, "organize my files")
+    result = run(graph, "tell me something nice")
     assert result["intent"] == "chat"
     assert "router error" in result["route_reason"]
     assert result["messages"][-1].content == "reply 1"
@@ -119,10 +118,10 @@ def test_router_format_separates_last_message_and_drops_stubs():
 
     text = format_for_router([
         HumanMessage("Organize my Downloads folder"),
-        AIMessage(STUB_REPLIES["files"]),
+        AIMessage(STUB_REPLIES["research"]),
         HumanMessage("what is mu neam"),
     ])
-    assert STUB_REPLIES["files"] not in text
+    assert STUB_REPLIES["research"] not in text
     assert text.endswith("LAST USER MESSAGE (classify this):\nwhat is mu neam")
     assert "Earlier conversation (context only):\nUser: Organize my Downloads folder" in text
 
@@ -132,3 +131,64 @@ def test_router_format_single_message_has_no_context_block():
 
     text = format_for_router([HumanMessage("hello")])
     assert text == "LAST USER MESSAGE (classify this):\nhello"
+
+
+# ------------------------------------------------ documents-only (Dec 2026): no file management
+
+
+@pytest.mark.parametrize("text", [
+    "move report.pdf to Downloads",
+    "open downloads folder",
+    "open the folder named downloads",
+    "please organize my Downloads",
+    "create a folder ML",
+    "make a new directory called notes in Documents",
+    "can you rename notes.txt to todo.txt",
+    "delete report.pdf",
+    "find duplicate photos in Documents",
+    "list the files in my Downloads",
+    "open firefox",
+    "Could you please copy gd.pdf to Documents?",
+])
+def test_file_management_gets_the_fixed_reply_without_the_router(chat_model, router, text):
+    assert is_file_management(text)
+    graph = build_graph(chat_model, router, InMemorySaver())
+    result = run(graph, text)
+    assert result["intent"] == "unsupported"
+    assert result["messages"][-1].content == file_management_reply()
+    assert router.calls == []  # code answered; the model never saw it
+
+
+@pytest.mark.parametrize("text", [
+    "how do I move files in Linux?",                                   # a question, not a request
+    "what is a folder?",
+    "open the excel file and assign arav mehta marks as 96",           # about the sheet's contents
+    "delete Sita from the spreadsheet",
+    "delete Ravi from marks.xlsx",
+    "remove the price section from the PDF",
+    "create a folder ML and research gradient descent and save the pdf in it",  # research + PDF
+    "make a folder of notes as a PDF about photosynthesis",
+    "open source vector databases: which one is best?",
+    "list the best laptops of 2026",
+    "make a pdf of this",
+])
+def test_questions_and_document_requests_still_reach_the_router(chat_model, router, text):
+    assert not is_file_management(text)
+    graph = build_graph(chat_model, router, InMemorySaver())
+    result = run(graph, text)
+    assert result["intent"] != "unsupported" and len(router.calls) == 1
+
+
+def test_fixed_reply_names_the_documents_folder():
+    reply = file_management_reply("~/assistant_workspace/generated_documents")
+    assert "I don't manage files or folders" in reply
+    assert "~/assistant_workspace/generated_documents" in reply and "pdfs" in reply and "spreadsheets" in reply
+    assert "summarise report.pdf" in reply  # what to ask instead
+
+
+def test_router_has_no_files_intent():
+    from app.graph.state import INTENTS
+
+    assert INTENTS == ("chat", "research", "document", "multi_step")
+    with pytest.raises(ValueError):
+        RouteDecision(reason="x", intent="files")

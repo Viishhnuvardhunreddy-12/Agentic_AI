@@ -7,22 +7,18 @@ from typing import Annotated, Literal, TypedDict
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 
-Intent = Literal["chat", "files", "research", "document", "multi_step"]
-INTENTS: tuple[Intent, ...] = ("chat", "files", "research", "document", "multi_step")
+# What the router model may choose. Code may also set "clock" (time and date) or "unsupported"
+# (file and folder management, answered with a fixed reply) before the router is asked.
+Intent = Literal["chat", "research", "document", "multi_step"]
+INTENTS: tuple[Intent, ...] = ("chat", "research", "document", "multi_step")
 
 
 class AssistantState(TypedDict, total=False):
     # Full conversation. `add_messages` appends new messages instead of replacing the list.
     messages: Annotated[list[AnyMessage], add_messages]
-    # Router decision for the current turn.
-    intent: Intent
+    # Route for the current turn: a router intent, or "clock"/"unsupported" chosen by code.
+    intent: str
     route_reason: str
-    # File agent (Stage 4): the pending plan (serialisable dict) and the user's decision.
-    file_plan: dict | None
-    file_approved: bool
-    # Set by a specialist that received a request meant for another one (e.g. the file
-    # agent got "make an Excel sheet"): the graph sends the turn there instead.
-    handoff: str | None
     # Document agent: a pending update of an existing document and the user's decision.
     doc_plan: dict | None
     doc_approved: bool

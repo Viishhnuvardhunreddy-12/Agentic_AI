@@ -1,7 +1,8 @@
-"""Supervisor routing: the intent schema, the router prompt and the edge function.
+"""Supervisor routing: the intent schema, the router prompt, code checks and the edge function.
 
-The router is a single structured-output LLM call with no tools. Its prompt matches the
-one validated in benchmarks/model_benchmark.py (5/5 correct on qwen3:4b-instruct-2507).
+The router is a single structured-output LLM call with no tools. Since Dec 2026 the assistant
+does research, documents and voice only: there is no "files" intent any more, and code answers
+file-management requests ("move report.pdf to Downloads") with a fixed reply before the router.
 """
 
 from __future__ import annotations
@@ -13,18 +14,17 @@ from pydantic import BaseModel, Field
 
 from app.graph.state import INTENTS, AssistantState, Intent
 
-ROUTER_PROMPT = """You route requests for a personal assistant. Pick exactly one intent:
-- chat: small talk, jokes, opinions, or questions answerable from general knowledge. No tools.
-- files: act on files/folders that already exist on this computer (move, rename, search, organize,
-  find duplicates) or create empty folders/project structures. No web search involved.
+ROUTER_PROMPT = """You route requests for a personal assistant that searches the web and makes
+documents. Pick exactly one intent:
+- chat: small talk, jokes, opinions, questions answerable from general knowledge, and anything
+  the other intents don't cover. No tools.
 - research: needs current or external information from the web (news, latest versions, prices, weather).
-- document: create, read or summarize a document file (PDF, Word/DOCX, Markdown/MD, TXT,
+- document: create, read, summarize or change a document file (PDF, Word/DOCX, Markdown/MD, TXT,
   Excel/XLSX spreadsheet) from content the user gave or that is already in the conversation.
-- multi_step: the request needs two or more of the above in sequence, e.g. research then write a
-  report, or search the web then save a summary file somewhere.
+- multi_step: needs the web AND a document, e.g. research then write a report, or search the web
+  then save a summary file.
 Rules:
 - If the request needs the web AND asks to write or save a file, it is multi_step (never research).
-- Making a new document (report, sheet, note) is document, not files.
 - Classify only the LAST USER MESSAGE. Earlier conversation is context only.
 - Use earlier context only when the last message clearly refers back to it ("do that", "put that
   in a PDF", "again"). Otherwise judge the last message on its own, even if it is short, unclear
@@ -54,10 +54,9 @@ _DOCUMENT_WORDS = re.compile(
 
 
 # A request about what is INSIDE a document ("assign Aarav 96 marks in the excel file", "make an
-# Excel sheet with 5 rows", "change the title of the PDF") belongs to the document agent. Seen on
-# the laptop: the router said files, and the file agent answered "I cannot open or modify Excel
-# files" instead of passing it on. File operations on the document itself (move, rename, copy,
-# trash it, folders) stay with the file agent.
+# Excel sheet with 5 rows", "change the title of the PDF") belongs to the document agent, even
+# when it starts with "open" (seen on the laptop). Operations on the file as a whole (move,
+# rename, copy, trash it, folders) are file management, which the assistant doesn't do.
 _DOC_NOUN = re.compile(
     r"\b(pdf|docx|word\s+(?:file|document|doc)|excel(?:\s+(?:file|sheet))?|xlsx|spreadsheet|sheet|"
     r"markdown|text\s+file|document|report)\b|\.(?:pdf|docx|xlsx|md|txt)\b", re.I)
@@ -70,8 +69,9 @@ _FILE_OPS = re.compile(
 _DELETE = re.compile(r"\b(delete|remove|trash)\b", re.I)
 _DELETE_INSIDE = re.compile(
     r"\b(?:from|in)\s+(?:the\s+|my\s+|this\s+|that\s+)?(?:\w+\s+)?"
-    r"(?:pdf|excel|sheet|spreadsheet|document|report|docx|word)\b|\b(?:rows?|columns?|entr(?:y|ies)|"
-    r"sections?|paragraphs?|lines?)\b", re.I)
+    r"(?:pdf|excel|sheet|spreadsheet|document|report|docx|word)\b|"
+    r"\b(?:from|in)\s+(?:the\s+|my\s+)?[\w\-]+\.(?:pdf|docx|xlsx|md|txt|csv)\b|"  # "from marks.xlsx"
+    r"\b(?:rows?|columns?|entr(?:y|ies)|sections?|paragraphs?|lines?)\b", re.I)
 
 
 def is_document_content_request(text: str) -> bool:
@@ -83,15 +83,52 @@ def is_document_content_request(text: str) -> bool:
     return bool(_CONTENT_WORDS.search(text))
 
 
+# File and folder management is not part of the assistant (documents-only, Dec 2026). A request
+# that STARTS with a file-management verb gets a fixed reply from code, so the model can never
+# claim it moved or opened something. Questions ("how do I move files?") don't start with the
+# verb, and requests about a document's contents or that ask for research or a new document
+# go to the router as before.
+_POLITE = r"(?:(?:please|pls|kindly|can\s+you|could\s+you|would\s+you|will\s+you|i\s+want\s+you\s+to|" \
+          r"i\s+need\s+you\s+to|go\s+ahead\s+and|just)\s+)*"
+_FILE_REQUEST = re.compile(
+    r"^\s*" + _POLITE +
+    r"(?:move|rename|copy|delete|remove|trash|organi[sz]e|tidy\s+up|clean\s+up|unzip|zip|launch|"
+    r"open(?![\s-]+source\b)|"
+    r"(?:create|make|add)\s+(?:(?:a|an|the|another|new|one\s+more)\s+)*(?:sub)?(?:folder|directory)\b|"
+    r"(?:list|show)\s+(?:me\s+)?(?:all\s+)?(?:the\s+|my\s+)*(?:files|folders|everything\s+in)\b|"
+    r"find\s+(?:all\s+)?(?:the\s+|my\s+)*duplicates?\b|find\s+duplicate\b)", re.I)
+_ASKS_RESEARCH = re.compile(
+    r"\b(research|search|look\s+up|find\s+out|latest|news|weather)\b", re.I)
+_ASKS_DOCUMENT = re.compile(
+    r"\b(make|create|write|generate|put|save|turn|convert|prepare)\b.*" + _DOCUMENT_WORDS.pattern, re.I)
+
+
+def is_file_management(text: str) -> bool:
+    """True for a request to manage files or folders: move, rename, copy, delete, open,
+    organize, list, find duplicates, create a folder. The assistant doesn't do these."""
+    if not _FILE_REQUEST.search(text) or is_document_content_request(text):
+        return False
+    if _ASKS_RESEARCH.search(text):
+        return False  # "create a folder ML and research X and save the pdf in it"
+    folderless = re.sub(r"\b(?:folder|directory)\b", "", text, flags=re.I)
+    return not _ASKS_DOCUMENT.search(folderless)
+
+
+def file_management_reply(documents_dir: str | None = None) -> str:
+    """The fixed answer to a file-management request (plain text: it may be spoken)."""
+    where = documents_dir or "my documents folder"
+    return ("I don't manage files or folders: I can't move, rename, copy, delete, open or organize "
+            "them. I search the web and make PDF, Word, Excel, Markdown and text documents. They are "
+            f"saved in {where}, in the folders pdfs, docs, spreadsheets, mds and texts. I can also "
+            "read a document for you (for example: summarise report.pdf), or change one I made.")
+
+
 def upgrade_route(decision: dict, state: AssistantState) -> dict:
-    """Code corrections of the router model's choice for the last user message:
-    research + a document format -> multi_step; files + a document's contents -> document."""
+    """Code correction of the router model's choice for the last user message:
+    research + a document format -> multi_step."""
     last = next((m for m in reversed(state.get("messages", [])) if isinstance(m, HumanMessage)), None)
     text = str(last.content) if last is not None else ""
     if decision.get("intent") == "research" and _DOCUMENT_WORDS.search(text):
         reason = f"{decision.get('route_reason', '')} (code: it also asks for a document, so multi_step)"
         return {**decision, "intent": "multi_step", "route_reason": reason.strip()}
-    if decision.get("intent") == "files" and is_document_content_request(text):
-        reason = f"{decision.get('route_reason', '')} (code: it is about a document's contents, so document)"
-        return {**decision, "intent": "document", "route_reason": reason.strip()}
     return decision

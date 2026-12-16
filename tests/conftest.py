@@ -15,7 +15,6 @@ class KeywordRouter:
     """Deterministic stand-in for the LLM router. Records what it was shown."""
 
     KEYWORDS = {
-        "files": ("folder", "move", "organize", "rename"),
         "research": ("latest", "news", "search"),
         "document": ("pdf", "docx", "markdown"),
     }

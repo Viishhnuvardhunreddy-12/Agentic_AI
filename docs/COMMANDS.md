@@ -1,6 +1,8 @@
 # Command Reference: Local AI Personal Assistant
 
 Every command used to run, check and maintain the assistant, with a short explanation.
+The assistant does web research, documents (PDF, Word, Excel, Markdown, text) and voice. It
+does not move, rename, delete, open or organize files and folders (since 16 Dec 2026).
 Run them in a terminal on the laptop. Unless a section says otherwise, start in the project
 folder with the virtual environment active (section 1).
 
@@ -58,7 +60,7 @@ folder with the virtual environment active (section 1).
 | `python -m app.main --voice` | Starts with voice on: press Enter on an empty line to speak. |
 | `python -m app.main --thread work --debug --voice` | Options can be combined. |
 | `Ctrl+C` (at the `you>` prompt) | Leaves the chat. The conversation is saved. |
-| `python -m app.web` | Starts the web page instead of the terminal chat (Stage 8). It prints a link like `http://127.0.0.1:8765/?token=...`; open it in your browser on this laptop. The page has chat, Approve/Decline buttons for file changes, your earlier conversations and an Activity tab (file actions and the app log). While research or a document is worked on, grey lines show each step, and Stop also ends it between steps. `Ctrl+C` in the terminal stops the server. |
+| `python -m app.web` | Starts the web page instead of the terminal chat (Stage 8). It prints a link like `http://127.0.0.1:8765/?token=...`; open it in your browser on this laptop. The page has chat, Approve/Decline buttons for document changes, your earlier conversations and an Activity tab (recent actions, the app log, the documents folders). While research or a document is worked on, grey lines show each step, and Stop also ends it between steps. `Ctrl+C` in the terminal stops the server. |
 | `python -m app.web --open` | Same, and opens the link in your browser for you. |
 | `python -m app.web --port 8800` | Uses another port if 8765 is taken. |
 
@@ -71,14 +73,14 @@ Type these at the `you>` prompt.
 | `/help` | Lists these commands. |
 | `/new` | Starts a new conversation without leaving the app. |
 | `/threads` | Lists saved conversations; the current one is marked with `*`. |
-| `/folders` | Shows the folders the assistant may use and where new documents are saved. |
-| `/audit` | Shows the last 10 file, document and research operations. |
+| `/folders` | Shows where new documents are saved (pdfs, docs, spreadsheets, mds, texts) and the folders it may read documents from. |
+| `/audit` | Shows the last 10 document and research events. |
 | `/voice` | Turns voice on: Enter on an empty line starts recording; it stops by itself when you pause for a second (Enter also stops it). |
 | `/handsfree` | After each answer it listens again by itself, no Enter needed. Press Enter to type instead. It pauses after 30 seconds without speech, or with Ctrl+C. `/handsfree off` turns it off. Approvals are still typed. |
 | `/voice off` | Back to typing only. |
 | `/lang` | Shows the speech language. `/lang auto` detects it; `/lang en`, `/lang te`, `/lang hi` fix it. |
 | `/quit` | Leaves the chat (same as `/exit`). The conversation is saved. |
-| `y` / `n` | Answer to an approval question (move, rename, trash, or replacing a document). Only `y` or `n` count. |
+| `y` / `n` | Answer to an approval question (changing a document the assistant made). Only `y` or `n` count. |
 | `Ctrl+C` (while it speaks) | Stops the spoken reply; the text stays on screen. |
 | `Ctrl+C` (while recording) | Cancels the recording; nothing is sent. |
 | `Ctrl+C` (while it is answering) | Stops that answer, and the model stops writing too (the graphics card is free again); the chat stays open (type `/quit` to leave). A chat answer appears, and is spoken, sentence by sentence while it is written. |
@@ -89,20 +91,18 @@ Type these at the `you>` prompt.
 | Example message | What happens |
 |---|---|
 | `What can you do?` | A normal chat answer from the local model. |
-| `List the files in Downloads` | The file agent reads the folder (no approval needed for reading). |
-| `Move all PDFs in Downloads to Documents/PDFs` | Shows a plan and asks `y`/`n` before moving anything. |
-| `Delete old.txt from Downloads` | Moves it to `~/assistant_workspace/.trash` (never deleted outright), after approval. |
-| `Summarize Downloads/report.pdf` | Reads the file and answers. Instructions hidden in the file are ignored. |
-| `Write a one-page trip plan as a Word document` | Creates a new DOCX in `generated_documents/`. |
-| `Make an Excel sheet with 50 rows of dummy names and cities` | Creates an XLSX (made-up data only when you ask for dummy data). |
-| `Put that into a PDF` | Saves the assistant's previous answer as a new PDF. |
+| `Summarize Downloads/report.pdf` / `Summarise report.pdf` | Reads the file and answers. A name without a folder is looked up in the documents folders, then in Downloads and Documents. Instructions hidden in the file are ignored. |
+| `Write a one-page trip plan as a Word document` | Creates a new DOCX in `generated_documents/docs/`. |
+| `Make an Excel sheet with 50 rows of dummy names and cities` | Creates an XLSX in `generated_documents/spreadsheets/` (made-up data only when you ask for dummy data). |
+| `Put that into a PDF` | Saves the assistant's previous answer as a new PDF in `generated_documents/pdfs/`. |
+| `Move report.pdf to Downloads` / `Open my Downloads folder` / `Organize Downloads` | One short fixed reply: "I don't manage files or folders...", with where the documents are. Nothing is touched. |
 | `What is the time right now?` / `What's the date today?` | Answered instantly from the laptop clock (also in Hindi and Telugu). |
 | `What time is it in Tokyo?` | Uses the time-zone database (offline, exact); unknown places are searched on the web. |
 | `What is the time in Africa?` / `in USA?` | One short sentence with the main time zones (up to 4) and the date. |
 | `What's the time and weather in Hyderabad?` | The time comes instantly from the laptop clock; then only the weather is searched on the web (also "हैदराबाद में समय और मौसम क्या है"). Without a city it asks for one. |
 | `What is the latest LTS release of Ubuntu?` | Searches the web and answers with numbered sources. |
 | `Find the latest Google AI model and put it in a PDF` | Researches, then saves the cited answer as a PDF (two replies). |
-| `Research Nipah virus, put it in a PDF and save it in /reports` | Same, then asks `y`/`n` to move the new PDF into `~/assistant_workspace/reports` (created if needed). |
+| `Research Nipah virus, put it in a PDF and save it in /reports` | Same; the PDF is saved in `generated_documents/pdfs/`, and the reply says it doesn't save into other folders. |
 | `Add this to the above created PDF` | Updates that PDF after you approve; the old version goes to the trash. |
 | `Change the title of that PDF to ...` | The model edits the document; you see the changes and approve. |
 | `Put this in a new PDF` | Always makes a new file, even if one exists. |
@@ -110,16 +110,10 @@ Type these at the `you>` prompt.
 | `Change Ravi's marks to 90 in marks.xlsx` / `Delete Sita from the spreadsheet` | Changes or deletes rows after you approve. Formulas, formatting and other sheets stay. |
 | `Add a column Grade to marks.xlsx` / `Rename the column Phone to Mobile` | Column changes, after you approve. |
 | `Add these rows to the spreadsheet` | Adds the rows of a table from the previous answer (no model call). |
-| `Add Anu to Downloads/marks.xlsx` | A spreadsheet the assistant didn't make is never changed: the edit is saved as `marks_edited.xlsx` in `generated_documents/`. |
-| `Open my Downloads folder` / `Open the reports folder` | Opens the folder in the file manager (allowed folders only). |
-| `Open that PDF` / `Open gd.pdf` | Opens the last saved document, or a file found by name, in its usual app. Scripts and programs are never opened. |
-| `Open Firefox` / `Open the calculator` | Starts an app from the fixed list (`ASSISTANT_OPEN_APPS`). |
-| `Open youtube.com` | Opens the website in your default browser. |
-| `Open the folder named downloads` / `Open downloadds folder` | Both open ~/Downloads; a spelling slip is corrected and the reply says "I took 'downloadds' to mean 'Downloads'". |
-| `Downloads` (right after an open that didn't work) | Opens that folder. |
+| `Add Anu to Downloads/marks.xlsx` | A spreadsheet the assistant didn't make is never changed: the edit is saved as `marks_edited.xlsx` in `generated_documents/spreadsheets/`. |
 | `Open the excel file and assign Aarav marks as 96` | Changes that cell in the last spreadsheet, after you approve (a misspelt name like "arav" is matched to the closest row). |
 | `You haven't entered marks, please fill them in between 50 and 100` | Fills the empty Marks column with made-up values, after you approve. |
-| `Move a.pdf to Documnets/reprots` | Misspelt folder names are corrected to existing folders (Documents/reports); the approval says which names were corrected, so a wrong guess can be declined. |
+| `What is in studnet_marks.xlsx?` | A misspelt document name is matched to the one clearly closest document; the reply says "I took 'studnet_marks.xlsx' to mean 'student_marks.xlsx'". |
 
 ## 6. Web search (SearXNG in Docker)
 
@@ -177,20 +171,22 @@ Conversations are saved in `data/checkpoints.sqlite` on the laptop only.
 | `tail -f logs/assistant.log` | Follows the log live while you chat in another terminal (`Ctrl+C` to stop). |
 | `grep -i error logs/assistant.log \| tail -n 20` | Only the recent errors. |
 | `grep "model call" logs/assistant.log \| tail -n 10` | The last 10 model calls: load time, prompt and answer length in tokens, tokens per second, and `stopped: length` when an answer hit its length cap. Use it when an answer is slow. |
-| `tail -n 20 logs/audit.jsonl` | The audit log: every file, document, research and voice operation, one per line. |
+| `tail -n 20 logs/audit.jsonl` | The audit log: every document, research and voice operation, one per line. |
 | `tail -n 5 logs/audit.jsonl \| python -m json.tool --json-lines` | The same, pretty-printed and easier to read. |
 | `grep '"event": "approved"' logs/audit.jsonl \| tail -n 10` | Only the operations you approved (`rejected`, `denied`, `doc_replaced`, `research_search` work the same way). |
 | `grep injection_removed logs/audit.jsonl` | Times when text aimed at an AI was removed from a file or web page. |
-| `grep '"event": "open"' logs/audit.jsonl \| tail -n 10` | The last things the assistant opened (or refused to open, with the reason). |
+| `grep doc_written logs/audit.jsonl \| tail -n 10` | The last documents the assistant wrote, with their folder. |
 
 ## 10. Files the assistant made, and the trash
 
 | Command | What it does |
 |---|---|
-| `ls -lt ~/assistant_workspace/generated_documents/` | Lists the documents the assistant created, newest first. |
-| `xdg-open ~/assistant_workspace/generated_documents/` | Opens that folder in the file manager. |
-| `xdg-open ~/assistant_workspace/generated_documents/"<name>.pdf"` | Opens one document. |
-| `ls -lt ~/assistant_workspace/.trash/` | Lists "deleted" files and replaced document versions (names start with the date and time). |
+| `ls ~/assistant_workspace/generated_documents/` | Shows the type folders: `pdfs`, `docs`, `spreadsheets`, `mds`, `texts`. |
+| `ls -lt ~/assistant_workspace/generated_documents/pdfs/` | Lists the PDFs the assistant created, newest first (same for the other folders). |
+| `xdg-open ~/assistant_workspace/generated_documents/` | Opens the documents folder in the file manager (you open files yourself; the assistant doesn't). |
+| `xdg-open ~/assistant_workspace/generated_documents/pdfs/"<name>.pdf"` | Opens one document. |
+| `python -m app.sort_documents` | One-time: moves documents made before 16 Dec 2026 (loose in `generated_documents/`) into their type folders. It lists them first and asks `y`/`n`; nothing is overwritten. |
+| `ls -lt ~/assistant_workspace/.trash/` | Lists replaced document versions (names start with the date and time). |
 | `mv ~/assistant_workspace/.trash/<file> ~/Downloads/` | Restores a file from the trash by hand. |
 
 ## 11. Tests and evaluations
@@ -201,8 +197,7 @@ Unit tests use fake models: no Ollama or internet needed. Evaluations use the re
 |---|---|
 | `pytest -q` | Runs all unit tests; the last line shows how many passed. |
 | `pytest -q tests/test_voice.py` | Runs one test file only. |
-| `python -m benchmarks.router_eval` | Checks that the router sends 23 sample messages to the right agent. |
-| `python -m benchmarks.file_agent_eval` | Checks the file agent picks the right tools with sensible arguments. |
+| `python -m benchmarks.router_eval` | Checks that the router sends 19 sample messages to the right agent (chat, research, document, multi_step), and that code gives file requests the fixed reply. |
 | `python -m benchmarks.document_agent_eval` | Checks document reading and writing, incl. hidden-instruction files. |
 | `python -m benchmarks.doc_parse_probe` | Shows the raw JSON the model writes for document requests (diagnosis). |
 | `python -m benchmarks.research_eval` | Checks research on fixed pages (with planted attacks) and live questions. |
@@ -235,7 +230,7 @@ Settings live in `~/Agentic_AI/.env` (private, never committed). `.env.example` 
 | Command | What it does |
 |---|---|
 | `cp .env.example .env` | Creates your settings file from the example (only if you don't have one yet). |
-| `nano .env` | Edits settings, e.g. `ASSISTANT_MODEL`, `ASSISTANT_EXTRA_ROOTS`, voice names, `ASSISTANT_OPEN_APPS` (the apps "open ..." may start; never a shell). Save: `Ctrl+O`, Enter; exit: `Ctrl+X`. |
+| `nano .env` | Edits settings, e.g. `ASSISTANT_MODEL`, `ASSISTANT_EXTRA_ROOTS` (folders it may read documents from; `[]` = only its own folder), voice names. Old settings such as `ASSISTANT_OPEN_APPS` are ignored and can be deleted. Save: `Ctrl+O`, Enter; exit: `Ctrl+X`. |
 | `grep ASSISTANT_ .env` | Shows the settings you have changed. |
 | `python -c "from app.config import get_settings; print(get_settings().model_dump())"` | Prints every setting as the app sees it (useful to check a change took effect). |
 
@@ -251,11 +246,11 @@ Settings live in `~/Agentic_AI/.env` (private, never committed). `.env.example` 
 | "The audio library is missing" | `dpkg -l libportaudio2` | `sudo apt install libportaudio2` |
 | "Model isn't downloaded yet" (voice) | `ls data/voice_models/` | `python -m app.voice.download` |
 | "I didn't hear anything" | `python -m benchmarks.voice_check` | Check the peak level; raise the mic volume in Settings, Sound. |
-| A file seems gone | `ls -lt ~/assistant_workspace/.trash/` | Move it back with `mv`. |
+| An older version of a document | `ls -lt ~/assistant_workspace/.trash/` | Move it back with `mv`. |
+| "I can't find report.pdf" | `ls ~/assistant_workspace/generated_documents/*/` | Check the name, or give the folder: `Downloads/report.pdf`. |
 | Something else failed | `tail -n 50 logs/assistant.log` | Send the error lines to Claude. |
 | "I can't write .../logs/assistant.log" | `ls -l data logs` | `sudo chown -R "$USER:$USER" data logs` |
-| "Firefox isn't installed" (open) | `which firefox` | Install the app, or change its program name in `ASSISTANT_OPEN_APPS` in `.env`. |
-| "There is no desktop here to open windows on" | `echo $DISPLAY $WAYLAND_DISPLAY` | Start the assistant from a terminal on the desktop (not over SSH or in Docker). |
+| "I don't manage files or folders" | (none) | Expected since 16 Dec 2026: move, rename, open or delete files yourself in the file manager. |
 | "changed after I made the plan" (spreadsheet) | (none) | The file was edited while the approval waited; ask again. |
 | "I took 'x' to mean 'y'" but y is wrong | (none) | Decline the approval and write the name exactly; two equally close names are never guessed, the assistant asks instead. |
 
@@ -264,7 +259,7 @@ Settings live in `~/Agentic_AI/.env` (private, never committed). `.env.example` 
 Optional: instead of `python -m app.web` you can run the web page in Docker, together with SearXNG. Ollama stays
 on the laptop (it needs the GPU). Voice stays in the terminal chat (`python -m app.main --voice`), because the
 container has no microphone or speakers. The container runs as your own user, sees only `assistant_workspace`,
-`Downloads` and `Documents` from your home folder, and its own files are read-only.
+`Downloads` and `Documents` from your home folder (the last two read-only), and its own files are read-only.
 
 | Command | What it does |
 |---|---|

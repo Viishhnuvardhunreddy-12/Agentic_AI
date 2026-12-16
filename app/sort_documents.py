@@ -88,7 +88,8 @@ def main(argv: list[str] | None = None, ask: Callable[[str], str] = input) -> in
         print(f"  {src.name}  ->  {dst.relative_to(output_dir).as_posix()}")
     while True:
         try:
-            answer = ask(f"Move these {len(plan)} documents? Type y or n: ").strip().lower()
+            what = "this document" if len(plan) == 1 else f"these {len(plan)} documents"
+            answer = ask(f"Move {what}? Type y or n: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             answer = "n"
         if answer in ("y", "yes", "n", "no"):

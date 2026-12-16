@@ -4,8 +4,12 @@ This document explains **exactly what happens inside the application**: which co
 what, where each message travels, what is stored where, and what happens when something fails.
 
 - **Part A** describes what is **built and running today** (Stages 3–9, plus the December 2026
-  additions: time and weather together, progress notes, spreadsheet edits and the "open" tool).
-  Everything in Part A matches the code in `app/`.
+  additions: time and weather together, progress notes, spreadsheet edits). Everything in Part A
+  matches the code in `app/`.
+- **Since 16 December 2026 the assistant is documents-only:** web research, documents (PDF,
+  Word, Excel, Markdown, text, each saved in its type folder) and voice. It no longer manages
+  files or folders: the file agent and the "open" tool were removed, and code answers such
+  requests with a fixed reply. See [A27](#a27-documents-only).
 - **Part B** was the plan written before Stages 6–9. Those are now built and described in Part A;
   only Stage 10 (the OpenShell/NemoClaw sandbox evaluation) is still ahead. It is marked 🔮.
 
@@ -34,7 +38,7 @@ what, where each message travels, what is stored where, and what happens when so
   - [A12. Configuration: where every setting comes from](#a12-configuration)
   - [A13. File-by-file reference](#a13-file-by-file-reference)
   - [A14. Tests: what is verified and how](#a14-tests)
-  - [A15. File agent (Stage 4): tools, permissions, approval, audit](#a15-file-agent)
+  - [A15. File agent (Stage 4, removed 16 Dec 2026): what is kept (path rules, audit log)](#a15-file-agent)
   - [A16. Document agent (Stage 5): read and write PDF, DOCX, MD, TXT, XLSX](#a16-document-agent)
   - [A17. Research agent (Stage 6): SearXNG, safe page fetching, citations](#a17-research-agent)
   - [A18. Multi-step agent (Stage 6): research, then save as a document](#a18-multi-step-agent)
@@ -44,11 +48,12 @@ what, where each message travels, what is stored where, and what happens when so
   - [A22. Time and weather together](#a22-time-and-weather-together)
   - [A23. Progress notes and replies shown step by step](#a23-progress-notes)
   - [A24. Spreadsheet (Excel) edits](#a24-spreadsheet-edits)
-  - [A25. Opening folders, files, websites and apps](#a25-opening-things)
+  - [A25. Opening things (removed 16 Dec 2026)](#a25-opening-things)
   - [A26. Robustness: spelling slips and code route fixes](#a26-robustness)
+  - [A27. Documents-only: type folders and the fixed reply for file requests](#a27-documents-only)
 - **Part B: What is planned (🔮 Stages 6–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
-  - [B2. File agent flow with approval (now built, see A15)](#b2-file-agent-flow-with-approval)
+  - [B2. File agent flow with approval (built in Stage 4, removed 16 Dec 2026)](#b2-file-agent-flow-with-approval)
   - [B3. Research flow and prompt-injection defence](#b3-research-flow)
   - [B4. Document flow (now built, see A16)](#b4-document-flow)
   - [B5. Multi-step flow](#b5-multi-step-flow)
@@ -98,7 +103,7 @@ flowchart TB
 |---|---|---|---|
 | CLI | Python app | Reads your typing, shows replies, handles `/commands` | `app/main.py` |
 | LangGraph graph | Python app | Decides what to do with each message and runs the steps | `app/graph/*` |
-| Router (supervisor) | Python app → Ollama | Classifies each message into 1 of 5 intents | `app/graph/routing.py`, `nodes.py` |
+| Router (supervisor) | Python app → Ollama | Classifies each message into 1 of 4 intents (code answers time/date and file requests first) | `app/graph/routing.py`, `nodes.py` |
 | Chat node | Python app → Ollama | Writes the actual answer for normal conversation | `app/graph/nodes.py` |
 | Checkpointer | Python app | Saves the conversation state to SQLite after every step | `app/memory/checkpointer.py` |
 | Ollama | Separate system service | Runs the language model on your GPU and CPU | `/usr/local/bin/ollama`, models in `/usr/share/ollama/.ollama` |
@@ -142,7 +147,7 @@ copy in memory. No extra VRAM is used.
 
 ## A3. One message, end to end
 
-This is the full journey of a single message, for example *"Organize my Downloads folder"* or *"Hi!"*.
+This is the full journey of a single message, for example *"Write a note on solar panels as a PDF"* or *"Hi!"*.
 
 ```mermaid
 sequenceDiagram
@@ -170,33 +175,34 @@ sequenceDiagram
     CP->>DB: INSERT checkpoints + writes
 
     G->>SUP: run supervisor(state)
+    Note over SUP: code first: a time/date question goes to the clock,<br/>a file-management request gets the fixed reply (A27)
     SUP->>SUP: keep only Human/AI messages, last 4
     SUP->>R: [System: ROUTER_PROMPT, Human: "User: … / Assistant: …"]
     R->>O: POST /api/chat {format: RouteDecision JSON schema, think:false, temp 0}
-    O-->>R: {"reason":"…","intent":"files"}
+    O-->>R: {"intent":"document","reason":"…"}
     R-->>SUP: RouteDecision(reason, intent)
-    SUP-->>G: {"intent":"files","route_reason":"…"}
+    SUP-->>G: {"intent":"document","route_reason":"…"}
     G->>CP: save checkpoint (step 1)
     CP->>DB: INSERT
 
-    G->>G: route_after_supervisor(state) → "files"
+    G->>G: route_after_supervisor(state) → "document"
     G->>N: run the chosen node
     alt intent == chat
         N->>C: [System: CHAT_SYSTEM_PROMPT, last 20 messages]
         C->>O: POST /api/chat {think:false, temp 0.2, num_ctx 8192}
         O-->>C: answer text
         C-->>N: AIMessage(answer)
-    else files
-        N->>N: file agent: plan, approval pause, execute (see A15)
-    else research / document / multi_step
-        N->>N: fixed placeholder AIMessage ("not built yet")
+    else document
+        N->>N: document agent: parse, write, save in pdfs/ (see A16)
+    else research / multi_step
+        N->>N: research agent, or research then document (A17, A18)
     end
     N-->>G: {"messages":[AIMessage]}
     G->>G: add_messages: append AIMessage
     G->>CP: save checkpoint (step 2)
     CP->>DB: INSERT
     G-->>CLI: final state {messages, intent, route_reason}
-    CLI->>You: "[route: files | …]" (if --debug)<br/>"assistant> …"
+    CLI->>You: "[route: document | …]" (if --debug)<br/>"assistant> …"
 ```
 
 **Per message, the cost is:**
@@ -205,7 +211,7 @@ sequenceDiagram
 |---|---|---|
 | Router | 1 (JSON) | about 1 s (benchmark: 1.0 s, about 29 tokens) |
 | Chat node | 1 (free text) | 1–5 s, depending on answer length (about 35 tokens/s) |
-| Stub nodes | 0 | instant |
+| Code-only nodes (clock, fixed reply) | 0 | instant |
 | SQLite saves | 4 checkpoints | a few milliseconds |
 
 ---
@@ -220,41 +226,31 @@ state.
 stateDiagram-v2
     [*] --> supervisor: START
     supervisor --> clock: code - time/date question
-    supervisor --> open: code - "open ..."
+    supervisor --> unsupported: code - file/folder management
     supervisor --> chat: intent = chat
-    supervisor --> file_plan: intent = files
     supervisor --> research: intent = research
     supervisor --> document: intent = document
     supervisor --> multi_step: intent = multi_step
     clock --> research: "...and the weather" (followup)
     clock --> [*]: END
-    open --> [*]: END
+    unsupported --> [*]: END
     chat --> [*]: END
-    file_plan --> file_approval: changes need approval
-    file_plan --> file_execute: safe changes in workspace
-    file_plan --> document: not a file task (handoff)
-    file_plan --> [*]: read-only answer or nothing to do
-    file_approval --> file_execute: you approved
-    file_approval --> [*]: you rejected
-    file_execute --> [*]: END
     research --> [*]: END
     document --> doc_approval: update of an existing document
-    document --> file_approval: "save it in /reports" (move)
     document --> [*]: END
     multi_step --> doc_approval: research added to a document
-    multi_step --> file_approval: new document moved to a folder
     multi_step --> [*]: END
     doc_approval --> doc_execute: you approved
     doc_approval --> [*]: you rejected
     doc_execute --> [*]: END
 
     note right of supervisor
-        Code first: clock and open requests
-        never reach the model. Otherwise
-        1 LLM call, JSON only, no tools.
-        Error or unknown intent → chat
+        Code first: clock questions and
+        file requests never reach the model.
+        Otherwise 1 LLM call, JSON only,
+        no tools. Error or unknown intent → chat
     end note
-    note right of file_approval
+    note right of doc_approval
         interrupt(): graph pauses, state saved.
         No model call, so resuming
         can never change the plan.
@@ -265,13 +261,10 @@ stateDiagram-v2
 |---|---|---|---|---|
 | `supervisor` | `workflow.py` (code checks) + `nodes.py → build_nodes()` | `messages` (last 4 Human/AI) | `intent`, `route_reason`, `followup` | only when code didn't decide |
 | `clock` | `agents/clock_agent.py` | last user message | `messages` (+1 answer from the laptop clock) | no |
-| `open` | `agents/open_agent.py` | last user message, last "Saved ..." reply | `messages` (+1 "Opened ...") | no |
+| `unsupported` | `workflow.py` | nothing | `messages` (+1 fixed "I don't manage files or folders" reply) | no |
 | `chat` | `nodes.py` | `messages` (last 20) | `messages` (+1 AIMessage) | yes (chat model) |
-| `file_plan` | `agents/file_agent.py` | `messages` (last 4) | `file_plan` and/or `messages` | yes (tool loop, 1–4 calls) |
-| `file_approval` | `agents/file_agent.py` | `file_plan` | `file_approved` (+ message if rejected) | no (waits for you) |
-| `file_execute` | `agents/file_agent.py` | `file_plan` | `messages` (+ result), clears `file_plan` | no |
 | `research` | `agents/research_agent.py` | `messages` (last 4), or `followup` | `messages` (+1 answer with sources), clears `followup` | yes (2 calls) |
-| `document` | `agents/document_agent.py` | `messages` (last 6) | `messages` (+1) or `doc_plan`, clears `handoff` | yes (1–2 calls, more for big tables) |
+| `document` | `agents/document_agent.py` | `messages` (last 6) | `messages` (+1) or `doc_plan` | yes (1–2 calls, more for big tables) |
 | `doc_approval` | `agents/document_agent.py` | `doc_plan` | `doc_approved` (+ message if rejected) | no (waits for you) |
 | `doc_execute` | `agents/document_agent.py` | `doc_plan` | `messages` (+ result), clears `doc_plan` | no |
 | `multi_step` | `agents/multi_step_agent.py` | `messages` | `messages` (+1 or +2) | yes (parse, then research and document calls) |
@@ -292,11 +285,8 @@ Defined in `app/graph/state.py`:
 ```python
 class AssistantState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]  # whole conversation
-    intent: Intent            # chat, files, research, document, multi_step (+ clock, open by code)
+    intent: str               # chat, research, document, multi_step (+ clock, unsupported by code)
     route_reason: str
-    file_plan: dict | None    # Stage 4: pending plan of file operations
-    file_approved: bool       # Stage 4: your answer at the approval pause
-    handoff: str | None       # Stage 5: the file agent passed the request to the document agent
     doc_plan: dict | None     # Stage 5/6: pending update of an existing document (or spreadsheet)
     doc_approved: bool
     followup: str | None      # Dec 2026: what research answers after the clock ("weather in X")
@@ -309,7 +299,6 @@ class AssistantState(TypedDict, total=False):
 | `messages` | `add_messages` → **append** | A node returns `{"messages":[new]}` and it is added to the end. History is never overwritten. |
 | `intent` | default → **replace** | Every turn, the supervisor overwrites the previous turn's intent |
 | `route_reason` | default → **replace** | Same as `intent` |
-| `file_plan`, `file_approved` | default → **replace** | Set by the file agent; cleared after execution or rejection |
 | `doc_plan`, `doc_approved` | default → **replace** | Set by the document agent for an update; cleared after execution or rejection |
 | `followup` | default → **replace** | Set by the supervisor every turn (usually to nothing), so a weather question never carries over to the next turn |
 
@@ -320,11 +309,11 @@ class AssistantState(TypedDict, total=False):
   "messages": [
     {"type": "human", "content": "Hi, my name is Vishnu"},
     {"type": "ai",    "content": "Nice to meet you, Vishnu! How can I help?"},
-    {"type": "human", "content": "Organize my Downloads folder"},
-    {"type": "ai",    "content": "📁 File management isn't built yet (Stage 4)…"}
+    {"type": "human", "content": "Write a note on solar panels as a PDF"},
+    {"type": "ai",    "content": "Saved ~/assistant_workspace/generated_documents/pdfs/solar_panels.pdf (PDF, 42.5 KB)."}
   ],
-  "intent": "files",
-  "route_reason": "The user wants to organize files in a folder."
+  "intent": "document",
+  "route_reason": "The user wants a new PDF document."
 }
 ```
 
@@ -333,7 +322,7 @@ class AssistantState(TypedDict, total=False):
 | Class (`langchain_core.messages`) | Who creates it | Saved in state? |
 |---|---|---|
 | `HumanMessage` | CLI, from your typing | ✅ |
-| `AIMessage` | chat node or stub nodes | ✅ |
+| `AIMessage` | chat node, agents, code-only nodes | ✅ |
 | `SystemMessage` | built fresh inside nodes for each LLM call | ❌ never saved, only sent to Ollama |
 
 ---
@@ -360,7 +349,7 @@ flowchart TD
 | Design choice | Reason |
 |---|---|
 | The router has **no tools** | It only classifies. Small models are most reliable with a single, narrow job. |
-| A **JSON schema** is sent to Ollama | Ollama constrains generation to the schema, so `intent` can only be one of the 5 allowed values |
+| A **JSON schema** is sent to Ollama | Ollama constrains generation to the schema, so `intent` can only be one of the 4 allowed values |
 | `reason` comes **before** `intent` | The model writes a short justification first, then commits. This scored 5/5, versus 2/5 without it. |
 | Only the **last 4 messages** | Enough context for follow-ups ("now put that in a PDF") while keeping the call fast |
 | Formatted as **one text block** | The model reads it as a transcript to classify, not as a conversation to continue |
@@ -368,15 +357,17 @@ flowchart TD
 | **Placeholder replies are dropped** from the context | "I understood this as a file task" pushed the router to repeat `files` |
 | Context is used **only for references back** | "put that in a PDF" uses the earlier messages; a new or misspelled question is judged on its own |
 
-**The 5 intents** (from `ROUTER_PROMPT`):
+**The 4 intents** (from `ROUTER_PROMPT`; the `files` intent was removed on 16 Dec 2026):
 
 | Intent | Meaning | Example |
 |---|---|---|
-| `chat` | Small talk or general knowledge. No tools. | "Tell me a joke" |
-| `files` | Act on existing files and folders on this computer, or create empty folders. No web involved. | "Organize my Downloads" |
+| `chat` | Small talk, general knowledge, anything else. No tools. | "Tell me a joke" |
 | `research` | Needs current information from the web | "Latest NVIDIA news" |
-| `document` | Create, read or summarize PDF/DOCX/MD/TXT/XLSX from content you provided | "Make a DOCX of this text" |
-| `multi_step` | Two or more of the above, in sequence | "Research laptops and write a PDF" |
+| `document` | Create, read, summarize or change PDF/DOCX/MD/TXT/XLSX | "Make a DOCX of this text" |
+| `multi_step` | The web AND a document, in sequence | "Research laptops and write a PDF" |
+
+File and folder requests ("Organize my Downloads") never reach the router: code answers them
+with a fixed reply (A27).
 
 ---
 
@@ -417,13 +408,13 @@ laptop.** The real request bodies, captured during testing:
     "type": "object",
     "properties": {
       "reason": {"type": "string", "description": "One short sentence explaining the choice."},
-      "intent": {"enum": ["chat","files","research","document","multi_step"], "type": "string"}
+      "intent": {"enum": ["chat","research","document","multi_step"], "type": "string"}
     },
     "required": ["reason", "intent"]
   },
   "messages": [
-    {"role": "system", "content": "You route requests for a personal assistant. Pick exactly one intent: …"},
-    {"role": "user",   "content": "Earlier conversation (context only):\nUser: Hi, my name is Vishnu\nAssistant: Nice to meet you…\n\nLAST USER MESSAGE (classify this):\nOrganize my Downloads folder"}
+    {"role": "system", "content": "You route requests for a personal assistant that searches the web and makes documents. Pick exactly one intent: …"},
+    {"role": "user",   "content": "Earlier conversation (context only):\nUser: Hi, my name is Vishnu\nAssistant: Nice to meet you…\n\nLAST USER MESSAGE (classify this):\nWrite a note on solar panels as a PDF"}
   ]
 }
 ```
@@ -495,9 +486,9 @@ flowchart TB
 |---|---|---|---|---|
 | Conversation state | `data/checkpoints.sqlite` | `SqliteSaver` | After **every graph step** (4× per message) | SQLite; values serialized with msgpack |
 | App log | `logs/assistant.log` | Python `logging` | Each route decision, warnings, errors | Text lines |
-| File audit log | `logs/audit.jsonl` | `AuditLog` | Every file tool call, plan, decision and operation | JSON Lines |
-| Assistant workspace | `~/assistant_workspace/` | `FileTools` | When you ask it to create things | Normal files |
-| Trash | `~/assistant_workspace/.trash/` | `plan_trash` + executor | When you approve a "delete" | `<timestamp>_<name>` |
+| Audit log | `logs/audit.jsonl` | `AuditLog` | Every document, research, voice and approval event | JSON Lines |
+| New documents | `~/assistant_workspace/generated_documents/{pdfs,docs,spreadsheets,mds,texts}/` | `DocumentTools` | Each new document | Normal files |
+| Trash | `~/assistant_workspace/.trash/` | `replace_document` / `replace_sheet` | When you approve a change to a document (the old version) | `<timestamp>_<name>` |
 | Settings | `.env` | You | Manually | `KEY=value` |
 | Model weights | `/usr/share/ollama/.ollama/models` | `ollama pull` | Once per model | GGUF blobs |
 | Benchmark results | `benchmarks/results/` | benchmark scripts | When you run them | JSON |
@@ -565,8 +556,8 @@ flowchart TD
     end
 ```
 
-**Principle:** every failure falls back to the **least powerful** option. Today that's chat.
-Once real tools exist, a broken router can never accidentally trigger file operations.
+**Principle:** every failure falls back to the **least powerful** option: chat. A broken router
+can never change a file: replacing a document always waits for your approval.
 
 ---
 
@@ -577,8 +568,8 @@ Once real tools exist, a broken router can never accidentally trigger file opera
 | any text | `graph.invoke` | ✅ | Normal message flow (A3) |
 | `/new` | `main.py` | ❌ | New `thread_id`. The old conversation stays saved. |
 | `/threads` | `list_threads()` | ❌ | Lists saved conversations, with `*` on the current one |
-| `/folders` | `main.py` | ❌ | Shows which folders the assistant may access |
-| `/audit` | `AuditLog.tail()` | ❌ | Shows the last 10 file events |
+| `/folders` | `main.py` | ❌ | Shows where new documents go (the type folders) and the folders it reads |
+| `/audit` | `AuditLog.tail()` | ❌ | Shows the last 10 audit events |
 | `y` / `n` at an approval prompt | `ask_approval()` | ✅ resume | Resumes the paused graph with your decision. Only an explicit `y` or `n` counts: keys pressed or pasted before the prompt appears are discarded, and an empty Enter asks again. Ctrl+C or Ctrl+D = **No**. |
 | `/help` | `main.py` | ❌ | Shows the commands |
 | `/quit`, `/exit`, Ctrl+C, Ctrl+D | `main.py` | ❌ | Exits. Everything is already saved. |
@@ -609,10 +600,8 @@ Once real tools exist, a broken router can never accidentally trigger file opera
 | `ASSISTANT_ROUTER_CONTEXT_MESSAGES` | 4 | supervisor | How much history the router sees |
 | `ASSISTANT_LOG_LEVEL` | `INFO` | `main.py` | Log detail (`DEBUG` for more) |
 | `ASSISTANT_WORKSPACE_DIR` | `~/assistant_workspace` | `PathGuard` | The assistant's own folder; relative paths resolve here |
-| `ASSISTANT_EXTRA_ROOTS` | `["~/Downloads", "~/Documents"]` (JSON) | `PathGuard` | Other folders it may read and, with approval, change. Your whole home folder or `/` is refused. |
-| `ASSISTANT_MAX_PLAN_OPERATIONS` | 500 | `FileTools` | Refuse plans that would touch more items |
-| `ASSISTANT_MAX_LISTING_ENTRIES` | 200 | `FileTools` | Cap on items shown by list/search |
-| `ASSISTANT_MAX_HASH_BYTES` | 500 MB | `find_duplicates` | Larger files are skipped when comparing |
+| `ASSISTANT_EXTRA_ROOTS` | `["~/Downloads", "~/Documents"]` (JSON) | `PathGuard` | Other folders it may READ documents from (never changed). `[]` = only its own folder. Your whole home folder or `/` is refused. |
+| `ASSISTANT_DOCUMENTS_SUBDIR` | `generated_documents` | `DocumentTools` | The documents folder inside the workspace; its type folders (pdfs, docs, spreadsheets, mds, texts) are fixed |
 | `data_dir`, `logs_dir` | `./data`, `./logs` | storage | Where runtime files go |
 
 ---
@@ -627,29 +616,28 @@ Agentic_AI/
 │   ├── main.py                CLI: args, logging, startup checks, chat loop, /commands;
 │   │                          build_assistant() (also used by the web UI), run_graph(), run_turn()
 │   ├── web.py                 python -m app.web: starts the web UI on 127.0.0.1
+│   ├── sort_documents.py      python -m app.sort_documents: old documents into the type folders (y/n)
 │   ├── timing.py              "step X took Y s", model-call token counts
 │   ├── agents/
-│   │   ├── file_agent.py      tool schemas, FILE_AGENT_PROMPT, FileAgent (plan/approval/execute nodes)
 │   │   ├── document_agent.py  DocRequest/TableContent/SheetEdits, prompts, DocumentAgent (+ approval/execute)
 │   │   ├── research_agent.py  ResearchAgent: query, search, fetch, answer, date/number checks, sources
 │   │   ├── multi_step_agent.py research, then document (code picks the steps)
-│   │   ├── clock_agent.py     time/date by code; "time and weather" split
-│   │   └── open_agent.py      "open ..." by code
+│   │   └── clock_agent.py     time/date by code; "time and weather" split
 │   ├── tools/
-│   │   ├── file_tools.py      FileTools: read tools, planners, Plan/Operation, execute_plan()
-│   │   ├── document_tools.py  DocumentTools: capped readers, Markdown parser, PDF/DOCX/MD/TXT/XLSX writers
+│   │   ├── document_tools.py  DocumentTools: capped readers, Markdown parser, PDF/DOCX/MD/TXT/XLSX
+│   │   │                      writers, type folders, find_document()
 │   │   ├── sheet_edits.py     spreadsheet edit operations: read numbered rows, check, apply (openpyxl)
 │   │   ├── web_tools.py       SearxClient, SafeFetcher (public sites only, robots.txt, limits)
 │   │   ├── clock.py           time zones, clock questions, "time and weather" splitter
-│   │   ├── fuzzy.py           best_match(): the one clearly closest name for a spelling slip
-│   │   └── opener.py          Opener: allowed folders, viewable file types, listed apps, no shell
+│   │   └── fuzzy.py           best_match(): the one clearly closest name for a spelling slip
 │   ├── security/
 │   │   ├── permissions.py     PathGuard: allowed roots, symlink/../hidden checks
 │   │   ├── injection.py       clean_untrusted(): drops text aimed at an AI from files and pages
 │   │   └── audit.py           AuditLog: append-only logs/audit.jsonl
 │   ├── graph/
 │   │   ├── state.py           AssistantState, Intent, INTENTS
-│   │   ├── routing.py         ROUTER_PROMPT, RouteDecision schema, route_after_supervisor(), upgrade_route()
+│   │   ├── routing.py         ROUTER_PROMPT, RouteDecision, route_after_supervisor(), upgrade_route(),
+│   │   │                      is_file_management(), file_management_reply()
 │   │   ├── nodes.py           make_llm_router(), build_nodes(): supervisor, chat, stubs
 │   │   ├── live_reply.py      LiveReply (sentence by sentence), ReplyStream (pieces + progress notes)
 │   │   └── workflow.py        build_graph(): wires nodes + edges, compiles with checkpointer
@@ -661,10 +649,9 @@ Agentic_AI/
 │       └── checkpointer.py    sqlite_checkpointer() context manager; list_threads()
 ├── benchmarks/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
-│   ├── router_eval.py         Stage 3: real router on 23 prompts
-│   ├── file_agent_eval.py     Stage 4: real file-tool choices in a throwaway sandbox
+│   ├── router_eval.py         real router on 19 prompts + code check of the fixed reply
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     403 unit tests, fake models, no Ollama needed
+├── tests/                     383 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -683,13 +670,13 @@ flowchart LR
     main --> nodes_r["nodes.make_llm_router"]
     main --> wf["workflow.build_graph"]
     main --> ckpt["checkpointer.py"]
-    main --> fa["agents/file_agent.py"]
-    fa --> ft["tools/file_tools.py"]
     main --> da["agents/document_agent.py"]
+    main --> ra["agents/research_agent.py"]
     da --> dt["tools/document_tools.py"]
-    ft --> perm["security/permissions.py"]
-    ft --> aud["security/audit.py"]
-    wf --> fa
+    dt --> perm["security/permissions.py"]
+    dt --> aud["security/audit.py"]
+    wf --> da
+    wf --> ra
     wf --> nodes["nodes.build_nodes"]
     wf --> routing["routing.route_after_supervisor"]
     wf --> state["state.py"]
@@ -706,91 +693,21 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 
 | Test file | What it proves |
 |---|---|
-| `test_graph.py` | Each of the 5 intents reaches the right node; an unknown intent or a router crash falls back to chat; a chat-model crash gives a friendly message; messages build up within a thread; threads are kept separate; the router sees only the last N messages; chat history is trimmed; invalid intents are rejected by the schema; the router input sets the last message apart and drops placeholder replies |
+| `test_graph.py` | Each of the 4 intents reaches the right node; file requests get the fixed reply without the router, while questions and document-content requests still reach it; an old conversation paused on a file approval keeps working; an unknown intent or a router crash falls back to chat; a chat-model crash gives a friendly message; messages build up within a thread; threads are kept separate; the router sees only the last N messages; chat history is trimmed; invalid intents are rejected by the schema; the router input sets the last message apart and drops placeholder replies |
 | `test_memory.py` | A conversation **survives a restart** (new connection, same file); `list_threads()` returns the most recent first |
-| `test_config.py` | Defaults point only to localhost; environment variables override settings |
+| `test_config.py` | Defaults point only to localhost; environment variables override settings; settings from before Dec 2026 (`ASSISTANT_OPEN_APPS`, ...) are ignored |
 | `test_permissions.py` | `..` traversal, absolute paths outside roots, `/etc`, `~/.ssh`, hidden folders inside roots and **symlink escapes** are all blocked; home folder or `/` can't be a root; root names like "Downloads" map correctly |
-| `test_file_tools.py` | Case-insensitive search; duplicate detection; organize plan renames clashes and skips partial downloads; planning changes nothing; the executor **never overwrites**, even if a file appears after planning; roots can't be moved; a folder can't be moved into itself; rename rejects `../` names; trash is recoverable; the plan-size limit works |
-| `test_file_agent.py` | Inside the real graph: organize **pauses for approval** and executes only after yes; **resuming doesn't call the model again**; rejection changes nothing and is audited; safe workspace changes skip approval; denied paths and **unknown tools (e.g. a shell)** are refused; **look-then-act** in two rounds; the loop is bounded at 4 and doesn't run a repeated call twice; a folder-creation round doesn't stop the moves that follow; misroutes ask you to rephrase; **a pending approval survives an app restart** |
-| `test_document_tools.py` | Markdown parsing; every format is written and read back; model text can't inject PDF markup; **never overwrites** (second file gets " (1)"); `../../.ssh/...` names stay in `generated_documents/`; spreadsheet `=` cells stay text, numbers become numbers, leading zeros stay; PDF page and character caps; paths outside the allowed folders, missing, unsupported and corrupt files are refused with clear messages; reads and writes are audited |
-| `test_document_agent.py` | Inside the real graph: writes a Word file; an Excel template from column names; saves the previous answer as a PDF **without a new model call**; file text reaches the model **inside `<document>` tags with the untrusted-data prompt**; `/etc/passwd` is refused; converting a file leaves the original; not-a-document replies; model down gives a friendly message; **the file agent hands "Make an Excel sheet" to the document agent** and the flag is cleared |
+| `test_document_tools.py` | Markdown parsing; every format is written and read back; model text can't inject PDF markup; **never overwrites** (second file gets " (1)"); `../../.ssh/...` names stay in `generated_documents/texts/`; each type goes to its folder; old flat documents still count as the assistant's; Markdown sources of old and new documents don't collide; `find_document` (exact, one clear spelling match, "which one?"); spreadsheet `=` cells stay text, numbers become numbers, leading zeros stay; PDF page and character caps; paths outside the allowed folders, missing, unsupported and corrupt files are refused with clear messages; reads and writes are audited |
+| `test_document_agent.py` | Inside the real graph: writes a Word file; an Excel template from column names; saves the previous answer as a PDF **without a new model call**; file text reaches the model **inside `<document>` tags with the untrusted-data prompt**; `/etc/passwd` is refused; converting a file leaves the original; not-a-document replies; model down gives a friendly message; "save it in /reports" stays in pdfs/ with a note; a bare name is found in its type folder or in Downloads |
+| `test_sort_documents.py` | The sort plan maps each type and leaves other files; files and their Markdown sources move; nothing is overwritten; answering n moves nothing |
 
-Live checks against the real model: `python -m benchmarks.router_eval` (23 prompts, target ≥ 21; laptop: 22/23) and `python -m benchmarks.file_agent_eval` (12 file requests in a throwaway sandbox, target ≥ 11; laptop runs: 8/10, then 8/11, each leading to a loop fix, then 12/12) and `python -m benchmarks.document_agent_eval` (11 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
+Live checks against the real model: `python -m benchmarks.router_eval` (19 prompts with the four intents, target at most 2 misses, plus 5 file requests checked by code; the old five-intent version scored 22/23 on the laptop) and `python -m benchmarks.document_agent_eval` (11 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
 
 ## A15. File agent
 
-The file agent handles every message the router labels `files`. It follows the project's core
-safety rule: **the model proposes, code checks, you approve, code executes.**
-
-### Flow
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor You
-    participant P as file_plan node
-    participant M as model + 8 tool schemas
-    participant T as FileTools
-    participant G as PathGuard
-    participant A as file_approval node
-    participant E as file_execute node
-    participant L as audit.jsonl
-
-    loop at most 4 rounds, until a move/rename/organize/trash is planned or DONE
-        P->>M: FILE_AGENT_PROMPT + last 4 messages (+ earlier tool results)
-        M-->>P: tool call(s), e.g. search_files(Downloads, pdf), or DONE
-        Note over P,M: read results go back to the model as data,<br/>so it can look first and then act
-    end
-    M-->>P: e.g. move_path(Downloads/report.pdf, Reports)
-    P->>L: tool_call
-    P->>T: dispatch by name (unknown name → refused)
-    T->>G: resolve("Downloads") → ~/Downloads (checks below)
-    alt read-only tool (list, search, duplicates)
-        T-->>P: text result
-        P-->>You: answer (no approval needed)
-    else change tool
-        T-->>P: Plan (nothing changed on disk yet)
-        P->>L: plan_proposed
-        P->>A: state.file_plan = plan
-        A-->>You: APPROVAL NEEDED + full list of operations
-        Note over A: interrupt(): graph paused, state saved in SQLite.<br/>Closing the app here is fine, you're asked again at next start.
-        You->>A: y / n
-        A->>L: approved / rejected
-        A->>E: (if approved)
-        E->>G: re-check every path
-        E->>E: run operations, never overwrite
-        E->>L: executed / failed (one line per operation)
-        E-->>You: "Done: … 8 of 8 operation(s) completed."
-    end
-```
-
-### The 9 tools the model can choose from
-
-| Tool | Kind | What code does with it |
-|---|---|---|
-| `list_folder(path)` | read | Lists entries (hidden ones skipped), capped at 200 |
-| `search_files(folder, pattern)` | read | Searches subfolders; `pdf` → `*.pdf`, case-insensitive; never follows symlinks |
-| `find_duplicates(folder)` | read | Groups by size, then compares SHA-256 of the content |
-| `create_folders(base_path, subfolders, empty_files)` | plan | `mkdir` / create empty file (never over an existing one) |
-| `move_path(source, destination)` | plan | Moving into a folder keeps the name; clashes become `name (1).ext` |
-| `move_matching(folder, pattern, destination, recursive)` | plan | **Code** finds every matching file (e.g. all `*.pdf`) and plans one move each, so none are missed; files already in the destination are skipped |
-| `rename_path(path, new_name)` | plan | A plain name only (no `/`, `..`); refused if the name exists |
-| `organize_by_type(folder)` | plan | Loose files only, sorted into Images, PDFs, Documents, Spreadsheets, Presentations, Archives, Audio, Video, Code, Installers, Other; partial downloads skipped |
-| `trash_path(path)` | plan | Moves to `~/assistant_workspace/.trash/<timestamp>_<name>`; nothing is deleted |
-
-**Bulk moves are done by code.** "Move all PDFs in Downloads to Reports" is a single
-`move_matching` call: code finds every match, so a small model can't forget one. (In laptop
-testing, the model moved a.pdf one by one and missed b.pdf; that's why this tool exists.)
-
-**Look, then act.** For other cases the model can call a read tool first: its result goes back
-to the model, which then calls the change tools. Creating a folder doesn't end the loop, so "create Reports, then move" works
-too (duplicate folder creations are merged). The loop ends when a move, rename, organize or trash is
-planned, when the model replies DONE, or after 4 rounds. A repeated identical call isn't run twice.
-`move_path` creates a missing destination folder itself, so the model is told not to check first. Read results are shown to you exactly as the tool produced them, never
-rewritten by the model.
-
-There is **no shell tool and no real delete**. If the model asks for any other tool name, the
-request is refused and audited.
+**Removed on 16 December 2026** (documents-only, see A27). From Stage 4 to then, a file agent
+listed, searched, moved, renamed, organized and trashed files after your approval; its code is
+in commit `383845e`. Two parts of Stage 4 are kept and still protect every document read and write:
 
 ### Path rules (`PathGuard`)
 
@@ -808,55 +725,30 @@ flowchart TD
     H -->|no| OK["✅ safe absolute path"]
 ```
 
-Allowed roots (from your Stage 4 choice): `~/assistant_workspace`, `~/Downloads`, `~/Documents`.
-Change them in `.env` (`ASSISTANT_EXTRA_ROOTS`). Allowing your whole home folder or `/` is refused.
-
-### When approval is needed
-
-| Plan contains | Approval |
-|---|---|
-| Any **move**, **rename** or **trash** | Always |
-| Creating folders or files **outside** the workspace (e.g. in Downloads) | Always |
-| Only creating folders or files **inside** `~/assistant_workspace` | Not needed (nothing can be lost) |
-| Read-only tools | Not needed |
-| More than 500 operations | Refused: narrow the request |
-
-### Execution safety (`execute_plan`)
-
-- Every path is **checked again** at execution time, because something may have changed since the plan was made.
-- A move whose destination now exists is **skipped**, not overwritten (`FileExistsError` is reported).
-- Empty files are created with mode `"x"`, which fails if the file exists.
-- Each operation succeeds or fails on its own, and the result lists any problems.
+Allowed roots: `~/assistant_workspace` (new documents are written only in its
+`generated_documents/`), and `~/Downloads` and `~/Documents`, which are only read. Change the
+read folders in `.env` (`ASSISTANT_EXTRA_ROOTS`; `[]` = none). Allowing your whole home folder
+or `/` is refused.
 
 ### Audit log: `logs/audit.jsonl`
 
 One JSON object per line, only ever appended to:
 
 ```json
-{"ts": "2026-12-09T11:26:15+00:00", "event": "tool_call", "thread_id": "chat-1039fb11", "tool": "organize_by_type", "args": {"folder": "Downloads"}}
-{"ts": "2026-12-09T11:26:15+00:00", "event": "plan_proposed", "thread_id": "chat-1039fb11", "title": "Organize ~/Downloads by file type", "operations": 8, "needs_approval": true}
-{"ts": "2026-12-09T11:26:20+00:00", "event": "approved", "thread_id": "chat-1039fb11", "title": "Organize ~/Downloads by file type"}
-{"ts": "2026-12-09T11:26:20+00:00", "event": "executed", "thread_id": "chat-1039fb11", "op": "move", "src": "/home/…/Downloads/a.pdf", "dst": "/home/…/Downloads/PDFs/a.pdf"}
+{"ts": "2026-12-16T10:41:02+00:00", "event": "doc_request", "thread_id": "chat-614709ac", "action": "write", "format": "pdf", "source": "new", "path": ""}
+{"ts": "2026-12-16T10:41:02+00:00", "event": "doc_written", "thread_id": "chat-614709ac", "path": "/home/…/assistant_workspace/generated_documents/pdfs/solar.pdf", "format": "pdf", "bytes": 43520}
 ```
 
-Events: `tool_call`, `denied`, `plan_proposed`, `approved`, `rejected`, `executed`, `failed`.
 See the most recent ones with `/audit` in the chat, or:
 
 ```bash
 tail -n 20 logs/audit.jsonl
 ```
 
-### Misroutes
-
-If the router sends a non-file request here (known case: "Make an Excel sheet…"), the file
-prompt tells the model to answer `NOT_A_FILE_TASK`. No plan is made. Since Stage 5, `file_plan`
-then sets `state.handoff = "document"` and the graph sends the same turn to the document agent
-(A16), which clears the flag. The document agent never hands back, so there can be no loop.
-
 ## A16. Document agent
 
-The document agent handles every message the router labels `document`, plus requests the file
-agent hands over. It is **one node with at most two model calls**. The model writes words; plain
+The document agent handles every message the router labels `document`. It is **one node with
+at most two model calls**. The model writes words; plain
 Python code reads and writes the actual files.
 
 ### Flow
@@ -887,9 +779,9 @@ sequenceDiagram
         D->>M: call 2 - WRITE_PROMPT (Markdown) or TABLE_PROMPT (JSON for xlsx)
         M-->>D: document content
         D->>T: render pdf / docx / md / txt / xlsx
-        T->>T: new name in generated_documents, never replace a file
+        T->>T: new name in its type folder (pdfs/, docs/, ...), never replace a file
         T->>L: doc_written
-        D-->>You: "Saved ~/assistant_workspace/generated_documents/x.pdf (PDF, 40 KB)."
+        D-->>You: "Saved ~/assistant_workspace/generated_documents/pdfs/x.pdf (PDF, 40 KB)."
     else source = previous_reply or file
         D->>T: earlier assistant answer, or read(path), rendered as is (no call 2)
         D-->>You: "Saved ..."
@@ -904,12 +796,12 @@ sequenceDiagram
 |---|---|---|
 | Understand the request | model (call 1) | Structured JSON `DocRequest` with six short, required fields: `action` (`read` / `write` / `not_document`), `format` (no format named → `docx`), `source` (`new` / `previous_reply` / `file`), `path`, `title`, `filename`. Capped at 300 tokens. Ollama writes the keys in alphabetical order, so the decision (`action`) comes first |
 | Check the file name | code | if your message names a file (e.g. `Documents/notes.md`) and the model's path doesn't exist, your file name is used |
-| Find and open a file | code | `PathGuard.resolve(..., must_exist=True)`, so only `~/assistant_workspace`, `~/Downloads`, `~/Documents`, no hidden paths |
+| Find and open a file | code | `PathGuard.resolve(..., must_exist=True)`, so only `~/assistant_workspace`, `~/Downloads`, `~/Documents`, no hidden paths. A name without a folder is looked up in its type folder, then by name in the allowed folders (`find_document`) |
 | Read limits | code | max file size (`DOC_MAX_FILE_MB`, 50), PDF pages (30), spreadsheet rows (500), characters sent to the model (12,000) |
 | Answer about a file | model (call 2) | file text is inside `<document>` tags, the system prompt says it is untrusted data and never instructions |
 | Write content | model (call 2) | Markdown for pdf/docx/md/txt, `TableContent` JSON (columns, rows) for xlsx, length capped by `DOC_MAX_OUTPUT_TOKENS` (1500) |
 | Render the file | code | ReportLab (PDF, DejaVu font so ₹ and accents work), python-docx, openpyxl, plain text |
-| Name and save | code | name sanitised (no folders, no hidden names), saved in `generated_documents/`, a clash becomes `name (1).pdf`, created with exclusive mode so nothing is ever replaced |
+| Name and save | code | name sanitised (no folders, no hidden names), saved in the type folder (`generated_documents/pdfs/`, `docs/`, `spreadsheets/`, `mds/`, `texts/`), a clash becomes `name (1).pdf`, created with exclusive mode so nothing is ever replaced |
 
 ### Safety details
 
@@ -933,8 +825,8 @@ sequenceDiagram
 - **Invented data:** the table prompt forbids inventing names, emails or phone numbers. "Make an
   Excel sheet with columns name, email, phone" gives a header row only.
 - **No approval step:** writing only creates new files in the assistant's own folder, which
-  changes nothing that exists. Moving the result elsewhere goes through the file agent and its
-  approval step.
+  changes nothing that exists. "Save it in /reports" still saves it in its type folder; the reply
+  says so (the assistant doesn't move files or make folders).
 
 ### Audit events
 
@@ -944,7 +836,6 @@ sequenceDiagram
 | `doc_read` | a file was read | path, chars, truncated |
 | `doc_written` | a file was created | path, format, bytes (rows, columns for xlsx) |
 | `denied` | a path or format was refused | tool, reason |
-| `handoff` | the file agent passed a request on | to |
 | `injection_removed` | text aimed at an AI was removed from a file before the model saw it | path, count, samples |
 
 ### Updating an existing document
@@ -1040,10 +931,10 @@ flowchart TD
     R -->|failed| N["nothing saved: no document<br/>written from model memory"]
 ```
 
-- The turn adds two replies: the cited answer, then "Saved generated_documents/…". The CLI
+- The turn adds two replies: the cited answer, then "Saved generated_documents/pdfs/…". The CLI
   prints every reply after your message.
-- File changes (move, rename, trash) are **not** chained: they need approval, which pauses the
-  graph. You're asked to request them on their own.
+- File changes (move, rename, trash) are not done at all: such a part gets the fixed reply (A27).
+  "...and save it in /reports" saves the PDF in pdfs/ and says so.
 - "Check X and add it to the PDF" researches, then adds the answer to that existing document,
   which pauses for your approval like any update (see A16).
 - If the router says `research` but the message names a document format, code sends it to
@@ -1117,10 +1008,9 @@ at its next step.
 `deploy/compose.yaml` runs the web UI (image from the `Dockerfile`, Ubuntu 24.04 + Python 3.12)
 and SearXNG. Ollama stays on the host (GPU); voice stays in the terminal chat on the host.
 The app container uses the host network (reaches Ollama on 127.0.0.1:11434; the page still binds
-127.0.0.1), runs as your user id, mounts only the workspace, Downloads, Documents, `data/`,
-`logs/` and `.env` (read-only) at the same paths, and has a read-only root file system, no Linux
-capabilities, 1 GB of memory and 256 processes at most. Inside Docker there is no desktop, so the
-"open" tool says it can't open windows there.
+127.0.0.1), runs as your user id, mounts only the workspace, Downloads and Documents (both
+read-only), `data/`, `logs/` and `.env` (read-only) at the same paths, and has a read-only root
+file system, no Linux capabilities, 1 GB of memory and 256 processes at most.
 
 ## A22. Time and weather together
 
@@ -1175,7 +1065,7 @@ flowchart TD
     M & T --> K["code checks each operation:<br/>row exists, column exists, values fit, at most 60"]
     K -->|a bad operation| E["clear message, nothing written"]
     K --> O{"made by the<br/>assistant?"}
-    O -->|no| N["'name edited.xlsx' in generated_documents/<br/>yours is untouched"]
+    O -->|no| N["'name_edited.xlsx' in spreadsheets/<br/>yours is untouched"]
     O -->|yes| AP["approval lists every change:<br/>'Row 2, Marks: 78 -> 90'"]
     AP -->|y| X["file unchanged since the plan? (SHA-256)<br/>old version -> .trash, edited file in place"]
     AP -->|n| C["Cancelled"]
@@ -1191,28 +1081,11 @@ flowchart TD
 
 ## A25. Opening things
 
-"Open my Downloads folder", "open that PDF", "open gd.pdf", "open Firefox", "open youtube.com",
-"डाउनलोड्स फोल्डर खोलो". Like the clock, code decides before the router model, and no model is
-involved: the target comes from your own words (`app/tools/opener.py`, `app/agents/open_agent.py`).
-The idea comes from Freefall (an MIT-licensed voice agent), without its mouse and keyboard control.
-
-| Target | How it is found | Opened with |
-|---|---|---|
-| A folder or file | PathGuard (allowed folders only); if it isn't at the named place, by name in the allowed folders (one match only, else "which one?") | `xdg-open`, the desktop's default app |
-| "that PDF", "the above document" | the last "Saved/Updated ..." reply; still found after a move | `xdg-open` |
-| A website | http(s) only | `xdg-open` (your default browser) |
-| An app | only names in `ASSISTANT_OPEN_APPS` (Firefox, Chrome, Files, Calculator, Text Editor, VS Code, LibreOffice) | the program itself, started without a shell |
-
-Safety: only viewable file types are opened (documents, pictures, audio, video), never scripts,
-programs, `.desktop` launchers or web pages, because "opening" those can run code. The app list
-refuses shells and interpreters (bash, python, sudo, ...) and shell characters. A message that
-asks for more than opening ("open report.pdf and summarise it") goes to the router as before.
-Opening changes nothing, so there is no approval; every attempt is audit-logged (`open`: target,
-ok, kind or error). Without a desktop (Docker) it says so.
-
-"Open the folder named downloads", "open the directory called gen_ai" and "open the file named
-gd.pdf" are understood, and a bare name right after an open that didn't work ("Downloads") is
-opened.
+**Removed on 16 December 2026** (documents-only, see A27). From 16 December it opened folders,
+files, websites and listed apps without a model ("open my Downloads folder", "open firefox"). Now
+"open ..." gets the fixed reply, except when the message is about a document's contents ("open the
+excel file and assign Aarav 96 marks" still edits the sheet). Open your documents yourself from
+`~/assistant_workspace/generated_documents/`.
 
 ## A26. Robustness
 
@@ -1233,25 +1106,81 @@ flowchart LR
 
 | Where | Example | Threshold |
 |---|---|---|
-| Open tool | "open downloadds folder", "open firefx" | 0.8 |
-| File tools (`fix_path`, `closest_file`) | "list Downlods", "move a.pdf to Documnets/reprots", "trash gradient_descnts.pdf" | 0.8 |
-| New folders | "create reports2" next to "reports" stays "reports2" | the new name is never changed |
-| Document names | "what is in studnet_marks.xlsx" | 0.8 |
+| Document names (`find_document`) | "what is in studnet_marks.xlsx", "summarise lectur.pdf" (found in Downloads) | 0.8 |
 | Spreadsheet columns | "mark" -> Marks | 0.75 |
 | Clock places | "hyderbad", "londn" (but "Atlantis" still goes to research) | 0.88, 5+ letters |
 
-**Code route fixes** (`app/graph/routing.py → upgrade_route`), applied after the router model:
+(The open tool and the file tools also used it, until they were removed on 16 December 2026.)
+
+**Code route fix** (`app/graph/routing.py → upgrade_route`), applied after the router model:
 
 | Router said | Message | Code sends it to |
 |---|---|---|
 | research | names a document format ("... and put it in a PDF") | multi_step |
-| files | is about a document's contents ("assign Aarav 96 marks in the excel file", "make an Excel sheet with 5 rows", "delete Sita from the spreadsheet") | document |
-| files | moves, renames, copies, organizes or trashes the file itself, or names folders | (unchanged) files |
+
+A message about a document's contents ("assign Aarav 96 marks in the excel file", "delete Sita
+from the spreadsheet") is recognised by `is_document_content_request`, so it is never given the
+file-management reply (A27).
 
 **Spreadsheet writing and editing.** Rows that don't fit the columns are padded or cut instead of
 dropped; a column you named ("marks") that came back empty is asked for once more; "you haven't
 entered marks, please fill them in" is an edit (only the reply right before counts as "the previous
 answer").
+
+## A27. Documents-only
+
+On 16 December 2026 the assistant was narrowed to **web research, documents and voice**. File
+and folder management had caused most of the laptop failures, and a 4B model is more reliable
+with fewer jobs. Design: `docs/superpowers/specs/2026-12-16-documents-only-design.md`.
+
+**Where documents go** (`DocumentTools.folder_for`, `TYPE_FOLDERS`), all inside
+`~/assistant_workspace/generated_documents/`:
+
+| A new ... | is saved in |
+|---|---|
+| PDF | `pdfs/` |
+| Word document (DOCX) | `docs/` |
+| Excel spreadsheet (XLSX) | `spreadsheets/` |
+| Markdown file | `mds/` |
+| plain text file | `texts/` |
+
+- A name that is taken gets " (1)"; nothing is ever replaced without your approval.
+- "...and save it in /reports" is saved in its type folder anyway, and the reply says: "I don't
+  create folders or save into other folders, so it is in ... instead of /reports."
+- Documents made before the type folders (loose in `generated_documents/`) still count as the
+  assistant's own and are still found. `python -m app.sort_documents` moves them into the type
+  folders once, after a typed y/n (Markdown sources move along; nothing is overwritten).
+- Downloads and Documents are only read ("summarise the PDF in Downloads").
+
+**File requests get a fixed reply, from code** (`routing.is_file_management`, before the router):
+
+```mermaid
+flowchart LR
+    M["your message"] --> V{"file verb<br/>first?"}
+    V -->|no| R["router<br/>as usual"]
+    V -->|yes| C{"document<br/>contents?"}
+    C -->|yes| R
+    C -->|no| A{"research or<br/>a document too?"}
+    A -->|yes| R
+    A -->|no| F["fixed reply:<br/>I don't manage<br/>files or folders"]
+```
+
+| Check | Examples |
+|---|---|
+| File verb first (after "please", "can you" ...) | move, rename, copy, delete, remove, trash, organize, open, launch, list files, create a folder, find duplicates |
+| Not a file verb first: router as usual | "how do I move files in Linux?", "open source databases: which is best?" |
+| About a document's contents: router | "open the excel file and assign Aarav 96 marks", "delete Ravi from marks.xlsx" |
+| Also asks for research or a document: router | "create a folder ML and research gradient descent and save the pdf in it" |
+| Otherwise: fixed reply | "move report.pdf to Downloads", "open the folder named downloads", "organize my Downloads" |
+
+The reply names the documents folder and suggests "summarise report.pdf". The chat prompt also
+says the assistant never claims to have moved or opened anything. Messages in Hindi or Telugu
+("डाउनलोड्स खोलो") are not caught by this check; they go to chat, whose prompt says the same.
+
+**Removed:** the file agent (A15), the open tool (A25), the `files` intent, the settings
+`ASSISTANT_OPEN_APPS`, `ASSISTANT_MAX_PLAN_OPERATIONS`, `ASSISTANT_MAX_LISTING_ENTRIES`,
+`ASSISTANT_MAX_HASH_BYTES` and `ASSISTANT_TOOL_MAX_TOKENS` (an old `.env` that sets them is
+ignored). A conversation that was paused on a file approval simply continues.
 
 ---
 
@@ -1308,7 +1237,7 @@ flowchart TB
 
 ## B2. File agent flow with approval
 
-✅ **Built in Stage 4.** See [A15](#a15-file-agent) for the real flow. The original plan is kept here for reference:
+✅ **Built in Stage 4, removed on 16 December 2026** (documents-only, see [A27](#a27-documents-only)). The original plan is kept here for reference:
 
 ```mermaid
 sequenceDiagram
@@ -1424,7 +1353,7 @@ The UI is only a **front end**. It calls the same graph as the CLI, with no sepa
 flowchart TB
     L1["Layer 1: design<br/>no shell tool · router has no tools · research has no file tools"]
     L2["Layer 2: code checks (permissions.py)<br/>path allowlist · symlink check · size/count limits"]
-    L3["Layer 3: human approval (interrupt)<br/>move · rename · overwrite · trash"]
+    L3["Layer 3: human approval (interrupt)<br/>replacing a document (file moves were removed)"]
     L4["Layer 4: audit (audit.jsonl)<br/>every tool call recorded"]
     L5["Layer 5: container (Stage 9)<br/>Docker: workspace-only mount, non-root, limited network"]
     L6["Layer 6: optional (Stage 10)<br/>OpenShell sandbox"]
@@ -1439,8 +1368,8 @@ flowchart TB
 | App log | `logs/assistant.log` | 3 ✅ |
 | Audit log of every tool call | `logs/audit.jsonl` | 4 ✅ |
 | Assistant's own work area | `~/assistant_workspace/` | 4 ✅ |
-| "Deleted" files | `~/assistant_workspace/.trash/` | 4 ✅ |
-| Generated PDFs, DOCX, XLSX and other files | `~/assistant_workspace/generated_documents/` | 5 ✅ |
+| Replaced document versions | `~/assistant_workspace/.trash/` | 4 ✅ |
+| Generated PDFs, DOCX, XLSX and other files | `~/assistant_workspace/generated_documents/{pdfs,docs,spreadsheets,mds,texts}/` | 5 ✅ (type folders since 16 Dec 2026) |
 | Long-term memory (facts about you) | `data/memory.sqlite` | 4–5 🔮 |
 | SearXNG config | `deploy/searxng/` | 6 ✅ |
 | Voice models (Whisper, Piper) | `data/voice_models/` | 7 ✅ |
@@ -1454,7 +1383,7 @@ flowchart TB
 | **LangGraph** | The library that runs the assistant as a graph of steps (nodes) with saved state |
 | **Node** | One step in the graph: a Python function that receives the state and returns an update |
 | **Edge / conditional edge** | The arrow to the next node; a conditional edge picks the next node from the state |
-| **State** | The dictionary passed through the graph (`messages`, `intent`, `route_reason`, plans, `followup`) |
+| **State** | The dictionary passed through the graph (`messages`, `intent`, `route_reason`, `doc_plan`, `followup`) |
 | **Reducer** | The rule for merging a node's update into the state (`add_messages` = append) |
 | **Thread** | One conversation, identified by `thread_id` |
 | **Checkpoint** | A saved snapshot of the state after a step, stored in SQLite |
@@ -1468,3 +1397,5 @@ flowchart TB
 | **Progress note** | A short line ("Searching the web for ...") a slow step sends while it works |
 | **Sheet operation** | One checked spreadsheet change (add_row, set_cell, delete_row, add_column, rename_column) |
 | **Spelling slip correction** | Using the one clearly closest existing name when a name isn't found, and saying so |
+| **Type folder** | The subfolder of `generated_documents/` for one kind of document: pdfs, docs, spreadsheets, mds, texts |
+| **Fixed reply** | The answer code gives to a file or folder request ("I don't manage files or folders ..."), without the model |

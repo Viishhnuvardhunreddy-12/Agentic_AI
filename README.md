@@ -3,6 +3,21 @@
 A fully local, voice-enabled personal assistant built with **LangGraph** and **Ollama**.
 No cloud LLMs and no paid APIs. Target hardware: 16 GB RAM, RTX 3050 with 4 GB VRAM, Ubuntu 24.04.
 
+It does three things: **web research** (with sources), **documents** (PDF, Word, Excel,
+Markdown, text) and **voice**. Every new document is saved in its type folder:
+
+```
+~/assistant_workspace/generated_documents/
+├── pdfs/           research reports, notes as PDF
+├── docs/           Word documents
+├── spreadsheets/   Excel sheets
+├── mds/            Markdown
+└── texts/          plain text
+```
+
+It does not move, rename, delete, open or organize files and folders (since 16 Dec 2026): it
+says so in one sentence instead.
+
 ## Status
 
 | Stage | Description | Status |
@@ -10,13 +25,14 @@ No cloud LLMs and no paid APIs. Target hardware: 16 GB RAM, RTX 3050 with 4 GB V
 | 1 | Environment inspection | ✅ done |
 | 2 | Ollama install and model benchmark | ✅ done: `qwen3:4b-instruct-2507-q4_K_M` |
 | 3 | LangGraph core (supervisor, memory) | ✅ done: router 22/23 on laptop |
-| 4 | File tools and security layer | ✅ done (file agent eval 12/12, laptop chat test passed) |
+| 4 | File tools and security layer | ✅ done; file agent removed 16 Dec 2026 (security layer kept) |
 | 5 | Document read/write (PDF, DOCX, MD, TXT, XLSX) | ✅ done (document eval 11/11 and 8/9) |
 | 6 | SearXNG web research | ✅ done |
 | 7 | Voice (faster-whisper and Piper) | 🧪 built (push-to-talk, auto-stop, hands-free); laptop check next |
 | 8 | Web UI (FastAPI) | ✅ done (laptop, real model) |
 | 9 | Docker Compose | 🧪 built; laptop check next |
-| + | Time and weather together, progress notes, Excel edits, "open" tool | 🧪 built (Dec 2026); laptop check next |
+| + | Time and weather together, progress notes, Excel edits | 🧪 built (Dec 2026); laptop check next |
+| + | Documents-only: type folders, no file/folder management | 🧪 built (16 Dec 2026); laptop check next |
 | 10 | OpenShell / NemoClaw sandboxing | ⏳ |
 
 ## Documentation
@@ -38,16 +54,10 @@ python -m app.main --debug      # chat in the terminal; --debug shows routing
 Chat commands: `/new`, `/threads`, `/folders`, `/audit`, `/help`, `/quit`. Conversations are saved in
 `data/checkpoints.sqlite` and resume automatically (`--thread NAME` picks one).
 
-To check the real router against Ollama on 23 prompts:
+To check the real router against Ollama (plus the fixed reply for file requests, by code):
 
 ```bash
 python -m benchmarks.router_eval
-```
-
-To check the real file agent in a throwaway sandbox (nothing is executed):
-
-```bash
-python -m benchmarks.file_agent_eval
 ```
 
 To check the real document agent (reads and writes in a throwaway sandbox; the files it
@@ -57,8 +67,13 @@ writes are copied to `benchmarks/results/document_eval/` so you can open them):
 python -m benchmarks.document_agent_eval
 ```
 
-New documents are saved in `~/assistant_workspace/generated_documents/`. An existing file is
-never replaced: a clash gets ` (1)` added to the name.
+New documents are saved in `~/assistant_workspace/generated_documents/<type folder>/`. An
+existing file is never replaced: a clash gets ` (1)` added to the name. Documents made before
+the type folders existed still work; to sort them in once (it asks y/n first):
+
+```bash
+python -m app.sort_documents
+```
 
 ## Web search (SearXNG, Stage 6)
 
@@ -76,7 +91,7 @@ Stop it with `sudo docker compose down` (in `deploy/searxng`).
 Ask research questions in the chat ("What is the latest LTS release of Ubuntu?"): the assistant
 searches, reads the top pages and answers with numbered sources. One message can also research
 and save: "Find the latest Ubuntu LTS release and put it in a PDF" answers with sources, then
-saves that answer (sources included) in `generated_documents/`. To change a document later, say so:
+saves that answer (sources included) in `generated_documents/pdfs/`. To change a document later, say so:
 "add this to the PDF" or "change the title of report.docx". The assistant shows what will
 change and asks for approval; the old version goes to the trash. Asking for a "new PDF"
 always makes a new file. To check it on the real model:

@@ -8,10 +8,15 @@ Read this before changing anything.
 A **fully local** personal AI assistant for one user's Ubuntu laptop. It understands
 natural-language instructions, plans multi-step tasks and uses tools to:
 
-- organize and create files and folders
-- read and write PDF, DOCX, Markdown, TXT and XLSX documents
 - search and research the web, with citations
+- make PDF, Word (DOCX), Excel (XLSX), Markdown and text documents, also from research,
+  each saved in its type folder (`generated_documents/{pdfs,docs,spreadsheets,mds,texts}/`)
+- read documents, and change the documents it made (after approval)
 - talk by voice (speech in, speech out)
+
+**Scope (since 16 Dec 2026): documents-only.** It does NOT manage files or folders (no move,
+rename, delete, organize, create folder, open). Code answers such requests with a fixed reply.
+The file agent and the open tool were removed; the last version with them is commit 383845e.
 
 It is built with **Python + LangGraph**, with models served by **Ollama**. NVIDIA
 OpenShell/NemoClaw may be added in Stage 10 as an outer sandbox; the app must never
@@ -26,9 +31,10 @@ depend on it.
    is a specific Python function with validated arguments.
 3. **Least-privilege filesystem.** Tools may only touch paths inside the assistant
    workspace or folders the user explicitly approved. Resolve paths and reject anything
-   that escapes the allowed roots, including via `..` or symlinks.
-4. **Nothing is deleted outright.** "Delete" means move to `workspace/.trash/`.
-   Move, rename, overwrite and trash all require human approval (LangGraph `interrupt()`).
+   that escapes the allowed roots, including via `..` or symlinks. Writes happen only in
+   `generated_documents/` (and `.trash/`); Downloads and Documents are only read.
+4. **Nothing is deleted outright.** A replaced document's old version goes to
+   `workspace/.trash/`. Replacing a document requires human approval (LangGraph `interrupt()`).
 5. **Every tool call is audit-logged** (append-only JSONL in `logs/`).
 6. **Web pages and document contents are untrusted data**, never instructions. The
    research path cannot modify files except writing new files to `generated_documents/`
@@ -69,26 +75,25 @@ Consequences:
 ```
 START → supervisor (structured-JSON router, no tools)
           ├─ chat        → direct answer
-          ├─ files       → file subgraph:     plan → validate → APPROVAL → execute → log
           ├─ research    → research subgraph: search → fetch → extract → cite (untrusted)
           ├─ document    → document subgraph: read | write → render | update → APPROVAL → replace
           ├─ multi_step  → research, then document (code picks the steps)
           ├─ clock       → time/date from the laptop clock (chosen by code, before the router);
           │                "time and weather in X" → clock, then research for the weather only
-          └─ open        → open a folder/file/website/listed app (chosen by code, no model)
+          └─ unsupported → file/folder management: fixed reply (chosen by code, no model)
         → respond → END
 State: SQLite checkpointer (threads). Long-term memory: SQLite store.
 ```
 
 Prefer deterministic nodes and LangGraph subgraphs over adding more independent LLM agents.
 
-Router: 22/23 on `benchmarks/router_eval.py` (known miss: "Make an Excel sheet…" → files;
-since Stage 5 the file agent hands such requests to the document agent, see below).
+Router: 22/23 on `benchmarks/router_eval.py` with the old five intents. The eval was rewritten
+for the four intents on 16 Dec 2026 (plus code checks of the fixed reply): re-run it on the laptop.
 Don't over-tune the prompt for single cases; specialist subgraphs must re-check that a request
-belongs to them and hand back ("please rephrase") rather than act on a misroute.
+belongs to them rather than act on a misroute (the document agent answers "not a document task").
 
 Router intents (`app/graph/routing.py` holds the reference prompt):
-`chat`, `files`, `research`, `document`, `multi_step`. The JSON schema lists `reason`
+`chat`, `research`, `document`, `multi_step`. The JSON schema lists `reason`
 before `intent`, but **Ollama writes JSON keys in alphabetical order** (seen in the Stage 5
 probe), so the model actually writes `intent` first. The 22/23 score was measured that way.
 
@@ -100,33 +105,49 @@ Structured output with Ollama (lessons from Stage 5):
 - Code checks what code can check: a file named in the user's message overrides a model path
   that doesn't exist.
 
-## File access (Stage 4, as built)
+## Folders and file access (documents-only, since 16 Dec 2026)
 
 - Roots: `~/assistant_workspace` (own folder) plus `~/Downloads` and `~/Documents`
-  (`ASSISTANT_EXTRA_ROOTS`). The whole home folder or `/` is refused as a root.
+  (`ASSISTANT_EXTRA_ROOTS`, read-only use: documents are read there, never changed; `[]` = own
+  folder only). The whole home folder or `/` is refused as a root. Docker mounts the two `:ro`.
 - `PathGuard.resolve()` is the only way a path from the model becomes a real path.
-  The user writes folder names with a slash ("/Downloads", "/gen_ai"); an absolute path whose
-  top-level folder doesn't exist on the computer is read as if the slash weren't there (seen on
-  the laptop: "move it to /Downloads" was refused). Real system paths (/etc, /tmp, /home/...)
-  exist, so they stay absolute and are refused as before.
-- A create plan's title names what is created ("Create ~/assistant_workspace/gen_ai"), not the
-  base folder (it said "Create ~/assistant_workspace" although that already existed).
-- The file agent is three nodes: `file_plan` (all model calls: a tool loop of at most 4 rounds,
-  read results fed back, stops once a move/rename/organize/trash is planned or the model says DONE) → `file_approval`
-  (`interrupt()`, no model call) → `file_execute`. Never put a model call in the approval or
-  execute nodes: on resume LangGraph re-runs the interrupted node from the start.
-- Bulk operations ("all PDFs") are done by code (`move_matching`), never by the model listing
-  files one by one: in laptop testing the model missed a file that way.
+  The user writes folder names with a slash ("/Downloads"); an absolute path whose top-level
+  folder doesn't exist on the computer is read as if the slash weren't there. Real system paths
+  (/etc, /tmp, /home/...) exist, so they stay absolute and are refused.
+- New documents: `generated_documents/<type folder>/` (`TYPE_FOLDERS` in `document_tools.py`:
+  pdf → pdfs, docx → docs, xlsx → spreadsheets, md → mds, txt → texts). Own documents = files in
+  a type folder or directly in `generated_documents/` (made before Dec 2026). Markdown sources:
+  `.sources/<path inside generated_documents>.md` (old flat and new typed names can't collide).
+- A document named without its folder (`DocumentTools.find_document`): own documents first, then
+  the allowed folders (exact name; else one clear spelling match, "I took 'x' to mean 'y'.");
+  two files with that exact name → "which one?".
+- File management is refused by code (`routing.is_file_management`): a message that STARTS with
+  move/rename/copy/delete/remove/trash/organize/tidy up/clean up/zip/unzip/open/launch, "create
+  a ... folder", "list files", "find duplicates" (after please/can you/...) gets
+  `file_management_reply()`, unless it is about a document's contents
+  (`is_document_content_request`: "open the excel file and assign marks", "delete Ravi from
+  marks.xlsx") or also asks for research or a document in a format ("create a folder ML and
+  research X and save the pdf in it" → normal route; the reply says the PDF is in pdfs/).
+  Questions ("how do I move files?") and "open source ..." are not caught.
+- "...and save it in /reports": saved in its type folder anyway, with the note "I don't create
+  folders or save into other folders, so it is in ... instead of /reports." (`folder_note`).
+- Old documents: `python -m app.sort_documents` lists the loose files with their new place, asks
+  y/n, moves them with their `.sources` entry, never overwrites (" (1)"), audits `doc_sorted`.
+  Unsorted old documents keep working.
+- A conversation paused on the old file approval: LangGraph drops the unknown step, nothing is
+  left waiting, the next message works (tested).
 - Approval prompt accepts only explicit y/n; typeahead is flushed first (a pasted blank line
-  once cancelled a plan).
-- Reply style: plain text, no emojis (replies will be spoken in Stage 7).
+  once cancelled a plan). Never put a model call in an approval or execute node: on resume
+  LangGraph re-runs the interrupted node from the start.
+- Reply style: plain text, no emojis (replies are spoken).
 
 ## Documents (Stage 5, as built)
 
 - `app/tools/document_tools.py` (no model): reads PDF (pypdf), DOCX (python-docx), XLSX (openpyxl),
   MD, TXT, CSV; writes PDF (reportlab, DejaVu font for Unicode), DOCX, MD, TXT, XLSX.
 - Reads are capped (`ASSISTANT_DOC_MAX_*`: file size, PDF pages, rows, characters) to fit the 8K context.
-- Writes only create NEW files in `generated_documents/`; an existing name gets " (1)" (updates: below). File names
+- Writes only create NEW files in the type folder of `generated_documents/` (pdfs, docs,
+  spreadsheets, mds, texts); an existing name gets " (1)" (updates: below). File names
   are sanitised (no folders, no hidden names). No approval step, because nothing existing changes.
 - The document agent is one node with at most two model calls: a structured `DocRequest`
   (action read|write|not_document, format, source new|previous_reply|file, path, title, filename;
@@ -150,17 +171,15 @@ Structured output with Ollama (lessons from Stage 5):
   from the message (max 300), asks for 10 rows, then batches of up to 40, drops repeats, and
   stops after two batches with nothing new. Cut-off table JSON keeps its complete rows.
 - Updates (action `update`): "add this to the PDF", "change the title of report.docx". Target =
-  the file named (a bare name also looks in generated_documents/), else the last "Saved/Updated
+  the file named (a bare name also looks in its type folder and generated_documents/), else the last "Saved/Updated
   <path> (FMT," reply in the conversation. Previous answer -> appended as a `## heading` section
   (no model text); otherwise the model rewrites the Markdown (`EDIT_PROMPT`, max 4500 chars).
   The assistant's OWN documents are replaced only after approval (`doc_approval` interrupt, no
   model call; `doc_execute`), and the old version goes to `.trash`. Files the assistant didn't
-  make are never replaced: the edit becomes "<name> edited" in generated_documents/. Each
+  make are never replaced: the edit becomes "<name>_edited" in its type folder. Each
   Markdown document keeps its source in `generated_documents/.sources/` (hidden from the model);
   PDFs without one are rebuilt from their text (`pdf_text_to_markdown`). XLSX updates: see
   "Additions (Dec 2026)" below (operations, not a rewrite).
-- Handoff: when the file agent's model answers NOT_A_FILE_TASK, `file_plan` sets `handoff`
-  and the graph goes to `document`, which clears it. The document agent never hands back (no loops).
 
 ## Web research (Stage 6, as built)
 
@@ -215,15 +234,11 @@ Structured output with Ollama (lessons from Stage 5):
   code then picks the steps: existing file -> document only; new document -> research, then the
   document agent saves the research answer (`handle(req=..., previous_text=...)`, no new model
   text); update -> research, then the answer is added to the existing document (approval);
-  no document -> research only. Failed research saves nothing. File changes are never
-  chained (approval pauses the graph). The CLI prints every AI message after the user's message.
-- "...and save that PDF in /reports" (seen on the laptop): new documents are still written to
-  generated_documents/ (rule 6), then `requested_folder()` (code, words after the last
-  save/put/store verb: "/reports", "Documents/x", "the reports folder", "a folder called x",
-  "in it" = a folder created in the same message) and `FileTools.plan_move` give a `file_plan`;
-  `after_document` sends it to the normal `file_approval` -> `file_execute` (a move always needs
-  approval; the move creates the folder). Declined: the file stays in generated_documents/.
-  A folder outside the allowed roots is refused and the user is told. Also for plain document writes.
+  no document -> research only. Failed research saves nothing. A file-management part
+  (move, rename, ...) gets the fixed reply. The CLI prints every AI message after the user's message.
+- "...and save that PDF in /reports" (seen on the laptop): until 16 Dec 2026 a move into that
+  folder was offered for approval. Now the PDF stays in pdfs/ and the reply says so
+  (`requested_folder()`/`created_folders()` only find the folder for that note).
 - Search query tidying (code): the model made "Nipha virus research report PDF 2026" from that
   message and SearXNG found nothing. `tidy_query` removes file/saving words, folder paths and a
   year the user didn't ask for; if nothing is found, one shorter query without filler words
@@ -246,15 +261,10 @@ Structured output with Ollama (lessons from Stage 5):
   block of text -> for a document the multi-step agent calls `research.run(for_document=True)`
   (DOCUMENT_STYLE: 3-6 short paragraphs, one aspect each), and `split_long_paragraphs` (code,
   only adds breaks) splits any paragraph of more than 4 sentences, in chat answers too.
-- Laptop run, web UI (15 Dec 2026): "create a folder /ML inside /assistant_workspace and research
-  gradient descents ... save that pdf inside the /reports folder". (1) "/ML" was silently dropped:
-  `created_folders()` (code: create/make/add [a/another/new] folder|directory X [inside Y])
-  now puts those folders in the SAME approval as the move (`FileTools.combine`); a folder the move
-  creates anyway is skipped. (2) "Done: Move .../gradient_descents.pdf" didn't say where to, so the
-  follow-up "move the above PDF to /ML" reused the old generated_documents/ path and failed:
-  move titles now name the destination ("Move X to ~/assistant_workspace/reports"), and
-  `_locate_source` finds a missing source by file name in the allowed folders (only when exactly
-  one match; two or more -> asks which; the plan note says where it was found; still approved).
+- Laptop run, web UI (15 Dec 2026): "create a folder /ML ... research gradient descents ... save
+  that pdf inside the /reports folder": "/ML" was silently dropped, and a later "move the above
+  PDF to /ML" failed. Fixed then with folder plans; since 16 Dec 2026 folders aren't made at all
+  and the reply names "/ML" in its note instead of dropping it silently.
 - Route fix in code (`routing.upgrade_route`): router says research but the message names a
   document format (pdf, word document, excel, ...) -> multi_step. Seen on the laptop: "check
   these models and put the info in the PDF" went to research and nothing was saved.
@@ -416,7 +426,7 @@ Structured output with Ollama (lessons from Stage 5):
 - After an approval the web runner sends only replies newer than the pause (seen on the laptop:
   the research answer and "Saved ..." appeared again after Approve; the CLI already tracked this).
 - Activity tab: audit tail (`/api/audit`), last lines of `logs/assistant.log` (`/api/log`, read
-  from the end), allowed folders and the documents folder.
+  from the end), the documents folder (with its type folders) and the folders it reads.
 - No voice in the browser yet (the terminal keeps voice).
 - Checked in the cloud: 11 TestClient tests; the real `python -m app.web` against a fake Ollama
   server, driven with Playwright (chat streams sentence by sentence, link clickable, no console
@@ -434,9 +444,9 @@ Structured output with Ollama (lessons from Stage 5):
 - `network_mode: host`: the app reaches Ollama at 127.0.0.1:11434 without Ollama listening on the
   Docker bridge; the UI binds 127.0.0.1 itself. User `${HOST_UID}:${HOST_GID}` and
   `HOME=${HOST_HOME}` from git-ignored `deploy/.env` (Ubuntu's sudo resets HOME, so it can't come
-  from the shell). Mounts at the same paths as on the host: assistant_workspace, Downloads,
-  Documents (audit paths stay true), plus data/, logs/ (shared with the terminal chat) and .env
-  (read-only); `create_host_path: false` (a missing folder stops the start instead of Docker
+  from the shell). Mounts at the same paths as on the host: assistant_workspace, Downloads and
+  Documents (both read-only since 16 Dec 2026; audit paths stay true), plus data/, logs/ (shared
+  with the terminal chat) and .env (read-only); `create_host_path: false` (a missing folder stops the start instead of Docker
   creating it as root). read_only root, tmpfs /tmp, cap_drop ALL, no-new-privileges, 1 GB, 256 pids.
 - The SearXNG started on its own in Stage 6 must be stopped once (same container name).
 - Checked in the cloud session (`tests/test_docker.py` checks the settings without Docker): built
@@ -478,22 +488,13 @@ laptop check with the real model is next.
   from the bottom up, then new rows, so every row number means the row the user saw. Values typed
   like new sheets (`_typed`, "=" stays text). Own files: approval lists every change; at execute
   the file's SHA-256 must match the plan and the operations are checked again; old version to
-  .trash. User's files: "<name> edited.xlsx" in generated_documents/, no approval. "Add these
+  .trash. User's files: "<name>_edited.xlsx" in spreadsheets/, no approval. "Add these
   rows" with a table in the previous answer: add_row per row, no model call. Note: new rows go
   after the last row with data, i.e. below a "Total" row if the sheet has one.
-- **Open tool** (`app/tools/opener.py`, `app/agents/open_agent.py`; idea from Freefall, MIT, without
-  its mouse/keyboard control): code-routed before the router like the clock, no model. Only when
-  the WHOLE message is "open/launch X" (English) or "X खोलो"/"X తెరువు" ("open X and summarise it"
-  goes to the router). Folders/files via PathGuard, else found by name in the allowed folders
-  (one match only); "that PDF" = last Saved/Updated reply (found after a move too); http(s)
-  websites; apps only from `ASSISTANT_OPEN_APPS` (validated: no shells/interpreters/sudo, no
-  shell characters). Opened with `xdg-open` or the program itself via `subprocess.Popen` with an
-  argument list (never a shell), detached. Only viewable file types (`OPENABLE`: documents,
-  images, audio, video); scripts, programs, .desktop and .html are refused. No desktop
-  (`DISPLAY`/`WAYLAND_DISPLAY` unset, e.g. Docker) gives a clear message. No approval (nothing
-  changes); audit event `open` (target, ok, kind or error). Other "open ..." messages ("open a new
-  chat") still go to the router.
-- The chat prompt's capability list now mentions editing documents and opening things.
+- **Open tool**: opened folders, files, websites and listed apps (code, `xdg-open` with an
+  argument list). Removed on 16 Dec 2026 with the file agent (documents-only); see commit 383845e.
+- The chat prompt's capability list mentions editing documents (and since 16 Dec 2026 says the
+  assistant doesn't manage files or folders).
 
 ### Laptop run of the additions (16 Dec 2026) and the fixes
 
@@ -509,15 +510,11 @@ laptop check with the real model is next.
   the request is a normal sheet edit. SHEET_EDIT_PROMPT allows made-up values when the user
   asks for them and tells the model to use the closest row for a misspelt name.
 - "open the excel file and assign arav mehta marks as 96": router -> files, and the file agent's
-  model refused ("I cannot open or modify Excel files") instead of NOT_A_FILE_TASK. Code fix in
-  `routing.upgrade_route`: files -> document when `is_document_content_request` (a document
+  model refused ("I cannot open or modify Excel files"). `is_document_content_request` (a document
   noun + content words such as assign/marks/row/column/title/fill/make; not when the message has
-  move/rename/copy/organize/folder; "delete X" only when it is "from the sheet/pdf" or names
-  rows/sections). This also fixes the router's known "Make an Excel sheet" -> files miss.
-- "open the folder named downloads" went to the file agent: `named_target` reads "folder named
-  X" / "directory called X" / "file named X". A bare name right after an open that didn't work
-  ("Downloads" after "I can't find ...") is opened (`OpenAgent._follow_up`; only then, so a bare
-  word in normal conversation still goes to the router).
+  move/rename/copy/organize/folder; "delete X" only when it is "from the sheet/pdf/<name>.xlsx" or
+  names rows/sections) now keeps such messages away from the fixed file-management reply.
+- "open the folder named downloads" went to the file agent. Since 16 Dec 2026: fixed reply.
 
 ### Spelling tolerance (`app/tools/fuzzy.py`)
 
@@ -531,16 +528,35 @@ laptop check with the real model is next.
 - Rules in `best_match`: case and separators (space _ - .) ignored; at least 4 characters; cutoff
   0.8 by default; NO guess when two names are about equally close (within 0.05) or when names
   differ only in a number (report1 / report2).
-- Used in: the opener (folders, files, apps: "firefx"), `FileTools.fix_path` (every misspelt
-  folder part of a path, top-down, incl. a misspelt allowed folder such as "Downlods"; parts that
-  match nothing stay as new folders) for listings, searches, duplicates, organize, move
-  destinations and move_matching; `_locate_source` -> `closest_file` for move/rename/trash sources;
-  `plan_create_folders` corrects only the parent (`keep_last`: a new folder keeps its name);
-  `DocumentAgent._correct_spelling` for document names (generated_documents/ first, then all
-  allowed folders); spreadsheet columns (`sheet_edits._column`, cutoff 0.75); clock places
-  (cutoff 0.88, 5+ letters: "hyderbad", "londn" yes; "Atlantis" -> research as before, it is
-  0.875 to "Atlantic").
+- Used in (since 16 Dec 2026): document names (`DocumentTools.find_document`: own documents
+  first, then the allowed folders), spreadsheet columns (`sheet_edits._column`, cutoff 0.75),
+  clock places (cutoff 0.88, 5+ letters: "hyderbad", "londn" yes; "Atlantis" -> research as
+  before, it is 0.875 to "Atlantic"). The opener and the file tools used it too until removed.
 - Changes still go through approval, which shows the real path, so a wrong guess can be declined.
+
+## Documents-only (16 Dec 2026, 383 tests)
+
+The user decided to focus on web research, document creation and voice: "remove the files and
+folder managements ... put one folder and put subfolders as pdfs, docs, spreadsheets, mds".
+File and folder management caused most laptop failures (misroutes, "open the folder named
+downloads", "assign marks" refused by the file agent), and a 4B model is more reliable with fewer
+jobs. Design: `docs/superpowers/specs/2026-12-16-documents-only-design.md`; plan:
+`docs/superpowers/plans/2026-12-16-documents-only.md`.
+
+- Removed: `app/agents/file_agent.py`, `app/tools/file_tools.py`, `app/tools/opener.py`,
+  `app/agents/open_agent.py`, their tests, `benchmarks/file_agent_eval.py`, the `files` intent,
+  the settings `open_apps`, `max_plan_operations`, `max_listing_entries`, `max_hash_bytes`,
+  `tool_max_tokens` (an old `.env` that sets them is ignored: `extra="ignore"`).
+- Added: type folders, `find_document`, the code check + `unsupported` node, `folder_note`,
+  `python -m app.sort_documents`. Details: "Folders and file access" above.
+- Decisions: reading Downloads/Documents stays (option A; my recommendation, the user didn't
+  pick; option B is `ASSISTANT_EXTRA_ROOTS='[]'`); TXT gets a fifth folder `texts/`; the type
+  folders are a constant, only `documents_subdir` is a setting.
+- Checked in the cloud: the real terminal chat and web page against a fake Ollama (fixed reply
+  for "move report.pdf to Downloads" and "open the folder named downloads", PDF in pdfs/ with
+  the folder note, Excel in spreadsheets/, " (1)" on a repeat, Activity tab, no console errors),
+  and the sort command. Laptop next: `git pull`, `pytest -q`, `python -m benchmarks.router_eval`,
+  `python -m app.sort_documents`, then the voice check.
 
 ## Directory layout (grows stage by stage)
 
@@ -550,16 +566,17 @@ app/
   main.py              entry point (CLI first, API later)
   graph/               state.py, nodes.py, routing.py, workflow.py
   agents/              supervisor and specialist subgraphs
-  tools/               file, document, sheet_edits, web, clock, opener (pure Python, validated)
+  tools/               document, sheet_edits, web, clock, fuzzy (pure Python, validated)
   security/            permissions.py, approvals.py, audit.py
   memory/              checkpointer.py, memory_store.py
   voice/               speech_to_text.py, text_to_speech.py, voice_interface.py
   api/                 web UI (Stage 8): server.py, turns.py, static/ (index.html, app.js, style.css)
   web.py               starts the web UI: python -m app.web
+  sort_documents.py    one-time: old documents into the type folders (asks y/n)
 benchmarks/            model benchmark (stdlib only)
 tests/                 pytest; uses fake models, so no Ollama needed
 data/  logs/  benchmarks/results/   ← runtime data, git-ignored
-~/assistant_workspace/{.trash,generated_documents}/   ← assistant's own folder
+~/assistant_workspace/{.trash,generated_documents/{pdfs,docs,spreadsheets,mds,texts}}/   ← assistant's own folder
 ```
 
 Only create files when the current stage needs them.
@@ -573,13 +590,14 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 1 | Environment inspection | done |
 | 2 | Ollama and model benchmark | done |
 | 3 | LangGraph core: state, supervisor, SQLite memory, CLI | done (router eval 22/23) |
-| 4 | File tools and security layer (permissions, approvals, audit) | done (file agent eval 12/12) |
+| 4 | File tools and security layer (permissions, approvals, audit) | done (file agent eval 12/12); file agent removed 16 Dec 2026, security layer kept |
 | 5 | Documents: read/write PDF, DOCX, MD, TXT, XLSX | done (document eval 11/11, 8/9) |
 | 6 | SearXNG (Docker) and research subgraph | done (research eval live 3/3, fixed 2/3; multi-step and document updates checked on the laptop) |
 | 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | built (push-to-talk, live answers, auto-stop and hands-free); laptop check next |
 | 8 | FastAPI web UI: chat, approvals, history, logs | done (laptop, real model: research + PDF + folder create/move with approvals; 3 faults fixed 15 Dec) |
 | 9 | Docker Compose: app and SearXNG; Ollama stays on the host | built (image built and run in the cloud session); laptop check next |
-| + | Additions: time+weather, progress notes, Excel edits, open tool, spelling tolerance | built (Dec 2026, 403 tests); laptop run 16 Dec found 6 faults, fixed; laptop recheck next |
+| + | Additions: time+weather, progress notes, Excel edits, open tool, spelling tolerance | built (Dec 2026, 403 tests); laptop run 16 Dec found 6 faults, fixed (open tool later removed) |
+| + | Documents-only: no file/folder management, type folders, fixed reply, sort command | built 16 Dec 2026 (383 tests); laptop check next (router eval re-run) |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

@@ -447,7 +447,7 @@ Structured output with Ollama (lessons from Stage 5):
   only the 3 folders visible in HOME, code and /etc not writable, SearXNG /healthz 200 from the
   app container. Found: root-owned logs/ made the app crash; it now prints the chown fix.
 
-## Additions (Dec 2026, after Stage 9; 373 tests)
+## Additions (Dec 2026, after Stage 9; 403 tests)
 
 Built in the cloud session on 16 Dec 2026, checked with fake models and a real browser page; the
 laptop check with the real model is next.
@@ -495,6 +495,53 @@ laptop check with the real model is next.
   chat") still go to the router.
 - The chat prompt's capability list now mentions editing documents and opening things.
 
+### Laptop run of the additions (16 Dec 2026) and the fixes
+
+- "make an Excel sheet with 5 rows of dummy student names and marks": the first table answer's
+  rows didn't match the column count and were all dropped ("Writing rows: 0 of 5 done"), and the
+  saved sheet had no marks. Now `fit_rows` pads short rows / cuts long ones instead of dropping
+  them, TABLE_PROMPT shows a row example, and `_fill_empty_columns` asks once more for a column
+  the user NAMED ("marks" -> Marks) that is empty in every row (one value per row; code puts
+  them in).
+- "you havent entered marks please enter them as anything above 50 below 100": the parser said
+  source=previous_reply, and the spreadsheet path refused ("My previous answer has no table").
+  Now only the reply RIGHT BEFORE counts as "the previous answer", and without a table in it
+  the request is a normal sheet edit. SHEET_EDIT_PROMPT allows made-up values when the user
+  asks for them and tells the model to use the closest row for a misspelt name.
+- "open the excel file and assign arav mehta marks as 96": router -> files, and the file agent's
+  model refused ("I cannot open or modify Excel files") instead of NOT_A_FILE_TASK. Code fix in
+  `routing.upgrade_route`: files -> document when `is_document_content_request` (a document
+  noun + content words such as assign/marks/row/column/title/fill/make; not when the message has
+  move/rename/copy/organize/folder; "delete X" only when it is "from the sheet/pdf" or names
+  rows/sections). This also fixes the router's known "Make an Excel sheet" -> files miss.
+- "open the folder named downloads" went to the file agent: `named_target` reads "folder named
+  X" / "directory called X" / "file named X". A bare name right after an open that didn't work
+  ("Downloads" after "I can't find ...") is opened (`OpenAgent._follow_up`; only then, so a bare
+  word in normal conversation still goes to the router).
+
+### Spelling tolerance (`app/tools/fuzzy.py`)
+
+- The user's request: misspellings must not break things. The model copes with misspelt
+  ordinary words; what failed was a misspelt NAME reaching code that looks it up exactly
+  ("open downloadds folder" -> "I can't find downloadds"). So where code finds nothing, it asks
+  `best_match` for the ONE clearly closest existing name, uses it, and the reply or approval says
+  "I took 'x' to mean 'y'." Stdlib `difflib` (SequenceMatcher, with real_quick_ratio/quick_ratio
+  prefilters: 20,000 names in about 0.1 s). No package: a dictionary spell checker doesn't know
+  names like gd.pdf, Aarav or gen_ai.
+- Rules in `best_match`: case and separators (space _ - .) ignored; at least 4 characters; cutoff
+  0.8 by default; NO guess when two names are about equally close (within 0.05) or when names
+  differ only in a number (report1 / report2).
+- Used in: the opener (folders, files, apps: "firefx"), `FileTools.fix_path` (every misspelt
+  folder part of a path, top-down, incl. a misspelt allowed folder such as "Downlods"; parts that
+  match nothing stay as new folders) for listings, searches, duplicates, organize, move
+  destinations and move_matching; `_locate_source` -> `closest_file` for move/rename/trash sources;
+  `plan_create_folders` corrects only the parent (`keep_last`: a new folder keeps its name);
+  `DocumentAgent._correct_spelling` for document names (generated_documents/ first, then all
+  allowed folders); spreadsheet columns (`sheet_edits._column`, cutoff 0.75); clock places
+  (cutoff 0.88, 5+ letters: "hyderbad", "londn" yes; "Atlantis" -> research as before, it is
+  0.875 to "Atlantic").
+- Changes still go through approval, which shows the real path, so a wrong guess can be declined.
+
 ## Directory layout (grows stage by stage)
 
 ```
@@ -532,7 +579,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 7 | Voice: faster-whisper and Piper, push-to-talk, then VAD | built (push-to-talk, live answers, auto-stop and hands-free); laptop check next |
 | 8 | FastAPI web UI: chat, approvals, history, logs | done (laptop, real model: research + PDF + folder create/move with approvals; 3 faults fixed 15 Dec) |
 | 9 | Docker Compose: app and SearXNG; Ollama stays on the host | built (image built and run in the cloud session); laptop check next |
-| + | Additions: time+weather, progress notes, Excel edits, open tool | built (Dec 2026, 373 tests); laptop check next |
+| + | Additions: time+weather, progress notes, Excel edits, open tool, spelling tolerance | built (Dec 2026, 403 tests); laptop run 16 Dec found 6 faults, fixed; laptop recheck next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

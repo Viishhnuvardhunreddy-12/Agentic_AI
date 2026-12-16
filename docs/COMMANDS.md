@@ -115,6 +115,11 @@ Type these at the `you>` prompt.
 | `Open that PDF` / `Open gd.pdf` | Opens the last saved document, or a file found by name, in its usual app. Scripts and programs are never opened. |
 | `Open Firefox` / `Open the calculator` | Starts an app from the fixed list (`ASSISTANT_OPEN_APPS`). |
 | `Open youtube.com` | Opens the website in your default browser. |
+| `Open the folder named downloads` / `Open downloadds folder` | Both open ~/Downloads; a spelling slip is corrected and the reply says "I took 'downloadds' to mean 'Downloads'". |
+| `Downloads` (right after an open that didn't work) | Opens that folder. |
+| `Open the excel file and assign Aarav marks as 96` | Changes that cell in the last spreadsheet, after you approve (a misspelt name like "arav" is matched to the closest row). |
+| `You haven't entered marks, please fill them in between 50 and 100` | Fills the empty Marks column with made-up values, after you approve. |
+| `Move a.pdf to Documnets/reprots` | Misspelt folder names are corrected to existing folders (Documents/reports); the approval says which names were corrected, so a wrong guess can be declined. |
 
 ## 6. Web search (SearXNG in Docker)
 
@@ -252,6 +257,7 @@ Settings live in `~/Agentic_AI/.env` (private, never committed). `.env.example` 
 | "Firefox isn't installed" (open) | `which firefox` | Install the app, or change its program name in `ASSISTANT_OPEN_APPS` in `.env`. |
 | "There is no desktop here to open windows on" | `echo $DISPLAY $WAYLAND_DISPLAY` | Start the assistant from a terminal on the desktop (not over SSH or in Docker). |
 | "changed after I made the plan" (spreadsheet) | (none) | The file was edited while the approval waited; ask again. |
+| "I took 'x' to mean 'y'" but y is wrong | (none) | Decline the approval and write the name exactly; two equally close names are never guessed, the assistant asks instead. |
 
 ## 16. Docker: web page and SearXNG together (Stage 9)
 

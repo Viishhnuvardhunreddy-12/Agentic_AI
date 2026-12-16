@@ -45,6 +45,7 @@ what, where each message travels, what is stored where, and what happens when so
   - [A23. Progress notes and replies shown step by step](#a23-progress-notes)
   - [A24. Spreadsheet (Excel) edits](#a24-spreadsheet-edits)
   - [A25. Opening folders, files, websites and apps](#a25-opening-things)
+  - [A26. Robustness: spelling slips and code route fixes](#a26-robustness)
 - **Part B: What is planned (🔮 Stages 6–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
   - [B2. File agent flow with approval (now built, see A15)](#b2-file-agent-flow-with-approval)
@@ -640,6 +641,7 @@ Agentic_AI/
 │   │   ├── sheet_edits.py     spreadsheet edit operations: read numbered rows, check, apply (openpyxl)
 │   │   ├── web_tools.py       SearxClient, SafeFetcher (public sites only, robots.txt, limits)
 │   │   ├── clock.py           time zones, clock questions, "time and weather" splitter
+│   │   ├── fuzzy.py           best_match(): the one clearly closest name for a spelling slip
 │   │   └── opener.py          Opener: allowed folders, viewable file types, listed apps, no shell
 │   ├── security/
 │   │   ├── permissions.py     PathGuard: allowed roots, symlink/../hidden checks
@@ -662,7 +664,7 @@ Agentic_AI/
 │   ├── router_eval.py         Stage 3: real router on 23 prompts
 │   ├── file_agent_eval.py     Stage 4: real file-tool choices in a throwaway sandbox
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     373 unit tests, fake models, no Ollama needed
+├── tests/                     403 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -1208,6 +1210,49 @@ asks for more than opening ("open report.pdf and summarise it") goes to the rout
 Opening changes nothing, so there is no approval; every attempt is audit-logged (`open`: target,
 ok, kind or error). Without a desktop (Docker) it says so.
 
+"Open the folder named downloads", "open the directory called gen_ai" and "open the file named
+gd.pdf" are understood, and a bare name right after an open that didn't work ("Downloads") is
+opened.
+
+## A26. Robustness
+
+Found in the laptop run of 16 December 2026 and fixed by code, not by prompt wording alone.
+
+**Spelling slips in names** (`app/tools/fuzzy.py`). The model understands misspelt ordinary words;
+what broke was a misspelt *name* reaching code that looks it up exactly. Now, where code finds
+nothing, it uses the one clearly closest existing name and says so:
+
+```mermaid
+flowchart LR
+    N["a name from the user or the model:<br/>'Documnets/reprots', 'downloadds', 'mark', 'hyderbad'"] --> E{"exists exactly?"}
+    E -->|yes| U["use it"]
+    E -->|no| B["best_match: one clearly closest existing name<br/>(case and _ - . ignored, 4+ letters)"]
+    B -->|one close name| C["use it + 'I took x to mean y'<br/>(approval shows the real path)"]
+    B -->|none, or two about equally close,<br/>or only a number differs| X["not found / new folder / ask which one"]
+```
+
+| Where | Example | Threshold |
+|---|---|---|
+| Open tool | "open downloadds folder", "open firefx" | 0.8 |
+| File tools (`fix_path`, `closest_file`) | "list Downlods", "move a.pdf to Documnets/reprots", "trash gradient_descnts.pdf" | 0.8 |
+| New folders | "create reports2" next to "reports" stays "reports2" | the new name is never changed |
+| Document names | "what is in studnet_marks.xlsx" | 0.8 |
+| Spreadsheet columns | "mark" -> Marks | 0.75 |
+| Clock places | "hyderbad", "londn" (but "Atlantis" still goes to research) | 0.88, 5+ letters |
+
+**Code route fixes** (`app/graph/routing.py → upgrade_route`), applied after the router model:
+
+| Router said | Message | Code sends it to |
+|---|---|---|
+| research | names a document format ("... and put it in a PDF") | multi_step |
+| files | is about a document's contents ("assign Aarav 96 marks in the excel file", "make an Excel sheet with 5 rows", "delete Sita from the spreadsheet") | document |
+| files | moves, renames, copies, organizes or trashes the file itself, or names folders | (unchanged) files |
+
+**Spreadsheet writing and editing.** Rows that don't fit the columns are padded or cut instead of
+dropped; a column you named ("marks") that came back empty is asked for once more; "you haven't
+entered marks, please fill them in" is an edit (only the reply right before counts as "the previous
+answer").
+
 ---
 
 # Part B: What was planned (Stages 6–9 now built; 🔮 Stage 10 ahead)
@@ -1422,3 +1467,4 @@ flowchart TB
 | **Stub** | A placeholder node that replies "not built yet" until its stage is implemented |
 | **Progress note** | A short line ("Searching the web for ...") a slow step sends while it works |
 | **Sheet operation** | One checked spreadsheet change (add_row, set_cell, delete_row, add_column, rename_column) |
+| **Spelling slip correction** | Using the one clearly closest existing name when a name isn't found, and saying so |

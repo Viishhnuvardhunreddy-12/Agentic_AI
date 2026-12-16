@@ -60,7 +60,8 @@ def test_render_text_strips_markup():
 def test_write_then_read_back(env, fmt):
     tools, ws, _ = env
     path = tools.write_markdown_doc(fmt, MD, filename="weekly report")
-    assert path.parent == ws / "generated_documents" and path.name == f"weekly_report.{fmt}"
+    folder = {"md": "mds", "txt": "texts", "docx": "docs", "pdf": "pdfs"}[fmt]
+    assert path.parent == ws / "generated_documents" / folder and path.name == f"weekly_report.{fmt}"
     text = tools.read(str(path)).text
     assert "Weekly report" in text and "New customer signed" in text and "Laptops" in text
 
@@ -84,7 +85,7 @@ def test_never_overwrites_existing_file(env):
 def test_filename_cannot_escape_output_folder(env):
     tools, ws, _ = env
     path = tools.write_markdown_doc("txt", "hi", filename="../../.ssh/authorized_keys")
-    assert path.parent == ws / "generated_documents" and path.name == "authorized_keys.txt"
+    assert path.parent == ws / "generated_documents" / "texts" and path.name == "authorized_keys.txt"
     assert safe_stem("../x/.hidden") == "hidden"
 
 
@@ -197,3 +198,85 @@ def test_pdf_has_page_numbers_and_items(env):
     path = tools.write_markdown_doc("pdf", "1. Alpha. 2. Beta. 3. Gamma.", title="Tips")
     text = tools.read(str(path)).text
     assert "Page 1" in text and "Gamma." in text
+
+
+# ------------------------------------------------------------ type folders (Dec 2026)
+
+
+def test_new_documents_go_to_type_folders(env):
+    tools, ws, _ = env
+    out = ws / "generated_documents"
+    expected = {"pdf": "pdfs", "docx": "docs", "md": "mds", "txt": "texts"}
+    for fmt, folder in expected.items():
+        path = tools.write_markdown_doc(fmt, "# Notes\n\nHello.", filename="notes")
+        assert path == out / folder / f"notes.{fmt}"
+    sheet = tools.write_table(["Name", "Marks"], [["Aarav", "78"]], filename="marks")
+    assert sheet == out / "spreadsheets" / "marks.xlsx"
+    # every type folder exists from the start, so the user sees the layout
+    assert {p.name for p in out.iterdir() if p.is_dir()} >= {"pdfs", "docs", "spreadsheets", "mds", "texts"}
+
+
+def test_same_name_in_type_folder_gets_number(env):
+    tools, ws, _ = env
+    first = tools.write_markdown_doc("pdf", "# A\n\nx", filename="report")
+    second = tools.write_markdown_doc("pdf", "# B\n\ny", filename="report")
+    assert first.name == "report.pdf" and second.name == "report (1).pdf"
+    assert first.parent == second.parent == ws / "generated_documents" / "pdfs"
+
+
+def test_edited_copy_goes_to_spreadsheets(env):
+    from openpyxl import Workbook
+
+    from app.tools.sheet_edits import SheetEdits, SheetOp, check_ops
+
+    tools, ws, dl = env
+    src = dl / "class.xlsx"
+    wb = Workbook()
+    wb.active.append(["Name", "Marks"])
+    wb.active.append(["Ravi", 50])
+    wb.save(src)
+    checked = check_ops(src, SheetEdits(sheet="", ops=[SheetOp(op="set_cell", row=2, column="Marks", value="90")]))
+    copy = tools.edited_sheet_copy(src, checked)
+    assert copy == ws / "generated_documents" / "spreadsheets" / "class_edited.xlsx"
+    assert tools.is_own_document(copy) and not tools.is_own_document(src)
+
+
+def test_old_flat_document_is_still_own(env):
+    tools, ws, _ = env
+    old = ws / "generated_documents" / "old.pdf"
+    old.write_bytes(b"%PDF-1.4")
+    assert tools.is_own_document(old)
+    assert tools.is_own_document(tools.write_markdown_doc("md", "# x\n\ny", filename="x"))
+    nested = ws / "generated_documents" / "pdfs" / "sub"
+    nested.mkdir()
+    (nested / "deep.pdf").write_bytes(b"%PDF-1.4")
+    assert not tools.is_own_document(nested / "deep.pdf")
+
+
+def test_sources_do_not_collide_flat_and_typed(env):
+    tools, ws, _ = env
+    out = ws / "generated_documents"
+    flat = out / "report.md"
+    flat.write_text("# Old\n\nold text\n", encoding="utf-8")
+    (out / ".sources").mkdir(exist_ok=True)
+    (out / ".sources" / "report.md.md").write_text("# Old\n\nold text\n", encoding="utf-8")
+    new = tools.write_markdown_doc("md", "# New\n\nnew text", filename="report")
+    assert new == out / "mds" / "report.md"
+    assert "old text" in tools.editable_text(flat)
+    assert "new text" in tools.editable_text(new)
+    assert (out / ".sources" / "mds" / "report.md.md").is_file()
+
+
+def test_find_document_exact_fuzzy_and_ambiguous(env):
+    tools, ws, dl = env
+    mine = tools.write_table(["Name"], [["Sita"]], filename="student_marks")
+    assert tools.find_document("student_marks.xlsx") == (mine, "")
+    found, note = tools.find_document("studnet_marks.xlsx")
+    assert found == mine and "studnet_marks.xlsx" in note and "student_marks.xlsx" in note
+    (dl / "lecture.pdf").write_bytes(b"%PDF-1.4")
+    assert tools.find_document("lecture.pdf") == (dl / "lecture.pdf", "")
+    (dl / "notes").mkdir()
+    (dl / "notes" / "lecture.pdf").write_bytes(b"%PDF-1.4")
+    with pytest.raises(DocumentError, match="2 files named lecture.pdf"):
+        tools.find_document("lecture.pdf")
+    assert tools.find_document("nothing_like_it.docx") == (None, "")

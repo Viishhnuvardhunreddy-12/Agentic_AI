@@ -186,7 +186,7 @@ def test_users_own_spreadsheet_is_never_replaced(home):
     reply = result["messages"][-1].content
     assert "__interrupt__" not in result and "isn't a document I made" in reply and "Add row: Anu | 70" in reply
     assert tools.fingerprint(original) == before
-    copy = tools.output_dir / "marks_edited.xlsx"
+    copy = tools.output_dir / "spreadsheets" / "marks_edited.xlsx"
     assert [c.value for c in load_workbook(copy)["Marks"][5]][:2] == ["Anu", 70]
 
 

@@ -5,12 +5,15 @@ Pure Python, no model calls. Safety rules enforced here, not by the model:
   * reading is capped (file size, PDF pages, spreadsheet rows, characters) so a large
     file can't flood the model's 8K context
   * text read from a file is DATA; callers must present it to the model as untrusted
-  * writing only creates NEW files inside the generated-documents folder. An existing
-    file is never replaced: a clash gets " (1)", " (2)", ... added to the name
+  * writing only creates NEW files inside the generated-documents folder, one subfolder per
+    type (pdfs, docs, spreadsheets, mds, texts). An existing file is never replaced: a clash
+    gets " (1)", " (2)", ... added to the name. Nothing outside that folder is ever written:
+    Downloads and Documents are only read
   * the one exception is `replace_document`, called only after the user approved an update
     of a document the assistant made itself: the old version is moved to the trash first
-  * each Markdown-based document keeps its Markdown source in generated_documents/.sources/
-    (hidden, so PathGuard keeps the model away from it), so updates keep the formatting
+  * each Markdown-based document keeps its Markdown source in generated_documents/.sources/,
+    at the same relative path (.sources/pdfs/report.pdf.md; hidden, so PathGuard keeps the
+    model away from it), so updates keep the formatting
   * spreadsheet cells that start with "=" are stored as text, never as formulas
 """
 
@@ -21,18 +24,25 @@ import logging
 import os
 import re
 import time
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 from app.security.audit import AuditLog
 from app.security.permissions import PathGuard, PermissionDenied
-from app.tools.file_tools import _human_size, _unique
+from app.tools.fuzzy import best_match, corrected_note
 
 log = logging.getLogger(__name__)
 
 READABLE = {".pdf", ".docx", ".md", ".txt", ".xlsx", ".csv"}
 WRITABLE = ("pdf", "docx", "md", "txt", "xlsx")
+# Every new document goes into the subfolder of its type (the user's layout, Dec 2026).
+TYPE_FOLDERS: dict[str, str] = {"pdf": "pdfs", "docx": "docs", "xlsx": "spreadsheets",
+                                "md": "mds", "txt": "texts"}
+# finding a document by name: how far and how much of the allowed folders is searched
+_SEARCH_DEPTH = 6
+_SEARCH_ENTRIES = 20_000
 
 # Fonts with wide Unicode coverage (Ubuntu ships DejaVu). Fallback: built-in Helvetica.
 _DEJAVU = Path("/usr/share/fonts/truetype/dejavu")
@@ -40,6 +50,25 @@ _DEJAVU = Path("/usr/share/fonts/truetype/dejavu")
 
 class DocumentError(Exception):
     """A document could not be read or written. The message is safe to show the user."""
+
+
+def human_size(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
+
+
+def unique_path(path: Path) -> Path:
+    """`path`, or "name (1).ext", "name (2).ext", ... when that name is taken."""
+    if not path.exists():
+        return path
+    for i in range(1, 10_000):
+        cand = path.with_name(f"{path.stem} ({i}){path.suffix}")
+        if not cand.exists():
+            return cand
+    raise DocumentError(f"Too many files called {path.name}.")
 
 
 @dataclass
@@ -169,6 +198,8 @@ class DocumentTools:
         self.guard = guard
         self.audit = audit
         self.output_dir = guard.resolve(output_dir)  # must itself be inside an allowed root
+        for fmt in TYPE_FOLDERS:  # the user sees the layout from the start
+            self.folder_for(fmt).mkdir(parents=True, exist_ok=True)
         self.max_read_chars = max_read_chars
         self.max_pdf_pages = max_pdf_pages
         self.max_file_bytes = max_file_bytes
@@ -188,7 +219,7 @@ class DocumentTools:
         size = path.stat().st_size
         if size > self.max_file_bytes:
             raise DocumentError(
-                f"{path.name} is {_human_size(size)}, over the {_human_size(self.max_file_bytes)} limit."
+                f"{path.name} is {human_size(size)}, over the {human_size(self.max_file_bytes)} limit."
             )
         try:
             if ext == ".pdf":
@@ -298,12 +329,17 @@ class DocumentTools:
         if fmt not in WRITABLE:
             raise DocumentError(f"I can't write .{fmt} files. I can write: {', '.join(WRITABLE)}.")
         stem = safe_stem(filename) or safe_stem(title) or "document"
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-        path = _unique(self.output_dir / f"{stem}.{fmt}", set())
-        # final guard check: the name can't escape the output folder
-        if path.parent != self.output_dir:
+        folder = self.folder_for(fmt)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = unique_path(folder / f"{stem}.{fmt}")
+        # final guard check: the name can't escape the type folder
+        if path.parent != folder:
             raise PermissionDenied("Invalid file name.")
         return path
+
+    def folder_for(self, fmt: str) -> Path:
+        """The subfolder new documents of this type go into, e.g. generated_documents/pdfs."""
+        return self.output_dir / TYPE_FOLDERS[fmt.lower().lstrip(".")]
 
     def _reserve(self, path: Path) -> Path:
         """Create the file exclusively, so a file that appeared meanwhile is never replaced."""
@@ -312,7 +348,7 @@ class DocumentTools:
                 with path.open("xb"):
                     return path
             except FileExistsError:
-                path = _unique(path, set())
+                path = unique_path(path)
         raise DocumentError("Couldn't find a free file name.")
 
     def write_markdown_doc(self, fmt: str, markdown: str, *, title: str = "", filename: str = "",
@@ -356,11 +392,78 @@ class DocumentTools:
 
     # ------------------------------------------------------------------ updating
     def is_own_document(self, path: Path) -> bool:
-        """True for files the assistant wrote itself (directly in generated_documents)."""
-        return path.parent == self.output_dir
+        """True for files the assistant wrote itself: in a type folder (pdfs/, docs/, ...) or,
+        for documents made before the type folders existed, directly in generated_documents."""
+        return path.parent == self.output_dir or path.parent in {self.folder_for(f) for f in TYPE_FOLDERS}
 
     def _source_path(self, path: Path) -> Path:
-        return self.output_dir / ".sources" / f"{path.name}.md"
+        """generated_documents/.sources/<path inside generated_documents>.md: a new pdfs/report.pdf
+        and an old flat report.pdf keep separate sources."""
+        rel = path.relative_to(self.output_dir) if path.is_relative_to(self.output_dir) else Path(path.name)
+        return self.output_dir / ".sources" / f"{rel}.md"
+
+    # ------------------------------------------------------------------ finding by name
+    def own_documents(self, suffix: str = "") -> list[Path]:
+        """The assistant's documents (type folders and the old flat folder), newest first."""
+        found = []
+        for folder in [self.output_dir, *(self.folder_for(f) for f in TYPE_FOLDERS)]:
+            try:
+                found += [p for p in folder.iterdir() if p.is_file() and not p.is_symlink()
+                          and not p.name.startswith(".") and (not suffix or p.suffix.lower() == suffix)]
+            except OSError:
+                continue
+        return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+
+    def _files_named_in_roots(self) -> dict[str, list[Path]]:
+        """Document files in the allowed folders by name (hidden folders, .trash and symlinks
+        skipped; the search stops after _SEARCH_ENTRIES entries)."""
+        by_name: dict[str, list[Path]] = defaultdict(list)
+        seen = 0
+        for root in self.guard.roots:
+            base_depth = len(root.path.parts)
+            for dirpath, dirnames, filenames in os.walk(root.path, followlinks=False):
+                seen += len(dirnames) + len(filenames)
+                if seen > _SEARCH_ENTRIES:
+                    return by_name
+                depth = len(Path(dirpath).parts) - base_depth
+                dirnames[:] = [] if depth >= _SEARCH_DEPTH else sorted(d for d in dirnames if not d.startswith("."))
+                for f in filenames:
+                    p = Path(dirpath) / f
+                    if not f.startswith(".") and Path(f).suffix.lower() in READABLE and not p.is_symlink():
+                        by_name[f].append(p)
+        return by_name
+
+    def find_document(self, name: str) -> tuple[Path | None, str]:
+        """A document named by the user without its folder: (path, note) or (None, "").
+        The assistant's own documents first, then the allowed folders (Downloads, Documents).
+        No exact name: the one clearly closest name of the same type ("studnet_marks.xlsx"),
+        and the note says so. Several files with that exact name: DocumentError (which one?)."""
+        name = Path(name.strip().strip("'\"")).name
+        suffix = Path(name).suffix.lower()
+        if not name or name.startswith(".") or suffix not in READABLE:
+            return None, ""
+        mine = self.own_documents(suffix)
+        for p in mine:
+            if p.name.lower() == name.lower():
+                return p, ""
+        close = best_match(name, [p.name for p in mine], cutoff=0.8)
+        if close is not None:
+            return next(p for p in mine if p.name == close), corrected_note(name, close)
+        by_name = self._files_named_in_roots()
+        exact = [p for n, ps in by_name.items() if n.lower() == name.lower() for p in ps
+                 if not self.is_own_document(p)]
+        if len(exact) == 1:
+            return exact[0], ""
+        if exact:
+            where = ", ".join(self.guard.display(p.parent) for p in exact[:5])
+            raise DocumentError(f"There are {len(exact)} files named {name} (in {where}). "
+                                "Please say which one, with its folder.")
+        same_kind = {n: ps for n, ps in by_name.items() if Path(n).suffix.lower() == suffix}
+        close = best_match(name, same_kind, cutoff=0.8)
+        if close is None or len(same_kind[close]) != 1:
+            return None, ""
+        found = same_kind[close][0]
+        return found, f"{corrected_note(name, close)} It is in {self.guard.display(found.parent)}."
 
     def _save_source(self, path: Path, markdown: str) -> None:
         try:
@@ -414,7 +517,7 @@ class DocumentTools:
     def _swap_in(self, path: Path, tmp: Path) -> Path:
         """Move the current file to the workspace trash and the new version (tmp) into its place."""
         self.guard.trash.mkdir(parents=True, exist_ok=True)
-        trashed = _unique(self.guard.trash / f"{time.strftime('%Y%m%d-%H%M%S')}_{path.name}", set())
+        trashed = unique_path(self.guard.trash / f"{time.strftime('%Y%m%d-%H%M%S')}_{path.name}")
         os.replace(path, trashed)   # same filesystem: an atomic rename
         os.replace(tmp, path)
         return trashed
@@ -438,7 +541,7 @@ class DocumentTools:
         size = path.stat().st_size
         if size > self.max_file_bytes:
             raise DocumentError(
-                f"{path.name} is {_human_size(size)}, over the {_human_size(self.max_file_bytes)} limit.")
+                f"{path.name} is {human_size(size)}, over the {human_size(self.max_file_bytes)} limit.")
 
     @staticmethod
     def fingerprint(path: Path) -> str:
@@ -451,7 +554,8 @@ class DocumentTools:
 
     def edited_sheet_copy(self, path: Path, checked, *, thread_id: str = "") -> Path:
         """Apply checked spreadsheet edits to a NEW file "<name> edited.xlsx" in
-        generated_documents/ (for files the assistant didn't make: those are never replaced)."""
+        generated_documents/spreadsheets/ (for files the assistant didn't make: those are never
+        replaced)."""
         from app.tools.sheet_edits import apply_ops
 
         path = self.guard.resolve(path, must_exist=True)

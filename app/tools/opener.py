@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.security.permissions import PathGuard, PermissionDenied
+from app.tools.fuzzy import best_match, corrected_note
 
 # Viewed, never run. Anything else (.sh, .py, .desktop, .AppImage, .html, .exe ...) is refused.
 OPENABLE = {
@@ -116,10 +117,26 @@ def parse_open_request(text: str) -> OpenRequest | None:
                 return None  # more than one thing to do: not just an open
             target = re.sub(r"^(?:the|my|our|a)\s+", "", raw, flags=re.I).strip()
             target = re.sub(r"\s+(?:app|application|program)$", "", target, flags=re.I)
+            target = named_target(target)
             if lang != "en":
                 target = re.sub(r"\s*(?:को|ని|ను)$", "", target).strip()
             return OpenRequest(target, raw, lang)
     return None
+
+
+# "folder named downloads", "the directory called gen_ai", "file named gd.pdf", "folder reports"
+_NAMED = re.compile(r"^(?:(?:the|a|my)\s+)?(?P<kind>folder|directory|file|document)\s+"
+                    r"(?:(?:named|called)\s+)?['\"]?(?P<name>[^'\"]+?)['\"]?$", re.I)
+
+
+def named_target(target: str) -> str:
+    """"folder named downloads" -> "downloads folder" (seen on the laptop: it went to the file agent,
+    which couldn't open anything); "file named gd.pdf" -> "gd.pdf"."""
+    m = _NAMED.match(target.strip())
+    if not m or m.group("name").lower() in ("manager", "explorer"):
+        return target
+    name = re.sub(r"^(?:the|my)\s+", "", m.group("name").strip(), flags=re.I)
+    return f"{name} folder" if m.group("kind").lower() in ("folder", "directory") else name
 
 
 def _desktop_available() -> bool:
@@ -155,7 +172,14 @@ class Opener:
     def app_name(self, target: str) -> str | None:
         key = target.strip().lower()
         key = _APP_ALIASES.get(key, key)
-        return key if key in self.apps else None
+        if key in self.apps:
+            return key
+        # "firefx", "calculater": the one clearly closest app name (or alias)
+        close = best_match(key, [*self.apps, *(a for a in _APP_ALIASES if a.isascii())], cutoff=0.8)
+        if close is None:
+            return None
+        close = _APP_ALIASES.get(close, close)
+        return close if close in self.apps else None
 
     def handles(self, req: OpenRequest) -> bool:
         """True when the target is an app, an earlier document or something path-like; other
@@ -165,7 +189,8 @@ class Opener:
         if _LOOKS_LIKE_PATH.search(req.target) or _FOLDER_ALIASES.get(req.target):
             return True
         name = _FOLDER_WORDS.sub("", req.target).strip()
-        return name.lower() in self._known_names()
+        known = self._known_names()
+        return name.lower() in known or best_match(name, known, cutoff=0.8) is not None
 
     def _known_names(self) -> set[str]:
         names = {r.name.lower() for r in self.guard.roots} | {"workspace", "assistant workspace", "trash",
@@ -189,10 +214,12 @@ class Opener:
         if _PREVIOUS.match(req.target):
             if not previous:
                 raise OpenError("Which file should I open? I haven't saved a document in this conversation yet.")
-            path = self._find(previous)
+            path, note = self._find(previous)
         else:
-            path = self._find(req.target)
-        return self._open_path(path)
+            path, note = self._find(req.target)
+        opened = self._open_path(path)
+        opened.note = note
+        return opened
 
     @staticmethod
     def _url(target: str) -> str | None:
@@ -241,7 +268,7 @@ class Opener:
                             "runs in Docker), so I can't open it.")
 
     # ------------------------------------------------------------------ where is it?
-    def _find(self, target: str) -> Path:
+    def _find(self, target: str) -> tuple[Path, str]:
         name = _FOLDER_WORDS.sub("", target.strip()).strip()
         name = _FOLDER_ALIASES.get(name, name)
         special = {"workspace": self.guard.workspace, "assistant workspace": self.guard.workspace,
@@ -250,23 +277,42 @@ class Opener:
             special |= {"generated documents": self.documents_dir, "generated_documents": self.documents_dir,
                         "documents folder": self.documents_dir}
         if name.lower() in special and special[name.lower()].exists():
-            return special[name.lower()]
-        try:
-            path = self.guard.resolve(name)
-        except PermissionDenied:
-            raise
+            return special[name.lower()], ""
+        path = self.guard.resolve(name)  # PermissionDenied for paths outside the allowed folders
         if path.exists():
-            return path
+            return path, ""
         # not where the name points: look for it by name in the allowed folders
-        found = self._search(Path(name).name, file=bool(Path(name).suffix))
+        is_file = bool(Path(name).suffix)
+        found = self._search(Path(name).name, file=is_file)
         if len(found) == 1:
-            return found[0]
+            return found[0], ""
         if found:
             where = ", ".join(self.guard.display(p.parent) for p in found[:5])
             raise OpenError(f"There are {len(found)} called {Path(name).name} (in {where}). Please say which one.")
+        # a spelling slip ("downloadds", "gradient_descnts.pdf"): the one clearly closest name
+        close = self._closest(Path(name).name, file=is_file)
+        if close is not None:
+            return close, corrected_note(Path(name).name, close.name)
         raise OpenError(f"I can't find {name} in your allowed folders.")
 
-    def _search(self, name: str, *, file: bool, max_depth: int = 5, max_entries: int = 20000) -> list[Path]:
+    def _closest(self, name: str, *, file: bool) -> Path | None:
+        by_name: dict[str, list[Path]] = {}
+        if not file:
+            for root in self.guard.roots:
+                by_name.setdefault(root.name, []).append(root.path)
+        for p in self._search("", file=file, collect=True):
+            by_name.setdefault(p.name, []).append(p)
+        if file:  # compare like with like: report.pdf with other PDFs first
+            same_kind = {n: ps for n, ps in by_name.items() if Path(n).suffix.lower() == Path(name).suffix.lower()}
+            by_name = same_kind or by_name
+        close = best_match(name, by_name, cutoff=0.8)
+        if close is None or len(by_name[close]) != 1:
+            return None  # nothing close, or that name exists in two places
+        return by_name[close][0]
+
+    def _search(self, name: str, *, file: bool, max_depth: int = 5, max_entries: int = 20000,
+                collect: bool = False) -> list[Path]:
+        """Files (or folders) called `name` in the allowed folders; with collect=True, all of them."""
         found: list[Path] = []
         seen = 0
         wanted = name.lower()
@@ -279,7 +325,7 @@ class Opener:
                 depth = len(Path(dirpath).parts) - base
                 dirnames[:] = [] if depth >= max_depth else sorted(d for d in dirnames if not d.startswith("."))
                 for entry in (filenames if file else dirnames):
-                    if entry.lower() == wanted:
+                    if collect or entry.lower() == wanted:
                         p = Path(dirpath) / entry
                         if not p.is_symlink():
                             found.append(p)
@@ -288,12 +334,14 @@ class Opener:
 
 def describe(opened: Opened) -> str:
     if opened.kind == "app":
-        return f"Opened {opened.what}."
-    if opened.kind == "folder":
-        return f"Opened {opened.what} in the file manager."
-    if opened.kind == "website":
-        return f"Opened {opened.what} in your browser."
-    return f"Opened {opened.what}."
+        text = f"Opened {opened.what}."
+    elif opened.kind == "folder":
+        text = f"Opened {opened.what} in the file manager."
+    elif opened.kind == "website":
+        text = f"Opened {opened.what} in your browser."
+    else:
+        text = f"Opened {opened.what}."
+    return f"{text} ({opened.note})" if opened.note else text
 
 
 def check_apps(apps: dict[str, Sequence[str]]) -> dict[str, list[str]]:

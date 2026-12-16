@@ -24,6 +24,7 @@ from typing import Literal
 
 from app.security.audit import AuditLog
 from app.security.permissions import PathGuard, PermissionDenied
+from app.tools.fuzzy import best_match, corrected_note
 
 log = logging.getLogger(__name__)
 
@@ -153,6 +154,10 @@ def _walk_files(folder: Path, recursive: bool):
 # ===================================================================== tool class
 
 
+def _with_notes(text: str, notes: list[str]) -> str:
+    return "\n".join([*(f"({n})" for n in notes), text]) if notes else text
+
+
 class FileTools:
     def __init__(self, guard: PathGuard, audit: AuditLog, *, max_entries: int = 200,
                  max_operations: int = 500, max_hash_bytes: int = 500 * 2**20) -> None:
@@ -163,14 +168,65 @@ class FileTools:
         self.max_hash_bytes = max_hash_bytes
 
     def _folder(self, raw: str) -> Path:
-        p = self.guard.resolve(raw, must_exist=True)
+        p, _notes = self._existing_folder(raw)
+        return p
+
+    def _existing_folder(self, raw: str) -> tuple[Path, list[str]]:
+        """A folder that must exist; a misspelt name ("Downlods") is corrected when one existing
+        folder is clearly meant, and the note says so."""
+        try:
+            p = self.guard.resolve(raw, must_exist=True)
+            notes: list[str] = []
+        except PermissionDenied as exc:
+            if "does not exist" not in str(exc):
+                raise
+            fixed, notes = self.fix_path(raw)
+            if not notes or not fixed.exists():
+                raise
+            p = fixed
         if not p.is_dir():
             raise PermissionDenied(f"'{raw}' is not a folder.")
-        return p
+        return p, notes
+
+    def fix_path(self, raw: str, *, keep_last: bool = False) -> tuple[Path, list[str]]:
+        """The path with misspelt folder names corrected ("Documnets/reprots" -> Documents/reports),
+        part by part from the top, only where ONE existing folder is clearly meant. Parts that are
+        new stay as written (a move creates them). keep_last: never change the last part (a folder
+        the user wants to create). Raises PermissionDenied for paths outside the allowed folders."""
+        path = self.guard.resolve(raw)
+        if path.exists():
+            return path, []
+        root = self.guard.root_of(path)
+        parts = list(path.relative_to(root.path).parts)
+        cur, notes = root.path, []
+        if root.path == self.guard.workspace and parts and not (cur / parts[0]).exists():
+            # "Downlods/x" lands in the workspace: it may be a misspelt allowed folder
+            names = {r.name: r.path for r in self.guard.roots if r.path != self.guard.workspace}
+            close = best_match(parts[0], list(names), cutoff=0.8)
+            if close is not None and not (keep_last and len(parts) == 1):
+                notes.append(corrected_note(parts[0], close))
+                cur, parts = names[close], parts[1:]
+        for i, part in enumerate(parts):
+            nxt = cur / part
+            last = i == len(parts) - 1
+            if nxt.exists() or not cur.is_dir() or "." in part or (keep_last and last):
+                cur = nxt
+                continue
+            subdirs = [c.name for c in cur.iterdir() if c.is_dir() and not c.name.startswith(".")]
+            close = best_match(part, subdirs, cutoff=0.8)
+            if close is None:
+                cur = nxt  # a new folder: the rest of the path is new too
+                continue
+            notes.append(corrected_note(part, close))
+            cur = cur / close
+        return self.guard.resolve(cur), notes
 
     # ------------------------------------------------------------- read-only tools
     def list_folder(self, path: str) -> str:
-        folder = self._folder(path)
+        folder, notes = self._existing_folder(path)
+        return _with_notes(self._list(folder), notes)
+
+    def _list(self, folder: Path) -> str:
         entries = [p for p in sorted(folder.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))
                    if not p.name.startswith(".")]
         if not entries:
@@ -186,7 +242,10 @@ class FileTools:
         return "\n".join(lines)
 
     def search_files(self, folder: str, pattern: str, recursive: bool = True) -> str:
-        base = self._folder(folder)
+        base, notes = self._existing_folder(folder)
+        return _with_notes(self._search(base, pattern, recursive), notes)
+
+    def _search(self, base: Path, pattern: str, recursive: bool) -> str:
         pat = normalize_pattern(pattern)
         hits = [p for p in _walk_files(base, recursive) if fnmatch.fnmatch(p.name.lower(), pat)]
         if not hits:
@@ -238,8 +297,8 @@ class FileTools:
     # ------------------------------------------------------------------ planners
     def plan_create_folders(self, base_path: str, subfolders: list[str] | None = None,
                             empty_files: list[str] | None = None) -> Plan:
-        base = self.guard.resolve(base_path)
-        plan = Plan(f"Create {self.guard.display(base)}")
+        base, fixed_notes = self.fix_path(base_path, keep_last=True)  # the new folder's name stays
+        plan = Plan(f"Create {self.guard.display(base)}", notes=list(fixed_notes))
         taken: set[Path] = set()
         targets: list[tuple[OpKind, Path]] = [("mkdir", base)]
         for sub in subfolders or []:
@@ -306,11 +365,39 @@ class FileTools:
                 where = ", ".join(self.guard.display(m.parent) for m in matches[:5])
                 raise PermissionDenied(f"'{raw}' does not exist, and there are {len(matches)} files named "
                                        f"{name} (in {where}). Please say which one.") from exc
+            close = self.closest_file(name)  # a spelling slip: "gradient_descnts.pdf"
+            if close is not None:
+                src = self._check_source(str(close))
+                return src, [f"{corrected_note(name, close.name)} It is in {self.guard.display(close.parent)}."]
             raise
+
+    def closest_file(self, name: str) -> Path | None:
+        """The one file in the allowed folders whose name is clearly closest to `name` (same kind
+        of file first), or None. The search stops after 20,000 entries like find_by_name."""
+        by_name: dict[str, list[Path]] = defaultdict(list)
+        seen = 0
+        for root in self.guard.roots:
+            base_depth = len(root.path.parts)
+            for dirpath, dirnames, filenames in os.walk(root.path, followlinks=False):
+                seen += len(dirnames) + len(filenames)
+                if seen > 20000:
+                    break
+                depth = len(Path(dirpath).parts) - base_depth
+                dirnames[:] = [] if depth >= 6 else sorted(d for d in dirnames if not d.startswith("."))
+                for f in filenames:
+                    if not f.startswith("."):
+                        by_name[f].append(Path(dirpath) / f)
+        same_kind = {n: ps for n, ps in by_name.items() if Path(n).suffix.lower() == Path(name).suffix.lower()}
+        pool = same_kind or by_name
+        close = best_match(name, pool, cutoff=0.8)
+        if close is None or len(pool[close]) != 1:
+            return None
+        return pool[close][0]
 
     def plan_move(self, source: str, destination: str) -> Plan:
         src, found_notes = self._locate_source(source)
-        dst = self.guard.resolve(destination)
+        dst, dest_notes = self.fix_path(destination)  # "Documnets/reports" -> Documents/reports
+        found_notes = [*found_notes, *dest_notes]
         if dst.is_dir():
             dst = dst / src.name  # "move X into folder"
         elif not dst.exists() and not dst.suffix and src.is_file() and src.suffix:
@@ -334,13 +421,13 @@ class FileTools:
                            recursive: bool = False) -> Plan:
         """Move EVERY file in `folder` whose name matches `pattern` into `destination`.
         Code finds the files, so none are missed (the model doesn't have to list them)."""
-        base = self._folder(folder)
-        dest = self.guard.resolve(destination)
+        base, notes = self._existing_folder(folder)
+        dest, dest_notes = self.fix_path(destination)
         if dest.exists() and not dest.is_dir():
             raise PermissionDenied(f"'{destination}' is a file, not a folder.")
         pat = normalize_pattern(pattern)
         plan = Plan(f"Move files matching '{pat}' from {self.guard.display(base)} "
-                    f"to {self.guard.display(dest)}")
+                    f"to {self.guard.display(dest)}", notes=[*notes, *dest_notes])
         if not dest.exists():
             plan.operations.append(Operation("mkdir", str(dest)))
         taken: set[Path] = set()
@@ -369,8 +456,8 @@ class FileTools:
                     found_notes)
 
     def plan_organize_by_type(self, folder: str) -> Plan:
-        base = self._folder(folder)
-        plan = Plan(f"Organize {self.guard.display(base)} by file type")
+        base, notes = self._existing_folder(folder)
+        plan = Plan(f"Organize {self.guard.display(base)} by file type", notes=list(notes))
         taken: set[Path] = set()
         made: set[Path] = set()
         skipped = 0

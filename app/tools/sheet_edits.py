@@ -22,6 +22,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.tools.document_tools import DocumentError, _set_cell, _typed
+from app.tools.fuzzy import best_match
 
 log = logging.getLogger(__name__)
 
@@ -134,6 +135,9 @@ def _column(header: list[str], name: str) -> int:
         from openpyxl.utils import column_index_from_string
 
         return column_index_from_string(wanted.upper())
+    close = best_match(name, header, cutoff=0.75)  # "mark" -> "Marks", "phone no" -> "Phone No."
+    if close is not None:
+        return header.index(close) + 1
     raise DocumentError(f"There is no column called {name!r}. Columns: {', '.join(header)}.")
 
 

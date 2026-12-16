@@ -37,6 +37,8 @@ FILE_AGENT_PROMPT = f"""You manage files and folders on the user's computer by c
 Paths: "Downloads" and "Documents" mean the user's folders of those names (e.g. "Downloads/report.pdf").
 Any other relative path is inside the assistant workspace (e.g. "projects/demo").
 The user may write folder names with a slash ("/Downloads", "/gen_ai"): pass them as written.
+The user may misspell a folder or file name ("downlods"): pass it as written; the system finds the
+closest existing name and tells the user.
 Rules:
 - Call the tool(s) needed for the LAST user message. Use only file names the user gave or that
   appear in tool results. Never invent files.

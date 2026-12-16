@@ -22,6 +22,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 
+from app.tools.fuzzy import best_match
+
 Now = Callable[[], datetime]
 
 
@@ -143,6 +145,7 @@ def _country_index(tz_dir: str = _TZ_DIR) -> dict[str, list[tuple[str, str]]]:
 
 
 _COUNTRIES = _country_index()
+_ENGLISH_NAMES = [k for t in (_PLACES, _ZONES, _COUNTRIES) for k in t if k.isascii()]
 
 
 def match_place(text: str) -> tuple[str, list[tuple[str, str]]] | None:
@@ -156,7 +159,12 @@ def match_place(text: str) -> tuple[str, list[tuple[str, str]]] | None:
         if name in table:
             return name, table[name]
     if name.isascii():
-        return None  # typed English names must match exactly ("Atlantis" is not "Atlantic")
+        # a typing slip ("hyderbad", "londn") counts only when one known place is very close;
+        # "Atlantis" (0.875 to "Atlantic") stays unknown and goes to web research
+        close = best_match(name, _ENGLISH_NAMES, cutoff=0.88, min_length=5)
+        if close is None:
+            return None
+        return close, next(t[close] for t in (_PLACES, _ZONES, _COUNTRIES) if close in t)
     native = [k for k in _PLACES if not k.isascii()]
     close = difflib.get_close_matches(name, native, n=1, cutoff=0.8)
     return (close[0], _PLACES[close[0]]) if close else None
@@ -251,8 +259,8 @@ def parse_clock_question(text: str) -> ClockQuestion | None:
         found = match_place(q.place)
         if found:
             q.zones = found[1]
-            if not q.place.isascii():
-                q.place = found[0]  # the correct spelling, without the Telugu "లో"
+            if not q.place.isascii() or found[0] != q.place.strip().lower():
+                q.place = found[0]  # the correct spelling ("hyderbad" -> hyderabad), without the Telugu "లో"
         if not q.zones and q.language != "en":
             q.place = ""  # an unknown word in Hindi/Telugu is more likely a misheard word: use the laptop
     return q
@@ -383,6 +391,7 @@ class SplitQuestion:
 
 def _rest_en(topic: str, place: str, post: str) -> str:
     topic = re.sub(r"\s+", " ", topic.lower())
+    place = place.title() if place.islower() else place
     when = _WHEN.search(post or "")
     when_s = f" {when.group(1).lower()}" if when and when.group(1).lower() not in ("now", "right now") else ""
     if topic in ("news", "headlines"):  # needs no place

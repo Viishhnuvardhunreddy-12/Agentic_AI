@@ -368,15 +368,22 @@ class ResearchAgent:
         self.today = today
 
     def node(self, state: dict, config: RunnableConfig) -> dict[str, Any]:
-        text, _ = self.run(state, config)
-        return self._reply(text)
+        text, _ = self.run(state, config, question=state.get("followup") or None)
+        return {**self._reply(text), "followup": None}
 
-    def run(self, state: dict, config: RunnableConfig, *, for_document: bool = False) -> tuple[str, bool]:
+    def run(self, state: dict, config: RunnableConfig, *, for_document: bool = False,
+            question: str | None = None) -> tuple[str, bool]:
         """Research the last user message. Returns (reply, ok); ok is False when nothing was
         found or the web could not be reached, so a following step (saving a PDF) can stop.
-        for_document: the answer will be saved as a document, so ask for a fuller overview."""
+        for_document: the answer will be saved as a document, so ask for a fuller overview.
+        question: research this instead of the user's message (the weather part of "what's the
+        time and weather in X", after the clock answered the time)."""
         thread = config.get("configurable", {}).get("thread_id", "")
-        recent = [m for m in state["messages"] if isinstance(m, (HumanMessage, AIMessage))]
+        messages = list(state["messages"])
+        if question:  # replace the user's message; drop the replies to it (the clock's answer)
+            last_user = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=-1)
+            messages = [*messages[:max(last_user, 0)], HumanMessage(question)]
+        recent = [m for m in messages if isinstance(m, (HumanMessage, AIMessage))]
         recent = recent[-self.context_messages:]
         asked = str(recent[-1].content) if recent else ""
         try:

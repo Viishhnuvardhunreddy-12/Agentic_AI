@@ -348,4 +348,97 @@ def asked_to_search(text: str) -> bool:
     return bool(_ASKED_SEARCH.search(text))
 
 
-__all__ = ["asked_to_search", "SEARCH_NOTE", "ClockQuestion", "parse_clock_question", "answer", "find_place", "match_place", "now_line", "laptop_now"]
+# --------------------------------------------------------------------------- "time and weather"
+# Seen as a plan: "what's the time and weather in Hyderabad" went to web research as a whole, so
+# the time came from a web page. Now code splits it: the clock answers the time (instant, exact)
+# and research gets only the other part ("what is the weather in Hyderabad"). Only these topics
+# are split, so "the time and space complexity of quicksort" is left alone.
+
+_TOPICS_EN = (r"weather(?:\s+forecast)?|forecast|temperature|climate|humidity|air\s+quality|aqi|"
+              r"rain(?:fall)?|news|headlines")
+_W = r"(?P<w>time|date)"
+_T = rf"(?P<topic>{_TOPICS_EN})"
+_WHEN = re.compile(r"\b(today|tonight|tomorrow|this\s+week|this\s+weekend|right\s+now|now)\b", re.I)
+_SPLIT_EN = [
+    # "what's the time and weather in Hyderabad", "time and temperature in London today"
+    re.compile(rf"^(?P<pre>.*?\b){_W}\s+(?:and|&)\s+(?:the\s+)?{_T}(?P<post>.*)$", re.I),
+    # "what is the weather and time in Tokyo"
+    re.compile(rf"^(?P<pre>.*?\b){_T}\s+(?:and|&)\s+(?:the\s+)?{_W}(?P<post>.*)$", re.I),
+]
+# "what is the time in London and the weather there", "... and how is the weather?"
+_AND_TOPIC_EN = re.compile(
+    rf"^(?P<clock>.+?)\s*,?\s+(?:and|&)\s+(?:(?:also\s+)?(?:what(?:'s|\s+is|\s+about)|how(?:'s|\s+is)|"
+    rf"tell\s+me)\s+)?(?:the\s+)?{_T}(?P<post>.*)$", re.I)
+
+_TOPICS_HI = {"मौसम": "मौसम", "वेदर": "मौसम", "तापमान": "तापमान", "टेम्परेचर": "तापमान"}
+_TOPICS_TE = {"వాతావరణం": "వాతావరణం", "వెదర్": "వాతావరణం", "ఉష్ణోగ్రత": "ఉష్ణోగ్రత", "టెంపరేచర్": "ఉష్ణోగ్రత"}
+
+
+@dataclass
+class SplitQuestion:
+    clock: ClockQuestion       # answered from the laptop clock
+    rest: str                  # what web research gets ("" = no place for it: ask the user)
+    topic: str                 # "weather", "मौसम", ...
+
+
+def _rest_en(topic: str, place: str, post: str) -> str:
+    topic = re.sub(r"\s+", " ", topic.lower())
+    when = _WHEN.search(post or "")
+    when_s = f" {when.group(1).lower()}" if when and when.group(1).lower() not in ("now", "right now") else ""
+    if topic in ("news", "headlines"):  # needs no place
+        return f"What are the latest news headlines{' in ' + place if place else ''}{when_s or ' today'}?"
+    return f"What is the {topic} in {place}{when_s}?" if place else ""
+
+
+def split_clock_question(text: str) -> SplitQuestion | None:
+    """A time/date question joined to a weather (or news) question, split in two, or None.
+    None also when the place isn't in the time-zone database: research then gets it all."""
+    t = re.sub(r"\s+", " ", text).strip()
+    if not t or len(t) > 200:
+        return None
+    for hi in (True, False):  # Hindi, then Telugu
+        topics = _TOPICS_HI if hi else _TOPICS_TE
+        found = next((name for word, name in topics.items() if word in t), None)
+        clock_word = re.search(r"समय|टाइम|बजे|बज" if hi else r"సమయం|టైం|టైమ్|గంటలు", t)
+        if not (found and clock_word):
+            continue
+        place = _place_in_words(t, "में" if hi else "లో")
+        q = parse_clock_question(f"{place} में समय क्या है" if hi else f"{place} సమయం ఎంత")
+        if q is None or (place and not q.zones):
+            return None
+        if hi:
+            rest = f"{place} में {found} कैसा है?" if place else ""
+        else:
+            rest = f"{place} {found} ఎలా ఉంది?" if place else ""
+        return SplitQuestion(q, rest, found)
+
+    for pattern in _SPLIT_EN:
+        m = pattern.match(t)
+        if m:
+            q = parse_clock_question(f"{m.group('pre')}{m.group('w')}{m.group('post')}")
+            if q is None or q.place_unknown:
+                return None
+            return SplitQuestion(q, _rest_en(m.group("topic"), q.place, m.group("post")), m.group("topic"))
+    m = _AND_TOPIC_EN.match(t)
+    if m:
+        q = parse_clock_question(m.group("clock"))
+        if q is None or q.place_unknown:
+            return None
+        post = m.group("post")
+        place = q.place
+        named = re.search(r"\b(?:in|at|for)\s+([\w .'-]+?)\s*(?:today|tomorrow|now)?\s*[?.!]*$", post, re.I)
+        if named and not re.fullmatch(r"there|here", named.group(1).strip(), re.I):
+            place = named.group(1).strip()  # "... and the weather in Delhi": research Delhi
+        return SplitQuestion(q, _rest_en(m.group("topic"), place, post), m.group("topic"))
+    return None
+
+
+NEED_PLACE = {
+    "en": " For the {topic}, please tell me the city, for example: weather in Hyderabad.",
+    "hi": " {topic} के लिए शहर का नाम बताइए, जैसे: हैदराबाद में मौसम।",
+    "te": " {topic} కోసం నగరం పేరు చెప్పండి, ఉదాహరణకు: హైదరాబాద్‌లో వాతావరణం.",
+}
+
+
+__all__ = ["asked_to_search", "SEARCH_NOTE", "ClockQuestion", "parse_clock_question", "answer", "find_place",
+           "match_place", "now_line", "laptop_now", "split_clock_question", "SplitQuestion", "NEED_PLACE"]

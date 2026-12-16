@@ -26,3 +26,6 @@ class AssistantState(TypedDict, total=False):
     # Document agent: a pending update of an existing document and the user's decision.
     doc_plan: dict | None
     doc_approved: bool
+    # The part of a message that web research answers after another step answered the rest
+    # ("what's the time and weather in X": the clock gives the time, research the weather).
+    followup: str | None

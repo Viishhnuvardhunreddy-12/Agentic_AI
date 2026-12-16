@@ -9,7 +9,9 @@
                         ├─ document ─┬─ (read / write) ──────────────────────├─→ END
                         │            └─ doc_approval ─ doc_execute (update) ──┤
                         ├─ research  (search, read pages, answer with sources) ──┤
-                        └─ multi_step  (research, then document; may update) ───┘
+                        ├─ multi_step  (research, then document; may update) ───┤
+                        └─ clock (code) ─┬─ (time/date) ─────────────────────────┤
+                                         └─ research ("...and the weather") ─────┘
                            (code moves "research" to multi_step when the message
                             also names a document format)
 """
@@ -66,7 +68,8 @@ def build_graph(
         decided = clock_agent.route(state) if clock_agent is not None else None
         if decided is None:
             decided = model_router(state)
-        return upgrade_route(decided, state) if multi_step_agent is not None else decided
+        decided = upgrade_route(decided, state) if multi_step_agent is not None else decided
+        return {**decided, "followup": decided.get("followup")}  # never left over from a past turn
 
     nodes["supervisor"] = supervisor
 
@@ -89,7 +92,9 @@ def build_graph(
     destinations: dict[str, str] = {intent: intent for intent in INTENTS}
     if clock_agent is not None:
         add_node("clock", clock_agent.node)
-        graph.add_edge("clock", END)
+        # "time and weather in X": the clock answered the time, research gets the weather
+        graph.add_conditional_edges("clock", lambda s: "research" if s.get("followup") else "end",
+                                    {"research": "research", "end": END})
         destinations["clock"] = "clock"
     if file_agent is not None:
         add_node("file_plan", file_agent.plan_node)

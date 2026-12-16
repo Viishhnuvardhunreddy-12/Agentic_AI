@@ -169,3 +169,96 @@ def test_search_request_gets_a_short_note(tmp_path):
     assert out["intent"] == "clock" and calls == []
     assert out["messages"][-1].content.startswith("In London it's 8:35 AM (GMT)")
     assert "time-zone database" in out["messages"][-1].content
+
+
+# --------------------------------------------------------------------------- time and weather
+
+from app.tools.clock import split_clock_question  # noqa: E402
+
+
+@pytest.mark.parametrize("text, place, rest", [
+    ("what's the time and weather in Hyderabad", "Hyderabad", "What is the weather in Hyderabad?"),
+    ("time and temperature in London today", "London", "What is the temperature in London today?"),
+    ("what is the weather and time in Tokyo", "Tokyo", "What is the weather in Tokyo?"),
+    ("what is the time in London and the weather there", "London", "What is the weather in London?"),
+    ("what time is it in Paris and how's the weather tomorrow", "Paris", "What is the weather in Paris tomorrow?"),
+    ("what is the time in London and the weather in Delhi", "London", "What is the weather in Delhi?"),
+    ("what's the date and news today", "", "What are the latest news headlines today?"),
+    ("what time is it and the weather", "", ""),                       # no place: ask for one
+    ("हैदराबाद में समय और मौसम क्या है", "हैदराबाद", "हैदराबाद में मौसम कैसा है?"),
+    ("హైదరాబాద్‌లో సమయం మరియు వాతావరణం ఎంత", "హైదరాబాద్", "హైదరాబాద్‌లో వాతావరణం ఎలా ఉంది?"),
+])
+def test_time_and_weather_are_split(text, place, rest):
+    split = split_clock_question(text)
+    assert split is not None and split.clock.place == place and split.rest == rest
+
+
+@pytest.mark.parametrize("text", [
+    "what is the time and space complexity of quicksort",   # not a weather topic
+    "time and weather in Atlantis",                          # unknown place: research gets it all
+    "what is the weather in Hyderabad",                      # no time asked
+    "what is the time in London",
+])
+def test_not_split(text):
+    assert split_clock_question(text) is None
+
+
+def test_time_from_the_clock_then_weather_from_research(tmp_path):
+    graph, calls, audit = make_graph(tmp_path)
+    out = graph.invoke({"messages": [HumanMessage("what's the time and weather in London?")]},
+                       {"configurable": {"thread_id": "t"}})
+    replies = [m.content for m in out["messages"][1:]]
+    assert calls == [] and out["intent"] == "clock"
+    assert replies[0].startswith("In London it's 8:35 AM (GMT)")      # the laptop clock, exact
+    assert "research" in replies[1].lower()                           # then the (stub) research step
+    assert audit.tail(1)[0]["then_research"] is True
+    # the next turn doesn't inherit the weather question
+    out = graph.invoke({"messages": [HumanMessage("hello")]}, {"configurable": {"thread_id": "t"}})
+    assert out["followup"] is None and out["intent"] == "chat"
+
+
+def test_time_and_weather_without_a_place_asks_for_one(tmp_path):
+    graph, _, _ = make_graph(tmp_path)
+    out = graph.invoke({"messages": [HumanMessage("what time is it and the weather")]},
+                       {"configurable": {"thread_id": "t"}})
+    assert out["messages"][-1].content == ("It's 2:05 PM (IST) on Friday, 11 December 2026. For the weather, "
+                                           "please tell me the city, for example: weather in Hyderabad.")
+
+
+def test_research_gets_only_the_weather_question(tmp_path):
+    from app.agents.research_agent import ResearchAgent, SearchQuery
+    from app.tools.web_tools import Page, SearchResult
+
+    class Search:
+        def __init__(self):
+            self.queries = []
+
+        def search(self, query, limit=8):
+            self.queries.append(query)
+            return [SearchResult("London weather", "https://w.example/london", "8 C, cloudy")]
+
+    class Fetcher:
+        def fetch_many(self, urls, workers=4):
+            return [Page(urls[0], "London weather", "London: 8 C and cloudy, light rain later.")]
+
+    seen = []
+
+    def query_maker(messages):
+        seen.append(messages[-1].content)
+        return SearchQuery(query="London weather")
+
+    def answerer(messages):
+        seen.append(messages[-1].content)
+        return "It is 8 C and cloudy in London [1]."
+
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    research = ResearchAgent(Search(), Fetcher(), audit, query_maker, answerer)
+    graph = build_graph(FakeListChatModel(responses=["chat"]), lambda m: None, InMemorySaver(),
+                        research_agent=research, clock_agent=ClockAgent(audit, now=now))
+    out = graph.invoke({"messages": [HumanMessage("what's the time and weather in London?")]},
+                       {"configurable": {"thread_id": "t"}})
+    assert out["messages"][1].content.startswith("In London it's 8:35 AM")
+    assert out["messages"][2].content.startswith("It is 8 C and cloudy in London [1].")
+    assert "time" not in seen[0].split("user:")[-1].lower()           # the query maker saw only the weather
+    assert "Question: What is the weather in London?" in seen[1]
+    assert out["followup"] is None

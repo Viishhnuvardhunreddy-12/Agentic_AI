@@ -180,3 +180,59 @@ def test_old_pdf_without_source_keeps_its_structure(home):
     text = tools.editable_text(path)
     assert text.startswith("# Google\n\n") and f"\n\n{body}\n\n" in text
     assert "## Price" in text and "- fast" in text and "[1] Blog - https://b.org" in text
+
+
+# --- "the previous answer" is only the reply right before (laptop, 17 Dec 2026) ----------------
+# "email likho" saved email.md; "hindi me likho" was parsed as "add the previous answer", and
+# the newest real answer (skipping the "Saved" line) was an old, confused chat reply, which was
+# appended under "## हिंदी में ईमेल" instead of the email being written in Hindi.
+
+CONFUSED = "मैं आपके बारे में नहीं सुन सकता या नहीं जानता कि आप किस बात के लिए अपने CEO को छोड़ रहे हैं।"
+EMAIL = "# Email to CEO\n\nSubject: Request for 3-Day Leave\n\nDear [CEO's Name],\n\nI would like to request a 3-day leave."
+
+
+def seed_email(graph, tools):
+    path = tools.write_markdown_doc("md", EMAIL, filename="email")
+    graph.update_state(CFG, {"messages": [
+        HumanMessage("mera ko uttar likho main ne ceo ko holiday leneke liye 3 din bhukar"),
+        AIMessage(CONFUSED),
+        HumanMessage("email likho"),
+        AIMessage(f"Saved {tools.guard.display(path)} (MD, 673 B)."),
+    ]})
+    return path
+
+
+def test_change_right_after_saving_rewrites_the_document_not_an_old_reply(home):
+    hindi = "# सीईओ को ईमेल\n\nविषय: 3 दिन की छुट्टी के लिए अनुरोध\n\nआदरणीय [CEO का नाम],"
+    writer = Recorder(hindi)
+    graph, tools, _ = setup(home, Recorder(req(fmt="md", title="हिंदी में ईमेल")), text_writer=writer)
+    path = seed_email(graph, tools)
+    result = turn(graph, "hindi me likho")
+    summary = result["__interrupt__"][0].value["summary"]
+    assert CONFUSED not in summary                        # the old chat reply is not added
+    prompt = writer.seen[0][1].content
+    assert "<document>" in prompt and "Request for 3-Day Leave" in prompt and "hindi me likho" in prompt
+    graph.invoke(Command(resume={"approved": True}), CFG)
+    assert tools.editable_text(path).startswith("# सीईओ को ईमेल")
+
+
+def test_saving_right_after_saving_converts_that_document(home):
+    graph, tools, _ = setup(home, Recorder(req(action="write", fmt="pdf")))
+    seed_email(graph, tools)
+    reply = turn(graph, "put that in a pdf")["messages"][-1].content
+    assert reply.startswith("Saved ") and "pdfs/" in reply
+    pdf = next((tools.output_dir / "pdfs").glob("*.pdf"))
+    text = tools.read(str(pdf)).text
+    assert "Request for 3-Day Leave" in text and "नहीं सुन सकता" not in text
+
+
+def test_previous_answer_is_only_the_reply_right_before(home):
+    graph, tools, _ = setup(home, Recorder(req(action="write", fmt="md")))
+    graph.update_state(CFG, {"messages": [
+        HumanMessage("explain solar panels"), AIMessage("Solar panels turn light into power."),
+        HumanMessage("thanks"), AIMessage("You're welcome!"),
+    ]})
+    reply = turn(graph, "save that as markdown")["messages"][-1].content
+    assert reply.startswith("Saved ")
+    md = next((tools.output_dir / "mds").glob("*.md")).read_text()
+    assert "You're welcome" in md and "Solar panels" not in md   # what "that" points to

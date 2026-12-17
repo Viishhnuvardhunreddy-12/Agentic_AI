@@ -34,6 +34,7 @@ says so in one sentence instead.
 | + | Time and weather together, progress notes, Excel edits | 🧪 built (Dec 2026); laptop check next |
 | + | Documents-only: type folders, no file/folder management | 🧪 built (16 Dec 2026); laptop check next |
 | + | Web search only when needed (conversions and simple questions are not searched) | 🧪 built (17 Dec 2026); laptop check next |
+| + | Writing in the chat: emails and letters written in full (also from Hinglish), files only when asked, "clear" | 🧪 built (17 Dec 2026); laptop check next |
 | 10 | OpenShell / NemoClaw sandboxing | ⏳ |
 
 ## Documentation

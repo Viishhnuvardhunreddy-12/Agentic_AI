@@ -74,10 +74,12 @@ Consequences:
 
 ```
 START → supervisor (structured-JSON router, no tools)
-          ├─ chat        → direct answer (also conversions and sums: code sends them here)
+          ├─ chat        → direct answer (also conversions, sums and texts to write: emails,
+          │                letters, messages; code sends them here, no file)
           ├─ research    → research subgraph: search → fetch → extract → cite (untrusted);
           │                only when the answer needs the web or the user asks to search
-          ├─ document    → document subgraph: read | write → render | update → APPROVAL → replace
+          ├─ document    → document subgraph: read | write → render | update → APPROVAL → replace;
+          │                not a document task (no file asked for) → chat
           ├─ multi_step  → research, then document (code picks the steps)
           ├─ clock       → time/date from the laptop clock (chosen by code, before the router);
           │                "time and weather in X" → clock, then research for the weather only
@@ -89,10 +91,10 @@ State: SQLite checkpointer (threads). Long-term memory: SQLite store.
 Prefer deterministic nodes and LangGraph subgraphs over adding more independent LLM agents.
 
 Router: 22/23 on `benchmarks/router_eval.py` with the old five intents. The eval was rewritten
-for the four intents on 16 Dec 2026 and extended on 17 Dec (28 router cases + 13 code checks:
-fixed reply, plain search requests, conversions): re-run it on the laptop.
+for the four intents on 16 Dec 2026 and extended on 17 Dec (31 router cases + 16 code checks:
+fixed reply, plain search requests, conversions, texts to write): re-run it on the laptop.
 Don't over-tune the prompt for single cases; specialist subgraphs must re-check that a request
-belongs to them rather than act on a misroute (the document agent answers "not a document task").
+belongs to them rather than act on a misroute (the document agent hands it to chat).
 
 Router intents (`app/graph/routing.py` holds the reference prompt):
 `chat`, `research`, `document`, `multi_step`. The JSON schema lists `reason`
@@ -176,6 +178,9 @@ Structured output with Ollama (lessons from Stage 5):
   the file named (a bare name also looks in its type folder and generated_documents/), else the last "Saved/Updated
   <path> (FMT," reply in the conversation. Previous answer -> appended as a `## heading` section
   (no model text); otherwise the model rewrites the Markdown (`EDIT_PROMPT`, max 4500 chars).
+  "The previous answer" = only the replies to the user's previous message (`last_turn`); when
+  that turn saved a document, "this/that" is the document: an update rewrites it with the model
+  ("hindi me likho" -> the email in Hindi), "put that in a PDF" converts it.
   The assistant's OWN documents are replaced only after approval (`doc_approval` interrupt, no
   model call; `doc_execute`), and the old version goes to `.trash`. Files the assistant didn't
   make are never replaced: the edit becomes "<name>_edited" in its type folder. Each
@@ -598,6 +603,49 @@ design:
   ..." to research by code, "the temperature in tirumala" to the router. Laptop next: the router
   eval and the Tirumala conversation again.
 
+## Writing in the chat, confident replies (17 Dec 2026, 520 tests)
+
+Laptop run (web UI), four faults in one conversation:
+1. "mera ko uttar likho main ne ceo ko holiday leneke liye 3 din bhukar" (Hinglish: write a leave
+   request to the CEO) went to chat, which answered "I can't hear about you ... tell me your
+   purpose". The chat prompt said "one or two sentences" and nothing about writing texts in full
+   or reading Hinglish.
+2. "email likho" went to the document agent, which saved mds/email.md; the user saw only "Saved
+   ... (MD, 673 B)", not the email.
+3. "hindi me likho" was parsed as "add the previous answer": `last_answer` skipped the "Saved" line
+   and appended the old confused reply (1.) to email.md under "## हिंदी में ईमेल" (after approval).
+4. "clear" went to the model as a message.
+
+Fixes:
+- Chat prompt: act with confidence; write a requested email/letter/application/message/reply/
+  poem in full at once, no questions first, unknown details in [square brackets]; an email has
+  subject, greeting, body, closing; can't send emails, write them to copy; Hinglish examples
+  ("mera email likho", "chutti", "ceo ko"): take the most likely meaning, one short question only
+  when truly unclear, never "I can't understand/hear you"; emails in English unless another
+  language is asked for, then the whole text in that language and script.
+- Output cap: `ASSISTANT_CHAT_WRITING_MAX_TOKENS` (1200) instead of 512 for a text to write, a
+  rewording ("hindi me likho") or a hand-over from the document agent (`with_output_cap`:
+  a copy of the ChatOllama with another num_predict). Hindi needs several times more tokens.
+- Code first (`routing.is_writing_request`, in `code_route` after the search check): a writing
+  verb + email/letter/application/message/reply/post/poem/story/note/... (also Hinglish:
+  "email likho", "uttar likho", "message bana do", Telugu "rayi") -> chat, unless the message
+  asks for a file (`asks_for_file`: a format, file, document, save, report, notes, table, a
+  file name) or for research. Router and parse prompts: a file only when one is asked for.
+- Document agent re-check: `not_document`, or `write` + source new without a file word ->
+  `{"handoff": "chat"}` (state key, reset by the supervisor; `after_document` -> chat), audit
+  `doc_handoff`. NOT_A_DOCUMENT_REPLY ("That doesn't look like a document task") is gone.
+- Previous answer: `last_turn` (see Updates above). Hinglish rewording ("hindi me likho", "telugu
+  lo rayi", "in english") counts as a rewording (`search_need.is_rewording`): chat before the
+  router after a chat answer; right after a saved document (`previous_turn_saved_a_document`)
+  the router decides (document update).
+- "clear", "/clear", "new chat", "start over", ... start a new conversation in the CLI and the web
+  page (`main.NEW_CONVERSATION_WORDS`, same list in app.js; a test keeps them equal).
+- Checked in the cloud: tests, and the laptop conversation replayed in the real terminal chat and
+  web page (Playwright) against a fake Ollama whose router always says document and whose parser
+  always says "write md": all four went to chat (cap 1200 logged), no file written, "clear"
+  opened an empty conversation, no console errors. Found on the way: DejaVu (the PDF font) has
+  no Devanagari/Telugu, so Hindi PDFs come out blank; suggested as a separate task.
+
 ## Directory layout (grows stage by stage)
 
 ```
@@ -639,6 +687,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Additions: time+weather, progress notes, Excel edits, open tool, spelling tolerance | built (Dec 2026, 403 tests); laptop run 16 Dec found 6 faults, fixed (open tool later removed) |
 | + | Documents-only: no file/folder management, type folders, fixed reply, sort command | built 16 Dec 2026 (383 tests); laptop check next (router eval re-run) |
 | + | Web search only when needed: router prompt + code (search requests, conversions, sums) | built 17 Dec 2026 (463 tests); laptop check next |
+| + | Writing in the chat: confident chat prompt, emails in chat not files, last-turn answers, "clear" | built 17 Dec 2026 (520 tests); laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

@@ -12,8 +12,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.message import add_messages
 
 from app.graph.nodes import CHAT_SYSTEM_PROMPT, STUB_REPLIES
-from app.graph.routing import (ROUTER_PROMPT, RouteDecision, asks_to_search, file_management_reply,
-                               is_file_management, route_after_supervisor)
+from app.graph.routing import (ROUTER_PROMPT, RouteDecision, asks_for_file, asks_to_search,
+                               file_management_reply, is_file_management, is_writing_request,
+                               route_after_supervisor)
 from app.graph.workflow import build_graph
 
 
@@ -340,3 +341,93 @@ def test_follow_up_conversion_is_not_searched(chat_model):
     assert second["intent"] == "chat"
     assert "no web search needed" in second["route_reason"]
     assert second["messages"][-1].content == "reply 1"
+
+
+# --- writing for the user: in the chat, a file only when asked for (laptop, 17 Dec 2026) -------
+
+@pytest.mark.parametrize("text", [
+    "email likho",
+    "mera ko uttar likho main ne ceo ko holiday leneke liye 3 din bhukar",
+    "write an email to my manager asking for 3 days leave",
+    "Draft a reply to my landlord about the rent",
+    "can you write me a poem about rain",
+    "leave application likh do",
+    "send an email to my boss saying I am sick today",
+    "ek message bana do birthday wish ke liye",
+])
+def test_writing_requests_are_answered_in_the_chat(chat_model, router, text):
+    assert is_writing_request(text)
+    graph = build_graph(chat_model, router, InMemorySaver())
+    result = run(graph, text)
+    assert result["intent"] == "chat" and result["messages"][-1].content == "reply 1"
+    assert router.calls == []
+
+
+@pytest.mark.parametrize("text", [
+    "write a report on solar panels",                   # a report is a document
+    "write an email and save it as a PDF",              # a file is asked for
+    "make notes on photosynthesis",
+    "write an email about the latest NVIDIA news",      # needs the web first
+    "what was the reply from the server?",
+    "make a table of marks",
+    "how many emails can I send per day?",
+])
+def test_not_plain_writing_requests(text):
+    assert not is_writing_request(text)
+
+
+@pytest.mark.parametrize(("text", "wanted"), [
+    ("write a leave letter", False),
+    ("write a leave letter as a PDF", True),
+    ("save it", True),
+    ("write it in word", True),
+    ("100 words about rain", False),
+    ("put that in a doc", True),
+    ("summarise report.pdf", True),
+])
+def test_asks_for_file(text, wanted):
+    assert asks_for_file(text) is wanted
+
+
+def test_rewording_after_a_chat_answer_skips_the_router_but_not_after_a_saved_file(chat_model, router):
+    graph = build_graph(chat_model, router, InMemorySaver())
+    after_chat = [HumanMessage("email likho"), AIMessage("Subject: Request for 3-Day Leave ...")]
+    result = graph.invoke({"messages": [*after_chat, HumanMessage("hindi me likho")]},
+                          {"configurable": {"thread_id": "a"}})
+    assert result["intent"] == "chat" and router.calls == []
+    after_file = [HumanMessage("email likho"),
+                  AIMessage("Saved ~/assistant_workspace/generated_documents/mds/email.md (MD, 673 B).")]
+    graph.invoke({"messages": [*after_file, HumanMessage("hindi me likho")]}, {"configurable": {"thread_id": "b"}})
+    assert len(router.calls) == 1   # the router (and then the document agent) decides
+
+
+# --- the chat model writes requested texts in full (laptop, 17 Dec 2026) ----------------------
+# "mera ko uttar likho main ne ceo ko holiday leneke liye 3 din bhukar" got "I can't hear about
+# you ... tell me your purpose" instead of a leave email.
+
+CAPS: list = []
+
+
+class CapSpy(FakeListChatModel):
+    num_predict: int | None = 512   # like ChatOllama's output cap
+
+    def _stream(self, messages, *a, **k):
+        CAPS.append(self.num_predict)
+        yield ChatGenerationChunk(message=AIMessageChunk("Subject: Request for 3 days of leave."))
+
+
+def test_writing_gets_a_bigger_output_cap(router):
+    CAPS.clear()
+    graph = build_graph(CapSpy(responses=["x"]), router, InMemorySaver(), chat_writing_max_tokens=1200)
+    run(graph, "hello there", thread="a")
+    run(graph, "mera ko uttar likho main ne ceo ko holiday leneke liye 3 din bhukar", thread="b")
+    run(graph, "hindi me likho", thread="b")       # a Hindi email needs several times more tokens
+    assert CAPS == [512, 1200, 1200]
+
+
+def test_chat_prompt_says_to_write_texts_in_full_and_understand_hinglish():
+    prompt = " ".join(CHAT_SYSTEM_PROMPT.split())
+    assert "write the complete text" in prompt and "square brackets" in prompt
+    assert "Hinglish" in prompt and "most likely meaning" in prompt
+    assert "can't send" in prompt
+    assert "one or two sentences" in prompt   # still short for simple questions

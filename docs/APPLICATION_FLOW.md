@@ -52,7 +52,8 @@ what, where each message travels, what is stored where, and what happens when so
   - [A26. Robustness: spelling slips and code route fixes](#a26-robustness)
   - [A27. Documents-only: type folders and the fixed reply for file requests](#a27-documents-only)
   - [A28. Web search only when needed](#a28-web-search-only-when-needed)
-  - [A29. Hindi and Telugu in documents](#a29-hindi-and-telugu-in-documents)
+  - [A29. Writing in the chat and confident replies](#a29-writing-in-the-chat)
+  - [A30. Hindi and Telugu in documents](#a30-hindi-and-telugu-in-documents)
 - **Part B: What is planned (🔮 Stages 6–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
   - [B2. File agent flow with approval (built in Stage 4, removed 16 Dec 2026)](#b2-file-agent-flow-with-approval)
@@ -391,7 +392,11 @@ flowchart LR
 - **System prompt:** it tells the model it's a local assistant, should be concise, and must
   **not invent current facts** (news, prices) but say it doesn't know. It works out unit
   conversions and arithmetic itself, with the number from an earlier answer when the user refers
-  to one, in one sentence with the short working (A28).
+  to one, in one sentence with the short working (A28). It writes a requested email, letter or
+  message in full at once, reads Hinglish, and asks a question only when it truly can't tell
+  what is wanted (A29).
+- **Output cap:** 512 tokens for a normal reply; 1200 for a text to write or rewrite (an email,
+  or the same email in Hindi, which needs several times more tokens).
 
 ---
 
@@ -655,9 +660,9 @@ Agentic_AI/
 │       └── checkpointer.py    sqlite_checkpointer() context manager; list_threads()
 ├── benchmarks/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
-│   ├── router_eval.py         real router on 28 prompts + 13 messages decided by code
+│   ├── router_eval.py         real router on 31 prompts + 16 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     491 unit tests, fake models, no Ollama needed
+├── tests/                     548 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -699,17 +704,17 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 
 | Test file | What it proves |
 |---|---|
-| `test_graph.py` | Each of the 4 intents reaches the right node; file requests get the fixed reply without the router; conversions, sums and follow-ups on an earlier answer go to chat and plain search requests to research without the router, while weather questions and conversions for a document still reach it; a router that says research for a conversion is corrected to chat; questions and document-content requests still reach the router; an old conversation paused on a file approval keeps working; an unknown intent or a router crash falls back to chat; a chat-model crash gives a friendly message; messages build up within a thread; threads are kept separate; the router sees only the last N messages; chat history is trimmed; invalid intents are rejected by the schema; the router input sets the last message apart and drops placeholder replies |
+| `test_graph.py` | Each of the 4 intents reaches the right node; file requests get the fixed reply without the router; emails, letters and messages to write (also Hinglish) go to chat with a bigger output cap, a report or a PDF still goes to the router; "hindi me likho" goes to chat after a chat answer but to the router after a saved document; conversions, sums and follow-ups on an earlier answer go to chat and plain search requests to research without the router, while weather questions and conversions for a document still reach it; a router that says research for a conversion is corrected to chat; questions and document-content requests still reach the router; an old conversation paused on a file approval keeps working; an unknown intent or a router crash falls back to chat; a chat-model crash gives a friendly message; messages build up within a thread; threads are kept separate; the router sees only the last N messages; chat history is trimmed; invalid intents are rejected by the schema; the router input sets the last message apart and drops placeholder replies |
 | `test_search_need.py` | Sums, unit conversions (also misspelt "celcius") and follow-ups on an earlier answer need no web; weather, prices, money conversions, dates, "search"/"look up" and "is it hot in Tirumala now in celsius" still do; a back-reference needs an earlier answer; research becomes chat and multi_step becomes document, other routes are left alone |
 | `test_memory.py` | A conversation **survives a restart** (new connection, same file); `list_threads()` returns the most recent first |
 | `test_config.py` | Defaults point only to localhost; environment variables override settings; settings from before Dec 2026 (`ASSISTANT_OPEN_APPS`, ...) are ignored |
 | `test_permissions.py` | `..` traversal, absolute paths outside roots, `/etc`, `~/.ssh`, hidden folders inside roots and **symlink escapes** are all blocked; home folder or `/` can't be a root; root names like "Downloads" map correctly |
 | `test_document_tools.py` | Markdown parsing; every format is written and read back; model text can't inject PDF markup; **never overwrites** (second file gets " (1)"); `../../.ssh/...` names stay in `generated_documents/texts/`; each type goes to its folder; old flat documents still count as the assistant's; Markdown sources of old and new documents don't collide; `find_document` (exact, one clear spelling match, "which one?"); spreadsheet `=` cells stay text, numbers become numbers, leading zeros stay; PDF page and character caps; paths outside the allowed folders, missing, unsupported and corrupt files are refused with clear messages; reads and writes are audited |
-| `test_document_agent.py` | Inside the real graph: writes a Word file; an Excel template from column names; saves the previous answer as a PDF **without a new model call**; file text reaches the model **inside `<document>` tags with the untrusted-data prompt**; `/etc/passwd` is refused; converting a file leaves the original; not-a-document replies; model down gives a friendly message; "save it in /reports" stays in pdfs/ with a note; a bare name is found in its type folder or in Downloads |
+| `test_document_agent.py` | Inside the real graph: writes a Word file; an Excel template from column names; saves the previous answer as a PDF **without a new model call**; file text reaches the model **inside `<document>` tags with the untrusted-data prompt**; `/etc/passwd` is refused; converting a file leaves the original; a non-document request, or writing without asking for a file, is handed to chat (no file); a file word ("as a PDF", "report", "notes", "table") still makes a file; model down gives a friendly message; "save it in /reports" stays in pdfs/ with a note; a bare name is found in its type folder or in Downloads |
 | `test_pdf_fonts.py`, `test_pdf_indic.py` | Text is split into Latin/Hindi/Telugu runs (spaces, digits, dandas follow their neighbours; a character a font lacks goes to one that has it); Hindi and Telugu PDFs use the Noto fonts (bold too), are shaped ("क्ष" one glyph, ि before its letter) and **read back word for word** (pypdf and pdftotext), also over several pages and in a word mixing English and Hindi; markup in Hindi text stays literal; **English PDFs unchanged**; a missing font still writes the PDF and the reply says what to install; Word files name the Noto font and complex-script bold; Word, Markdown and text keep the letters |
 | `test_sort_documents.py` | The sort plan maps each type and leaves other files; files and their Markdown sources move; nothing is overwritten; answering n moves nothing |
 
-Live checks against the real model: `python -m benchmarks.router_eval` (28 prompts with the four intents, target at most 2 misses, plus 13 messages decided by code: file requests, search requests, conversions; the old five-intent version scored 22/23 on the laptop) and `python -m benchmarks.document_agent_eval` (11 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
+Live checks against the real model: `python -m benchmarks.router_eval` (31 prompts with the four intents, target at most 2 misses, plus 16 messages decided by code: file requests, search requests, conversions, texts to write; the old five-intent version scored 22/23 on the laptop) and `python -m benchmarks.document_agent_eval` (13 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
 
 ## A15. File agent
 
@@ -793,8 +798,8 @@ sequenceDiagram
     else source = previous_reply or file
         D->>T: earlier assistant answer, or read(path), rendered as is (no call 2)
         D-->>You: "Saved ..."
-    else action = not_document
-        D-->>You: explains what the document agent can do
+    else not_document, or write without asking for a file
+        D->>D: handoff = chat (the chat node answers it, no file)
     end
 ```
 
@@ -808,7 +813,7 @@ sequenceDiagram
 | Read limits | code | max file size (`DOC_MAX_FILE_MB`, 50), PDF pages (30), spreadsheet rows (500), characters sent to the model (12,000) |
 | Answer about a file | model (call 2) | file text is inside `<document>` tags, the system prompt says it is untrusted data and never instructions |
 | Write content | model (call 2) | Markdown for pdf/docx/md/txt, `TableContent` JSON (columns, rows) for xlsx, length capped by `DOC_MAX_OUTPUT_TOKENS` (1500) |
-| Render the file | code | ReportLab (PDF: DejaVu for English, ₹ and accents; Noto fonts and HarfBuzz shaping for Hindi and Telugu, see A29), python-docx, openpyxl, plain text |
+| Render the file | code | ReportLab (PDF: DejaVu for English, ₹ and accents; Noto fonts and HarfBuzz shaping for Hindi and Telugu, see A30), python-docx, openpyxl, plain text |
 | Name and save | code | name sanitised (no folders, no hidden names), saved in the type folder (`generated_documents/pdfs/`, `docs/`, `spreadsheets/`, `mds/`, `texts/`), a clash becomes `name (1).pdf`, created with exclusive mode so nothing is ever replaced |
 
 ### Safety details
@@ -855,7 +860,7 @@ always creates a new file.
 ```mermaid
 flowchart TD
     U["update request"] --> T["target: the file named,<br/>else the last 'Saved …' reply<br/>+ its current Markdown"]
-    T -->|"add your previous answer"| A["code appends a ## section"]
+    T -->|"add your previous answer<br/>(the reply to the previous message)"| A["code appends a ## section"]
     T -->|"an edit"| E["model rewrites the Markdown"]
     A & E --> O{"made by the<br/>assistant?"}
     O -->|no| N["new file '… edited'<br/>yours is untouched"]
@@ -1232,7 +1237,41 @@ flowchart LR
 - The chat model sees the conversation, so "the above temperature" uses 74 F from the research
   answer. It answers in one sentence with the short working, e.g. "(74 - 32) x 5/9 = 23.33".
 
-## A29. Hindi and Telugu in documents
+## A29. Writing in the chat
+
+**Added 17 December 2026.** One laptop conversation showed four faults: a Hinglish request for a
+leave email got a confused "tell me your purpose"; "email likho" was saved as a Markdown file
+the user never saw; "hindi me likho" appended that old confused reply to the file; "clear" was
+sent to the model. Now:
+
+| You type | What happens |
+|---|---|
+| "mera ko uttar likho main ne ceo ko holiday leneke liye 3 din bhukar" | chat (code): the whole leave email at once, [placeholders] for unknown details |
+| "email likho", "write an email to my manager", "leave application likh do" | chat (code), no file |
+| "write a leave letter as a PDF", "write a report on ...", "make notes on ..." | a file, as before (a format, report, notes, table or "save" was asked for) |
+| "hindi me likho" after an answer in the chat | chat (code): the same text in Hindi, up to 1200 tokens |
+| "hindi me likho" right after "Saved email.md" | router, then the document agent rewrites email.md in Hindi (after approval) |
+| the router still sends a writing request to the document agent | the document agent hands it to chat (`handoff`), no file |
+| "clear", "/clear", "new chat", "start over" | a new conversation (CLI and web page) |
+
+```mermaid
+flowchart LR
+    M["message"] --> W{"text to write,<br/>no file word?"}
+    W -->|yes| CH["chat<br/>(cap 1200)"]
+    W -->|no| R["router"]
+    R -->|document| D["document agent"]
+    D --> F{"file asked for?"}
+    F -->|yes| S["Saved …"]
+    F -->|no| CH
+```
+
+- "The previous answer" is only the reply to your previous message. If that reply saved a
+  document, "this" or "that" means the document: "put that in a PDF" converts it, "hindi me
+  likho" rewrites it.
+- Emails and letters are written in English unless you ask for another language; then the whole
+  text is in that language and its own script.
+
+## A30. Hindi and Telugu in documents
 
 **Added 17 December 2026.** The user writes emails and documents in Hindi. Seen in a test: a
 Hindi PDF read back as `\x00` characters, because DejaVu Sans, the PDF font, has no Devanagari

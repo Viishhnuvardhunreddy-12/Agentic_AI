@@ -203,10 +203,27 @@ async function runTurn(path, body) {
   }
 }
 
+// Typed instead of pressing "New conversation" (seen on the laptop: "clear" went to the model).
+// The same list as NEW_CONVERSATION_WORDS in app/main.py (a test keeps them equal).
+const NEW_CONVERSATION_WORDS = [
+  "/new", "/clear", "clear", "clear chat", "clear the chat", "clear conversation", "new chat",
+  "new conversation", "start over", "start again", "reset", "reset chat", "chat clear karo",
+  "clear karo",
+];
+
+function isNewConversationCommand(text) {
+  return NEW_CONVERSATION_WORDS.includes(text.trim().toLowerCase().replace(/[.!]+$/, ""));
+}
+
 async function send(event) {
   event.preventDefault();
   const text = $("input").value.trim();
   if (!text || state.busy) return;
+  if (isNewConversationCommand(text)) {
+    $("input").value = "";
+    await newThread();   // the old conversation stays in the list on the left
+    return;
+  }
   if (!state.thread) await newThread();
   $("input").value = "";
   addMessage("user", text);

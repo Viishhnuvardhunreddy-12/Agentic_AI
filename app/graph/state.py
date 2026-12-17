@@ -25,3 +25,6 @@ class AssistantState(TypedDict, total=False):
     # The part of a message that web research answers after another step answered the rest
     # ("what's the time and weather in X": the clock gives the time, research the weather).
     followup: str | None
+    # "chat" when the document agent finds the message isn't a document task ("write an email"
+    # without asking for a file): the chat node answers it instead. Reset every turn.
+    handoff: str | None

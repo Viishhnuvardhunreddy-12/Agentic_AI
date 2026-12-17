@@ -46,8 +46,22 @@ from app.tools.web_tools import SafeFetcher, SearxClient
 
 log = logging.getLogger("app")
 
+# Typed instead of /new (seen on the laptop: "clear" in the web page went to the model). The
+# web page (app/api/static/app.js) has the same list; a test keeps the two equal.
+NEW_CONVERSATION_WORDS = (
+    "/new", "/clear", "clear", "clear chat", "clear the chat", "clear conversation", "new chat",
+    "new conversation", "start over", "start again", "reset", "reset chat", "chat clear karo",
+    "clear karo",
+)
+
+
+def is_new_conversation_command(text: str) -> bool:
+    """True when the whole message asks for a fresh conversation ("clear", "new chat")."""
+    return text.strip().lower().rstrip(".!") in NEW_CONVERSATION_WORDS
+
+
 HELP = """Commands:
-  /new       start a new conversation
+  /new       start a new conversation (also: clear, /clear, new chat, start over)
   /threads   list saved conversations
   /folders   show where new documents go and which folders it may read
   /audit     show the last 10 document and research events
@@ -161,6 +175,7 @@ class Assistant:
             max_history_messages=s.max_history_messages,
             router_context_messages=s.router_context_messages,
             reply_stream=reply_stream,
+            chat_writing_max_tokens=s.chat_writing_max_tokens,
         )
 
 
@@ -455,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
             if text == "/help":
                 print(HELP)
                 continue
-            if text == "/new":
+            if is_new_conversation_command(text):
                 thread_id = new_thread_id()
                 config = {"configurable": {"thread_id": thread_id}}
                 print(f"🆕 New conversation '{thread_id}'")

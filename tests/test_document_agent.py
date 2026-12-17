@@ -7,7 +7,7 @@ from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
-from app.agents.document_agent import NOT_A_DOCUMENT_REPLY, DocRequest, DocumentAgent, TableContent
+from app.agents.document_agent import DocRequest, DocumentAgent, TableContent
 from app.graph.routing import RouteDecision
 from app.graph.workflow import build_graph
 from app.security.audit import AuditLog
@@ -108,9 +108,33 @@ def test_convert_existing_file(home):
     assert (home / "Downloads" / "notes.md").exists()  # the original is untouched
 
 
-def test_not_a_document_task(home):
+def test_not_a_document_task_is_answered_by_chat(home):
     graph, _ = make(home, Recorder(DocRequest(action="not_document")))
-    assert ask(graph, "tell me about photos") == NOT_A_DOCUMENT_REPLY
+    assert ask(graph, "tell me about photos") == "chat reply"   # not a dead end
+
+
+def test_writing_without_asking_for_a_file_is_answered_in_the_chat(home):
+    # laptop, 17 Dec 2026: "email likho" was saved as email.md and the user saw only
+    # "Saved ... (MD, 673 B)", not the email. A file is made only when one is asked for.
+    text = Recorder("# Never written")
+    graph, out = make(home, Recorder(DocRequest(action="write", format="md", title="Mom")), text=text)
+    assert ask(graph, "write something nice about my mom for her birthday") == "chat reply"
+    assert text.seen == [] and not any(p.is_file() for p in out.rglob("*"))
+
+
+@pytest.mark.parametrize("text", [
+    "Write a short trip plan as a Word document",
+    "make a pdf about solar panels",
+    "write a report on solar panels",
+    "save a leave letter for me",
+    "create notes on photosynthesis",
+    "make a table of 5 students and their marks",
+    "write my CV in word",
+])
+def test_writing_with_a_file_word_still_makes_a_file(home, text):
+    graph, out = make(home, Recorder(DocRequest(action="write", format="docx", title="Doc", filename="doc")),
+                      text=Recorder("# Doc\n\nText."), table=Recorder(TableContent(columns=["Name"], rows=[["A"]])))
+    assert ask(graph, text).startswith("Saved ")
 
 
 def test_model_down_gives_friendly_message(home):

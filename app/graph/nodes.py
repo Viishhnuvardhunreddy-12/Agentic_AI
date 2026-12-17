@@ -16,7 +16,8 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 
 from app.graph.live_reply import LiveReply, ReplyStream
-from app.graph.routing import ROUTER_PROMPT, RouteDecision
+from app.graph.routing import ROUTER_PROMPT, RouteDecision, is_writing_request
+from app.graph.search_need import is_rewording
 from app.tools.clock import Now, laptop_now, now_line
 from app.graph.state import AssistantState
 from app.timing import was_cut_off
@@ -34,8 +35,20 @@ CHAT_SYSTEM_PROMPT = (
     "spreadsheets, mds and texts), also from web research; read and summarise documents; change "
     "documents you made (only after the user approves); talk by voice in English, Hindi and "
     "Telugu. You do NOT move, rename, copy, delete, open or organize files and folders: if asked, "
-    "say so in one sentence and never claim you did it. "
+    "say so in one sentence and never claim you did it. You can't send emails or messages: "
+    "write them for the user to copy and send. "
     "When asked what you can do, list these briefly. Never say you cannot search the web. "
+    "Act with confidence and do what the user asks. When the user asks you to write something "
+    "(an email, letter, leave application, message, reply, post, poem or story), write the "
+    "complete text right away, ready to copy, without asking questions first. Use what the "
+    "conversation tells you, choose sensible details, and put what you can't know in square "
+    "brackets, such as [Manager's name] or [start date]. An email has a subject line, a "
+    "greeting, a short clear body and a closing. "
+    "Users type quickly: messages can be short, misspelt or mixed, and Hindi or Telugu is often "
+    "typed in English letters (Hinglish), for example 'mera email likho' (write my email), "
+    "'chutti' (leave), 'ceo ko' (to the CEO). Work out the most likely meaning and act on it. "
+    "Ask one short question only when you really cannot tell what is wanted; never reply that "
+    "you can't understand or hear the user. "
     "Be concise and friendly: answer a simple question in one or two sentences, and give more "
     "detail only when the user asks for it. Write plain conversational text: no emojis, no decorative "
     "symbols, and avoid markdown formatting unless the user asks for a list or code, because "
@@ -46,7 +59,10 @@ CHAT_SYSTEM_PROMPT = (
     "example: 100 degrees Fahrenheit is (100 - 32) x 5/9 = 37.78 degrees Celsius), and write "
     "units as words. If you do not know something current (news, prices, weather, "
     "latest versions), say so instead of guessing and suggest asking you to search the web. "
-    "Reply in the language the user writes in (for example English, Telugu or Hindi)."
+    "Reply in the language the user writes in (for example English, Telugu or Hindi); Hindi or "
+    "Telugu typed in English letters is Hindi or Telugu. Write an email, letter or application "
+    "in English unless the user asks for another language; when they ask for Hindi or Telugu, "
+    "write the whole text in that language and its own script."
 )
 
 # Placeholder replies until each capability is built in its stage.
@@ -111,6 +127,22 @@ def drop_repeats(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
+def with_output_cap(model: BaseChatModel, max_tokens: int) -> BaseChatModel:
+    """The same model with another output cap (ChatOllama's num_predict). A leave email fits
+    in the chat cap of 512 tokens in English, but Hindi needs several times more tokens per
+    word, so the same email in Hindi would be cut off. Models without that field are returned
+    as they are (the fake models in tests)."""
+    if "num_predict" in getattr(type(model), "model_fields", {}):
+        return model.model_copy(update={"num_predict": max_tokens})
+    return model
+
+
+def _wants_written_text(history: Sequence[AnyMessage]) -> bool:
+    last = next((m for m in reversed(history) if isinstance(m, HumanMessage)), None)
+    text = str(last.content) if last is not None else ""
+    return is_writing_request(text) or is_rewording(text)
+
+
 def format_for_router(messages: Sequence[AnyMessage]) -> str:
     """Render recent messages for the router, with the last user message set apart.
 
@@ -164,9 +196,11 @@ def build_nodes(
     router_context_messages: int = 4,
     now: Now = laptop_now,
     reply_stream: ReplyStream | None = None,
+    writing_max_tokens: int | None = None,
 ) -> dict[str, Callable[[AssistantState], dict[str, Any]]]:
     """Return the node functions keyed by node name. With a `reply_stream`, the chat answer is
-    passed on sentence by sentence while the model writes it."""
+    passed on sentence by sentence while the model writes it. `writing_max_tokens`: the output
+    cap for a text the user asked to have written (an email, or one rewritten in Hindi)."""
 
     def supervisor(state: AssistantState) -> dict[str, Any]:
         recent = [m for m in state["messages"] if isinstance(m, (HumanMessage, AIMessage))]
@@ -182,13 +216,16 @@ def build_nodes(
     def chat(state: AssistantState) -> dict[str, Any]:
         history = state["messages"][-max_history_messages:]
         live = LiveReply(reply_stream.emit if reply_stream else None)
+        model = chat_model
+        if writing_max_tokens and (state.get("handoff") == "chat" or _wants_written_text(history)):
+            model = with_output_cap(chat_model, writing_max_tokens)
         try:
             # the model's own idea of "now" is its training date (it said "after 2024"):
             # give it the laptop's date and time on every call
             cut_off = False
             prompt = [SystemMessage(f"{CHAT_SYSTEM_PROMPT}\n{now_line(now)}"), *history]
             # closing() ends the HTTP stream as soon as this stops (Ctrl+C), so Ollama stops too
-            with closing(chat_model.stream(prompt)) as chunks:
+            with closing(model.stream(prompt)) as chunks:
                 for chunk in chunks:
                     live.feed(str(chunk.content))  # complete sentences are shown/spoken at once
                     cut_off = cut_off or was_cut_off(chunk)

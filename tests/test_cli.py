@@ -104,3 +104,24 @@ def test_debug_flag_saves_the_apps_debug_lines(tmp_path):
                 h.close()
         root.setLevel(before[1])
         app_log.setLevel(before[2])
+
+
+# "clear" typed in the web page went to the model as a message (laptop, 17 Dec 2026).
+@pytest.mark.parametrize("text", ["clear", "/clear", "/new", "Clear chat", "new chat", "start over",
+                                  "reset.", "new conversation", "chat clear karo"])
+def test_new_conversation_words(text):
+    assert main.is_new_conversation_command(text)
+
+
+@pytest.mark.parametrize("text", ["clear the table in marks.xlsx", "is the sky clear today?",
+                                  "explain clear and present danger", "reset my password how?"])
+def test_other_messages_are_not_new_conversation_commands(text):
+    assert not main.is_new_conversation_command(text)
+
+
+def test_web_page_uses_the_same_words():
+    from pathlib import Path
+    import re
+    js = (Path(main.__file__).parent / "api" / "static" / "app.js").read_text()
+    words = re.search(r"const NEW_CONVERSATION_WORDS = \[(.*?)\];", js, re.S).group(1)
+    assert sorted(re.findall(r'"([^"]+)"', words)) == sorted(main.NEW_CONVERSATION_WORDS)

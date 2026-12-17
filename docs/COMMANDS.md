@@ -71,7 +71,7 @@ Type these at the `you>` prompt.
 | Command | What it does |
 |---|---|
 | `/help` | Lists these commands. |
-| `/new` | Starts a new conversation without leaving the app. |
+| `/new` | Starts a new conversation without leaving the app. Typing `clear`, `/clear`, `new chat` or `start over` does the same (also in the web page); the old conversation stays saved. |
 | `/threads` | Lists saved conversations; the current one is marked with `*`. |
 | `/folders` | Shows where new documents are saved (pdfs, docs, spreadsheets, mds, texts) and the folders it may read documents from. |
 | `/audit` | Shows the last 10 document and research events. |
@@ -92,6 +92,8 @@ Type these at the `you>` prompt.
 |---|---|
 | `What can you do?` | A normal chat answer from the local model. |
 | `Summarize Downloads/report.pdf` / `Summarise report.pdf` | Reads the file and answers. A name without a folder is looked up in the documents folders, then in Downloads and Documents. Instructions hidden in the file are ignored. |
+| `Write an email to my manager for 3 days of leave` / `email likho` / `leave application likh do` | Writes the whole text in the chat, ready to copy, with [placeholders] for details it can't know. No file is made: a file only when you ask for one ("...as a PDF", "save it in Word"). It can't send emails. |
+| `hindi me likho` / `write it in Telugu` (after that) | The same text again in Hindi or Telugu. Right after a document was saved, it changes that document instead (after you approve). |
 | `Write a one-page trip plan as a Word document` | Creates a new DOCX in `generated_documents/docs/`. |
 | `Make an Excel sheet with 50 rows of dummy names and cities` | Creates an XLSX in `generated_documents/spreadsheets/` (made-up data only when you ask for dummy data). |
 | `Put that into a PDF` | Saves the assistant's previous answer as a new PDF in `generated_documents/pdfs/`. |
@@ -203,7 +205,7 @@ Unit tests use fake models: no Ollama or internet needed. Evaluations use the re
 | `pytest -q` | Runs all unit tests; the last line shows how many passed. |
 | `pytest -q tests/test_voice.py` | Runs one test file only. |
 | `pytest -q tests/test_pdf_indic.py` | Checks Hindi and Telugu documents: the right fonts, joined letters, every word reads back. An `s` (skipped) means the Noto fonts are missing. |
-| `python -m benchmarks.router_eval` | Checks that the router sends 28 sample messages to the right agent (chat, research, document, multi_step; conversions and simple questions must NOT be searched), and 13 messages that code decides (file requests get the fixed reply, "look up ..." is searched, conversions go to chat). |
+| `python -m benchmarks.router_eval` | Checks that the router sends 31 sample messages to the right agent (chat, research, document, multi_step; conversions and simple questions must NOT be searched, an email without a file is chat), and 16 messages that code decides (file requests get the fixed reply, "look up ..." is searched, conversions and "email likho" go to chat). |
 | `python -m benchmarks.document_agent_eval` | Checks document reading and writing, incl. hidden-instruction files. |
 | `python -m benchmarks.doc_parse_probe` | Shows the raw JSON the model writes for document requests (diagnosis). |
 | `python -m benchmarks.research_eval` | Checks research on fixed pages (with planted attacks) and live questions. |

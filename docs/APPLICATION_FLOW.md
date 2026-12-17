@@ -640,7 +640,8 @@ Agentic_AI/
 │   ├── graph/
 │   │   ├── state.py           AssistantState, Intent, INTENTS
 │   │   ├── routing.py         ROUTER_PROMPT, RouteDecision, route_after_supervisor(), upgrade_route(),
-│   │   │                      is_file_management(), file_management_reply()
+│   │   │                      is_file_management(), file_management_reply(), asks_to_search(), code_route()
+│   │   ├── search_need.py     needs_no_web(), skip_needless_research(): sums and conversions need no web
 │   │   ├── nodes.py           make_llm_router(), build_nodes(): supervisor, chat, stubs
 │   │   ├── live_reply.py      LiveReply (sentence by sentence), ReplyStream (pieces + progress notes)
 │   │   └── workflow.py        build_graph(): wires nodes + edges, compiles with checkpointer
@@ -652,9 +653,9 @@ Agentic_AI/
 │       └── checkpointer.py    sqlite_checkpointer() context manager; list_threads()
 ├── benchmarks/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
-│   ├── router_eval.py         real router on 26 prompts + 12 messages decided by code
+│   ├── router_eval.py         real router on 28 prompts + 13 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     424 unit tests, fake models, no Ollama needed
+├── tests/                     463 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -696,7 +697,8 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 
 | Test file | What it proves |
 |---|---|
-| `test_graph.py` | Each of the 4 intents reaches the right node; file requests get the fixed reply without the router; conversions and sums go to chat and plain search requests to research without the router, while live questions ("the temperature in Tirumala in celsius", "100 dollars to rupees") still reach it; while questions and document-content requests still reach it; an old conversation paused on a file approval keeps working; an unknown intent or a router crash falls back to chat; a chat-model crash gives a friendly message; messages build up within a thread; threads are kept separate; the router sees only the last N messages; chat history is trimmed; invalid intents are rejected by the schema; the router input sets the last message apart and drops placeholder replies |
+| `test_graph.py` | Each of the 4 intents reaches the right node; file requests get the fixed reply without the router; conversions, sums and follow-ups on an earlier answer go to chat and plain search requests to research without the router, while weather questions and conversions for a document still reach it; a router that says research for a conversion is corrected to chat; questions and document-content requests still reach the router; an old conversation paused on a file approval keeps working; an unknown intent or a router crash falls back to chat; a chat-model crash gives a friendly message; messages build up within a thread; threads are kept separate; the router sees only the last N messages; chat history is trimmed; invalid intents are rejected by the schema; the router input sets the last message apart and drops placeholder replies |
+| `test_search_need.py` | Sums, unit conversions (also misspelt "celcius") and follow-ups on an earlier answer need no web; weather, prices, money conversions, dates, "search"/"look up" and "is it hot in Tirumala now in celsius" still do; a back-reference needs an earlier answer; research becomes chat and multi_step becomes document, other routes are left alone |
 | `test_memory.py` | A conversation **survives a restart** (new connection, same file); `list_threads()` returns the most recent first |
 | `test_config.py` | Defaults point only to localhost; environment variables override settings; settings from before Dec 2026 (`ASSISTANT_OPEN_APPS`, ...) are ignored |
 | `test_permissions.py` | `..` traversal, absolute paths outside roots, `/etc`, `~/.ssh`, hidden folders inside roots and **symlink escapes** are all blocked; home folder or `/` can't be a root; root names like "Downloads" map correctly |
@@ -704,7 +706,7 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_document_agent.py` | Inside the real graph: writes a Word file; an Excel template from column names; saves the previous answer as a PDF **without a new model call**; file text reaches the model **inside `<document>` tags with the untrusted-data prompt**; `/etc/passwd` is refused; converting a file leaves the original; not-a-document replies; model down gives a friendly message; "save it in /reports" stays in pdfs/ with a note; a bare name is found in its type folder or in Downloads |
 | `test_sort_documents.py` | The sort plan maps each type and leaves other files; files and their Markdown sources move; nothing is overwritten; answering n moves nothing |
 
-Live checks against the real model: `python -m benchmarks.router_eval` (26 prompts with the four intents, target at most 2 misses, plus 12 messages decided by code: file requests, search requests, conversions; the old five-intent version scored 22/23 on the laptop) and `python -m benchmarks.document_agent_eval` (11 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
+Live checks against the real model: `python -m benchmarks.router_eval` (28 prompts with the four intents, target at most 2 misses, plus 13 messages decided by code: file requests, search requests, conversions; the old five-intent version scored 22/23 on the laptop) and `python -m benchmarks.document_agent_eval` (11 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
 
 ## A15. File agent
 
@@ -1201,25 +1203,29 @@ flowchart LR
     F -->|yes| U["fixed reply"]
     F -->|no| S{"asks to search?"}
     S -->|yes| R["research"]
-    S -->|no| K{"conversion or sum?"}
+    S -->|no| K{"no web needed?"}
     K -->|yes| CH["chat"]
     K -->|no| RT["router model"]
+    RT --> N{"research,<br/>no web needed?"}
+    N -->|yes| CH2["chat<br/>(multi_step: document)"]
+    N -->|no| GO["as the router said"]
 ```
 
-| Check (code, `app/graph/routing.py`) | Goes to | Examples |
+| Check (code) | Goes to | Examples |
 |---|---|---|
-| `asks_to_search` | research | "search ...", "look up ...", "google ...", "research ...", "find out ...", "check online ...", "look it up" |
+| `asks_to_search` (`routing.py`) | research | "search ...", "look up ...", "google ...", "research ...", "find out ...", "check online ...", "look it up" |
 | not a plain search request | router | "search the latest laptops and write a pdf" (a document too), "search report.pdf for ...", "search engine tips" |
-| `is_calculation` | chat | "convert 74 fahrenheit to celsius", "give me the above temperature in the celcius", "and in celsius?", "what is 15% of 2400", "12 times 7" |
+| `needs_no_web` (`search_need.py`), before the router | chat | "convert 74 fahrenheit to celsius", "give me the above temperature in the celcius", "and in celsius?", "what is 15% of 2400", "12 times 7", "explain that in simple words" |
+| `needs_no_web`, but a document is mentioned | router, then `skip_needless_research` | "convert 74 F to C and put it in a PDF": multi_step becomes document, so the PDF is made without a search |
 | the value itself is live | router | "the temperature in Tirumala in celsius", "today's temperature", "100 dollars to rupees", "how many pounds is $100" |
 
-- A conversion counts only when the value is in the message or in an earlier answer ("the
+- A conversion counts only when the number is in the message or in an earlier answer ("the
   above", "that", "it", or a short "and in celsius?"). Currencies are never converted by chat:
   exchange rates change.
-- The router prompt says the same for everything code doesn't catch: chat = anything answerable
-  without the internet (general knowledge, explanations, maths, conversions, translations,
-  follow-ups that reuse an earlier answer); research = ONLY when the answer needs the web or the
-  user asks to search.
+- The router prompt says the same for everything code doesn't catch: chat = general knowledge,
+  maths, conversions, explanations, follow-ups about an earlier answer; research = ONLY for
+  facts that change or when the user asks to search. If the model still says research for a
+  message that needs no web, code moves it to chat (`skip_needless_research`).
 - The chat model sees the conversation, so "the above temperature" uses 74 F from the research
   answer. It answers in one sentence with the short working, e.g. "(74 - 32) x 5/9 = 23.33".
 

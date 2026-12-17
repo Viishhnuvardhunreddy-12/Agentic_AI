@@ -28,6 +28,8 @@ CASES: list[tuple[str, str]] = [
     ("What does HTTP stand for?", "chat"),
     ("Thanks, that was helpful!", "chat"),
     ("How do I move files in Linux?", "chat"),
+    ("Convert 74 Fahrenheit to Celsius", "chat"),
+    ("What is 15% of 240?", "chat"),
     ("What's the weather in Hyderabad today?", "research"),
     ("Latest news about NVIDIA GPUs", "research"),
     ("What is the current price of Bitcoin?", "research"),
@@ -54,7 +56,8 @@ CODE_CASES: list[tuple[str, str | None]] = [
     ("open the folder named downloads", "unsupported"),
     ("move gradient_descent.pdf to Documents", "unsupported"),
     ("convert 74 fahrenheit to celsius", "chat"),                 # no web search
-    ("give me the above temperature in the celcius", "chat"),
+    ("give me the above temperature in the celcius", "chat"),     # after an earlier answer
+    ("convert 74 F to C and put it in a PDF", None),               # a document: router
     ("what is 15% of 2400", "chat"),
     ("please look up the boiling point of water", "research"),    # asked to search: search
     ("can you google who wrote Hamlet", "research"),
@@ -82,7 +85,7 @@ CONTEXT_CASES = [
      "chat", "regression: topic change after a document task"),
     # seen on the laptop: a conversion of the earlier research answer was searched again
     ([HumanMessage("what is the temperature in tirumala"),
-      AIMessage("The current temperature in Tirumala is 74 degrees Fahrenheit [1]."),
+      AIMessage("The current temperature in Tirumala is 74° Fahrenheit [1]."),
       HumanMessage("give me the above temperature in the celcius")],
      "chat", "follow-up: convert the earlier answer"),
     ([HumanMessage("Research the top 3 open-source vector databases"),
@@ -123,7 +126,7 @@ def main() -> int:
     print("\nDecided by code, no model (file management, search requests, conversions and sums):")
     code_ok = 0
     for text, expected in CODE_CASES:
-        got = (code_route(text) or {}).get("intent")
+        got = (code_route(text, has_earlier_answer=True) or {}).get("intent")  # as after a reply
         ok = got == expected
         code_ok += ok
         print(f"  {'PASS' if ok else 'FAIL'}  {expected or 'router':<11} got={got or 'router':<11} {text[:60]}")

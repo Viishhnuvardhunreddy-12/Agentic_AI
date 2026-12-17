@@ -1,0 +1,111 @@
+"""Code check: does a message need the web?
+
+The small router model sometimes sends simple things to research, e.g. "give me the above
+temperature in celsius" after a weather answer, which searched the web for "convert 74
+fahrenheit to celsius" (seen on the laptop, Dec 2026). The model can do sums and unit
+conversions itself, and a follow-up about an earlier answer already has what it needs in the
+conversation. So the web is used only when the answer depends on facts that change (weather,
+prices, exchange rates, news, latest versions) or when the user asks to search.
+
+`needs_no_web` is used twice: before the router (`routing.code_route`: such a message goes
+straight to chat, no model call) and after it (`skip_needless_research`: the model said research
+anyway -> chat, multi_step -> document). It only ever removes a search, never adds one; a plain
+"search ..." request is sent to research by `routing.asks_to_search`.
+"""
+
+from __future__ import annotations
+
+import re
+
+# The user asks for the web in so many words: always honoured.
+_ASKS_TO_SEARCH = re.compile(
+    r"\b(search|research|google|look\s*(?:it\s+)?up|find\s+out|browse|on\s+the\s+(?:web|internet)|"
+    r"online|web|internet|sources?|cite|latest|news)\b", re.I)
+
+# Units the model can convert by itself (money is NOT here: exchange rates change). Misspellings
+# too ("celcius", "farenheit"). No bare "ml": "top 5 courses in ML" is not a conversion.
+_UNIT = (r"(?:degrees?\s+)?(?:cel[cs]i?o?us|centigrade|fa[h]?ren[h]?(?:ei|ie|i)t|fahrenheight|kelvin|"
+         r"°\s*[cfk]|"
+         r"km|kms|kilomet(?:er|re)s?|met(?:er|re)s?|cm|mm|centimet(?:er|re)s?|millimet(?:er|re)s?|"
+         r"miles?|feet|foot|ft|inch(?:es)?|yards?|"
+         r"kg|kgs|kilos?|kilograms?|grams?|pounds?|lbs?|ounces?|oz|tons?|tonnes?|stones?|"
+         r"lit(?:er|re)s?|millilit(?:er|re)s?|gallons?|pints?|cups?|"
+         r"mph|km/?h|kmph|kph|knots?|hours?|minutes?|seconds?|"
+         r"acres?|hectares?|square\s+(?:feet|met(?:er|re)s?|km|kilomet(?:er|re)s?|miles?)|sq\s*(?:ft|m)|"
+         r"bytes?|kb|mb|gb|tb)")
+_CONVERT_TO = re.compile(
+    r"\bconvert\b.*?(?<![a-z])" + _UNIT + r"\b|"                      # "convert 10 pounds to kg"
+    r"\b(?:in|to|into)\s+(?:the\s+)?" + _UNIT + r"\b|"                # "in the celcius"
+    r"\bhow\s+many\s+" + _UNIT + r"\b|"                               # "how many km is 26 miles"
+    r"\d\s*°?\s*[cfk]\b.*\b(?:in|to|into)\s+°?\s*[cfk]\b", re.I)      # "74 F to C"
+_HAS_NUMBER = re.compile(r"\d")
+# "the above temperature", "convert that", "the same in Celsius": refers to an earlier answer
+_REFERS_BACK = re.compile(
+    r"\b(above|that|this|it|those|these|same|previous|earlier|last\s+answer|you\s+said)\b", re.I)
+_SHORT_FOLLOW_UP = re.compile(                                           # "and in celsius?"
+    r"^\s*(?:and|ok|okay|now|also|so|then|what\s+about|how\s+about)?\s*,?\s*(?:in|to|into)\s+"
+    r"(?:the\s+)?" + _UNIT + r"\b\s*(?:please|pls)?\s*[?.!]*\s*$", re.I)
+
+# Things that change: answering them from memory would be guessing. "temperature in Tirumala" is
+# the weather; "the above temperature in celsius" is not (a unit follows "in").
+_LIVE = re.compile(
+    r"\b(weather|forecast|rain\w*|humid\w*|hot|cold|warm|price|prices|cost|rate|rates|exchange|"
+    r"currenc(?:y|ies)|stocks?|shares?|market|bitcoin|crypto|score|scores|match|today'?s?|tonight|"
+    r"tomorrow'?s?|yesterday'?s?|current|currently|right\s+now|this\s+(?:week|month|year)|release|"
+    r"version|update)\b|"
+    r"\b(?:usd|inr|eur|gbp|jpy|aed|rs|dollars?|rupees?|euros?|yen|dirhams?|sterling)\b|[$€£₹¥]|"
+    r"\b(?:temperature|temp)\s+(?:in|at|of|for)\s+(?!(?:the\s+)?" + _UNIT + r"\b)", re.I)
+
+# Sums: "25 * 4", "8 - 3", "what is 15% of 240", "square root of 144", "12 plus 30"
+_ARITHMETIC = re.compile(
+    r"\d\s*(?:[+*×÷^]|\*\*)\s*\d|\d\s+[-/x]\s+\d|"  # "2026-12-17" is a date, "8 - 3" a sum
+    r"\d\s*(?:%|percent|per\s+cent)\s+of\s+\d|"
+    r"\b(?:square\s+root|cube\s+root|sqrt|factorial)\b|"
+    r"\d\s+(?:plus|minus|times|divided\s+by|multiplied\s+by|into|over)\s+\d", re.I)
+# A message that is only a sum: "what's 8-3?", "3x4" (but "1920x1080 monitors" is not one)
+_CALC_LEAD = re.compile(
+    r"^\s*(?:(?:please|pls|can\s+you|could\s+you)\s+)*(?:what\s+is|what's|whats|how\s+much\s+is|"
+    r"calculate|compute|solve|evaluate|work\s+out)?\s*", re.I)
+_NUM = r"\(?\s*\d[\d,]*(?:\.\d+)?\s*\)?"
+_BARE_SUM = re.compile(r"^" + _NUM + r"(?:\s*[-+*/×÷^x]\s*" + _NUM + r")+\s*[?=.!]*\s*$", re.I)
+_DATE = re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b")
+
+# Rewording an earlier answer: no new facts needed
+_REWORK_EARLIER = re.compile(
+    r"\b(explain|simplify|shorten|summari[sz]e|rephrase|reword|translate)\b.*"
+    r"\b(above|that|this|it|your\s+(?:answer|reply)|in\s+(?:simple|short|hindi|telugu|english))\b|"
+    r"\bmake\s+(?:it|that|this)\s+(?:shorter|simpler|clearer|easier)\b",
+    re.I)
+
+
+def _is_sum(text: str) -> bool:
+    if _ARITHMETIC.search(text):
+        return True
+    return bool(_BARE_SUM.match(_CALC_LEAD.sub("", text, count=1))) and not _DATE.search(text)
+
+
+def needs_no_web(text: str, has_earlier_answer: bool = True) -> bool:
+    """True when the message can be answered without the web: a sum, a unit conversion, or a
+    rewording of an earlier answer, and the user didn't ask to search and it isn't about
+    something that changes (weather, prices, rates, news...)."""
+    if not text or _ASKS_TO_SEARCH.search(text) or _LIVE.search(text):
+        return False
+    if _is_sum(text):
+        return True
+    if _CONVERT_TO.search(text):
+        if _HAS_NUMBER.search(text):
+            return True  # "convert 74 fahrenheit to celsius"
+        # "give me the above temperature in celsius", "and in celsius?": the number is in the chat
+        return has_earlier_answer and bool(_REFERS_BACK.search(text) or _SHORT_FOLLOW_UP.match(text))
+    return has_earlier_answer and bool(_REWORK_EARLIER.search(text))
+
+
+def skip_needless_research(decision: dict, text: str, has_earlier_answer: bool = True) -> dict:
+    """Code correction of the router model's route: research -> chat, multi_step -> document,
+    when the message doesn't need the web (see needs_no_web)."""
+    intent = decision.get("intent")
+    if intent not in ("research", "multi_step") or not needs_no_web(text, has_earlier_answer):
+        return decision
+    new = "chat" if intent == "research" else "document"
+    reason = f"{decision.get('route_reason', '')} (code: no web search needed, so {new})"
+    return {**decision, "intent": new, "route_reason": reason.strip()}

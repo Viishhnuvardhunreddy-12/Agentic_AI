@@ -13,7 +13,7 @@ from langgraph.graph.message import add_messages
 
 from app.graph.nodes import CHAT_SYSTEM_PROMPT, STUB_REPLIES
 from app.graph.routing import (ROUTER_PROMPT, RouteDecision, asks_to_search, file_management_reply,
-                               is_calculation, is_file_management, route_after_supervisor)
+                               is_file_management, route_after_supervisor)
 from app.graph.workflow import build_graph
 
 
@@ -234,51 +234,34 @@ class OldState(TypedDict, total=False):
 
 # --- web search only when it is needed or asked for (Dec 2026) -------------------------------
 # Seen on the laptop: after "what is the temperature in tirumala" (research, 74 F), the follow-up
-# "give me the above temperature in the celcius" went to web research again.
+# "give me the above temperature in the celcius" went to web research again. Which messages need
+# the web is tested in test_search_need.py; here: the routes.
 
 @pytest.mark.parametrize("text", [
-    "give me the above temperature in the celcius",
     "convert 74 fahrenheit to celsius",
-    "Convert that to Celsius",
-    "and in celsius?",
-    "what is it in fahrenheit",
     "74 F to C",
     "how many km is 26 miles",
-    "what's 5 feet 10 inches in cm",
-    "convert 2048 MB to GB",
     "what is 15% of 2400",
     "calculate 25*48 + 3",
     "what's 2+2?",
-    "square root of 144",
     "12 times 7",
 ])
 def test_conversions_and_sums_are_answered_by_chat_without_a_search(chat_model, router, text):
-    assert is_calculation(text)
     graph = build_graph(chat_model, router, InMemorySaver())
     result = run(graph, text)
     assert result["intent"] == "chat" and result["messages"][-1].content == "reply 1"
+    assert "no web search needed" in result["route_reason"]
     assert router.calls == []  # code decided; the router model never saw it
 
 
 @pytest.mark.parametrize("text", [
-    "what is the temperature in tirumala",
-    "what is the temperature in tirumala in celsius",      # the weather now: needs the web
-    "what's today's temperature in Delhi in fahrenheit",
-    "what is the weather in hyderabad in celsius",
-    "convert 100 dollars to rupees",                        # exchange rates change
-    "how many pounds is 50 euros",
-    "how many hours is the flight from Delhi to London",
-    "price of a 2 kg bag of rice",
-    "best laptops with 16 gb ram",
-    "hello there",
-    "what is 2026-12-17",                                   # a date, not a subtraction
-    "what happened on 12/11/2026",
+    "give me the above temperature in the celcius",
+    "Convert that to Celsius",
+    "and in celsius?",
+    "what is it in fahrenheit",
+    "explain that in simple words",
 ])
-def test_live_questions_are_not_taken_for_calculations(text):
-    assert not is_calculation(text)
-
-
-def test_a_conversion_follow_up_uses_the_earlier_answer(router):
+def test_follow_ups_on_an_earlier_answer_skip_the_router(router, text):
     prompts: list[list] = []
 
     class Spy(FakeListChatModel):
@@ -289,10 +272,16 @@ def test_a_conversion_follow_up_uses_the_earlier_answer(router):
     graph = build_graph(Spy(responses=["x"]), router, InMemorySaver())
     earlier = [HumanMessage("what is the temperature in tirumala"),
                AIMessage("The current temperature in Tirumala is 74 degrees Fahrenheit [1].")]
-    result = graph.invoke({"messages": [*earlier, HumanMessage("give me the above temperature in the celcius")]},
-                          {"configurable": {"thread_id": "t1"}})
+    result = graph.invoke({"messages": [*earlier, HumanMessage(text)]}, {"configurable": {"thread_id": "t1"}})
     assert result["intent"] == "chat" and "23.3" in result["messages"][-1].content
+    assert router.calls == []
     assert any("74 degrees Fahrenheit" in str(m.content) for m in prompts[0])  # the number to convert
+
+
+def test_a_conversion_for_a_document_still_reaches_the_router(chat_model, router):
+    graph = build_graph(chat_model, router, InMemorySaver())
+    result = run(graph, "convert 74 F to C and put it in a PDF")
+    assert len(router.calls) == 1 and result["intent"] == "document"
 
 
 @pytest.mark.parametrize("text", [
@@ -323,6 +312,12 @@ def test_search_words_that_are_not_a_plain_search_request(text):
     assert not asks_to_search(text)
 
 
+def test_weather_questions_still_reach_the_router(chat_model, router):
+    graph = build_graph(chat_model, router, InMemorySaver())
+    run(graph, "what is the temperature in tirumala in celsius")
+    assert len(router.calls) == 1
+
+
 def test_prompts_say_when_to_search():
     prompt = " ".join(ROUTER_PROMPT.split())
     research = prompt.split("- research:")[1].split("- document:")[0]
@@ -331,3 +326,17 @@ def test_prompts_say_when_to_search():
     assert "conversions" in chat and "maths" in chat
     assert "earlier answer" in prompt  # "convert that to celsius" reuses it: chat
     assert "conversions" in CHAT_SYSTEM_PROMPT
+
+def test_follow_up_conversion_is_not_searched(chat_model):
+    """Even when the router model says research, a conversion of an earlier answer is chat."""
+
+    def always_research(messages):
+        return RouteDecision(reason="sounds like weather", intent="research")
+
+    graph = build_graph(chat_model, always_research, InMemorySaver())
+    first = run(graph, "what is the temperature in tirumala", thread="temp")
+    assert first["intent"] == "research"
+    second = run(graph, "give me the above temperature in the celcius", thread="temp")
+    assert second["intent"] == "chat"
+    assert "no web search needed" in second["route_reason"]
+    assert second["messages"][-1].content == "reply 1"

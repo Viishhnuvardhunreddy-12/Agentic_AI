@@ -9,7 +9,9 @@
                         │                └─ research ("...and the weather") ───┤
                         └─ unsupported (code: file/folder management, fixed reply)┘
                            (code moves "research" to multi_step when the message
-                            also names a document format)
+                            also names a document format, and moves "research" back to
+                            chat, or multi_step to document, for sums, unit conversions and
+                            follow-ups on an earlier answer: app.graph.search_need)
 
 Documents-only since Dec 2026: no file agent and no open tool. Code answers "move/rename/
 delete/open/organize ..." requests itself, before the router model is asked. Code also sends a
@@ -29,6 +31,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.graph.nodes import Router, build_nodes
 from app.graph.routing import code_route, file_management_reply, route_after_supervisor, upgrade_route
+from app.graph.search_need import skip_needless_research
 from app.graph.state import INTENTS, AssistantState
 from app.timing import timed
 
@@ -66,13 +69,17 @@ def build_graph(
                  if document_agent is not None else None)
 
     def supervisor(state: AssistantState) -> dict:
+        text, earlier = _last_user_text(state), _has_earlier_answer(state)
         # code decides first where it can: time/date questions never reach the router model
         decided = clock_agent.route(state) if clock_agent is not None else None
         if decided is None:  # file management, "search ...", conversions and sums
-            decided = code_route(_last_user_text(state))
+            decided = code_route(text, earlier)
         if decided is None:
             decided = model_router(state)
-        decided = upgrade_route(decided, state) if multi_step_agent is not None else decided
+            if multi_step_agent is not None:
+                decided = upgrade_route(decided, state)
+            # the model said research for a sum, a conversion or a follow-up on an earlier answer
+            decided = skip_needless_research(decided, text, earlier)
         return {**decided, "followup": decided.get("followup")}  # never left over from a past turn
 
     nodes["supervisor"] = supervisor
@@ -139,3 +146,9 @@ def build_graph(
 def _last_user_text(state: AssistantState) -> str:
     last = next((m for m in reversed(state.get("messages", [])) if isinstance(m, HumanMessage)), None)
     return str(last.content) if last is not None else ""
+
+
+def _has_earlier_answer(state: AssistantState) -> bool:
+    """True when the assistant has answered before in this conversation, so a follow-up like
+    "give me that in celsius" has its number in the chat already."""
+    return any(isinstance(m, AIMessage) and m.content for m in state.get("messages", [])[:-1])

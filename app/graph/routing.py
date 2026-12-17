@@ -12,26 +12,27 @@ import re
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
+from app.graph.search_need import needs_no_web
 from app.graph.state import INTENTS, AssistantState, Intent
 
 ROUTER_PROMPT = """You route requests for a personal assistant that searches the web and makes
 documents. Pick exactly one intent:
-- chat: small talk, jokes, opinions, and anything that can be answered without the internet:
-  general knowledge, explanations, definitions, maths, unit conversions (temperature, length,
-  weight), translations, advice, and follow-ups that reuse an earlier answer. No tools.
-- research: ONLY when the answer needs the internet: things that change or are happening now
-  (news, weather, prices, exchange rates, scores, latest versions, recent events), exact facts
-  about specific people, companies or places that may have changed, or when the user asks to
-  search, look up or check something online.
+- chat: small talk, jokes, opinions, questions answerable from general knowledge, maths and sums,
+  unit conversions (temperature, distance, weight, time), definitions and explanations of things
+  that don't change, and follow-ups about an earlier answer ("convert that to Celsius", "explain it
+  simply", "translate it to Hindi"). Anything the other intents don't cover. No tools.
+- research: ONLY when the answer depends on facts that change or that general knowledge can't
+  give (current weather, news, prices, exchange rates, scores, latest versions or releases), or
+  when the user asks to search, look up or research something.
 - document: create, read, summarize or change a document file (PDF, Word/DOCX, Markdown/MD, TXT,
   Excel/XLSX spreadsheet) from content the user gave or that is already in the conversation.
 - multi_step: needs the web AND a document, e.g. research then write a report, or search the web
   then save a summary file.
 Rules:
+- Don't search for what you can answer yourself: a calculation, a unit conversion, or a follow-up
+  that converts, shortens, explains or rewords an earlier answer ("give me that in celsius",
+  "make it shorter") is chat, even when the earlier answer came from a web search.
 - If the request needs the web AND asks to write or save a file, it is multi_step (never research).
-- A follow-up that only converts, calculates, shortens, explains or rewords an earlier answer
-  ("give me that in celsius", "make it shorter") is chat, even when the earlier answer came
-  from the web.
 - Classify only the LAST USER MESSAGE. Earlier conversation is context only.
 - Use earlier context only when the last message clearly refers back to it ("do that", "put that
   in a PDF", "again"). Otherwise judge the last message on its own, even if it is short, unclear
@@ -133,9 +134,9 @@ def file_management_reply(documents_dir: str | None = None) -> str:
 # --- Web search only when it is needed or asked for (Dec 2026) ---------------------------------
 # Seen on the laptop: after a weather answer (74 F), "give me the above temperature in the
 # celcius" was sent to web research, which searched "convert 74 fahrenheit to celsius". A
-# conversion or a sum needs no internet, and the user wants a search only when the answer needs
-# one or when they ask for it. Code decides the clear cases before the router model; anything
-# unclear still goes to the router, whose prompt says the same.
+# conversion or a sum needs no internet (app.graph.search_need), and the user wants a search
+# only when the answer needs one or when they ask for it. Code decides the clear cases before
+# the router model; anything unclear still goes to the router, whose prompt says the same.
 
 _SEARCH_START = re.compile(
     r"^\s*" + _POLITE + r"(?:search(?!\s+engines?\b)|research|google|look\s+up|find\s+out|browse)\b", re.I)
@@ -156,71 +157,25 @@ def asks_to_search(text: str) -> bool:
     return not (_DOC_NOUN.search(text) or _MAKES_SOMETHING.search(text))
 
 
-# Units the assistant converts from general knowledge. No currencies: exchange rates change.
-_UNIT = (r"(?:degrees?\s+)?(?:celsius|celcius|celsious|centigrade|fahrenheit|farenheit|fahrenhiet|"
-         r"fahrenheight|kelvin|°\s*[cfk]|kilomet(?:er|re)s?|kms?|miles?|met(?:er|re)s?|"
-         r"centimet(?:er|re)s?|cms?|millimet(?:er|re)s?|mm|feet|foot|ft|inch(?:es)?|yards?|"
-         r"kilograms?|kgs?|kilos?|grams?|pounds?|lbs?|ounces?|oz|tonnes?|tons?|stones?|"
-         r"lit(?:er|re)s?|millilit(?:er|re)s?|gallons?|pints?|cups?|mph|km/h|kmph|kph|knots?|"
-         r"acres?|hectares?|sq(?:uare)?\s*(?:feet|ft|met(?:er|re)s?|kilomet(?:er|re)s?|km|miles?)|"
-         r"bytes?|kb|mb|gb|tb)")
-_TO_UNIT = re.compile(r"\b(?:in|to|into)\s+(?:the\s+)?" + _UNIT + r"\b", re.I)    # "in the celcius"
-_HOW_MANY_UNIT = re.compile(r"\bhow\s+many\s+" + _UNIT + r"\b", re.I)             # "how many km is ..."
-_CONVERT = re.compile(r"\bconvert\b", re.I)
-_HAS_UNIT = re.compile(r"(?<![a-z])" + _UNIT + r"\b", re.I)
-_SHORT_TEMP = re.compile(r"\d\s*°?\s*[cfk]\s+(?:to|in|into)\s+°?\s*[cfk]\b", re.I)  # "74 F to C"
-_SHORT_FOLLOW_UP = re.compile(                                                     # "and in celsius?"
-    r"^\s*(?:and|ok|okay|now|also|so|then|what\s+about|how\s+about)?\s*,?\s*(?:in|to|into)\s+"
-    r"(?:the\s+)?" + _UNIT + r"\b\s*(?:please|pls)?\s*[?.!]*\s*$", re.I)
-_BACK_REFERENCE = re.compile(r"\b(?:above|that|this|it|those|these|previous|earlier|same)\b", re.I)
-# The value to convert is not known yet: the weather now, a price, an exchange rate.
-_LIVE = re.compile(
-    r"\b(?:weather|forecast|rain\w*|humid\w*|climate|hot|cold|warm|current(?:ly)?|right\s+now|"
-    r"today'?s?|tonight|tomorrow'?s?|yesterday'?s?|latest|news|price[sd]?|cost\w*|rates?|exchange|"
-    r"stocks?|live|online|internet|web|search\w*|look\s+up|google|"
-    r"dollars?|usd|rupees?|inr|rs|euros?|eur|yen|dirhams?|currenc\w+|gbp|sterling|bitcoin|crypto\w*)\b|"
-    r"[$€£₹¥]|"
-    r"\b(?:temperature|temp)\s+(?:in|at|of|for)\s+(?!(?:the\s+)?" + _UNIT + r"\b)", re.I)
-
-_CALC_LEAD = re.compile(r"^\s*" + _POLITE + r"(?:what\s+is|what's|whats|how\s+much\s+is|calculate|"
-                        r"compute|solve|evaluate|work\s+out)?\s*", re.I)
-_NUM = r"\(?\s*\d[\d,]*(?:\.\d+)?\s*\)?"
-_OPERATOR = r"(?:[-+*/×÷^]|\s+x\s+|\s+(?:plus|minus|times|multiplied\s+by|divided\s+by|over)\s+)"
-_EXPRESSION = re.compile(r"^" + _NUM + r"(?:\s*" + _OPERATOR + r"\s*" + _NUM + r")+\s*[?=.!]*\s*$", re.I)
-_PERCENT_OF = re.compile(r"\d\s*(?:%|percent|per\s+cent)\s+of\s+\d", re.I)       # "15% of 2400"
-_ROOT_OF = re.compile(r"\b(?:square|cube)\s+root\s+of\s+\d", re.I)
-_DATE = re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b")  # not a subtraction
+# A message about a document ("convert 74 F to C and put it in a PDF") goes to the router even
+# when it needs no web: the document agent has to save it (skip_needless_research then turns
+# multi_step into document).
+_MENTIONS_DOCUMENT = re.compile(r"\b(?:save|saved|file)\b", re.I)
 
 
-def is_calculation(text: str) -> bool:
-    """True for a unit conversion or a sum that needs no internet: "convert 74 fahrenheit to
-    celsius", "give me the above temperature in celsius" (the number is in the earlier answer),
-    "and in celsius?", "what is 15% of 2400", "25*48 + 3". False when the value itself must
-    come from the web ("the temperature in Tirumala in celsius", "100 dollars to rupees")."""
-    if _PERCENT_OF.search(text) or _ROOT_OF.search(text):
-        return True
-    if _EXPRESSION.match(_CALC_LEAD.sub("", text, count=1)) and not _DATE.search(text):
-        return True
-    if _LIVE.search(text):
-        return False
-    if _SHORT_TEMP.search(text) or _SHORT_FOLLOW_UP.match(text):
-        return True
-    target = _TO_UNIT.search(text) or _HOW_MANY_UNIT.search(text) or (
-        _CONVERT.search(text) and _HAS_UNIT.search(text))
-    return bool(target) and bool(re.search(r"\d", text) or _BACK_REFERENCE.search(text))
-
-
-def code_route(text: str) -> dict | None:
+def code_route(text: str, has_earlier_answer: bool = False) -> dict | None:
     """The routes code decides without the router model (the clock is asked before this), or
-    None. File management gets the fixed reply; a plain search request always searches; a
-    conversion or a sum is answered by the chat model without searching."""
+    None. File management gets the fixed reply; a plain search request always searches; a sum,
+    a unit conversion or a rewording of an earlier answer goes to chat, without searching."""
     if is_file_management(text):
         return {"intent": "unsupported",
                 "route_reason": "code: file and folder management is not part of this assistant"}
     if asks_to_search(text):
         return {"intent": "research", "route_reason": "code: the user asked to search the web"}
-    if is_calculation(text):
-        return {"intent": "chat", "route_reason": "code: a conversion or calculation, no web search needed"}
+    if (needs_no_web(text, has_earlier_answer)
+            and not (_DOC_NOUN.search(text) or _MENTIONS_DOCUMENT.search(text))):
+        return {"intent": "chat",
+                "route_reason": "code: no web search needed (a sum, a conversion or a follow-up on an earlier answer)"}
     return None
 
 

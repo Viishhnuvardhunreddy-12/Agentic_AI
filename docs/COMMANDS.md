@@ -95,6 +95,7 @@ Type these at the `you>` prompt.
 | `Write a one-page trip plan as a Word document` | Creates a new DOCX in `generated_documents/docs/`. |
 | `Make an Excel sheet with 50 rows of dummy names and cities` | Creates an XLSX in `generated_documents/spreadsheets/` (made-up data only when you ask for dummy data). |
 | `Put that into a PDF` | Saves the assistant's previous answer as a new PDF in `generated_documents/pdfs/`. |
+| `Write a letter in Hindi to Rahul as a PDF` | A Hindi PDF in `generated_documents/pdfs/`, letters joined correctly (Noto fonts). Telugu and Word files work too. |
 | `Move report.pdf to Downloads` / `Open my Downloads folder` / `Organize Downloads` | One short fixed reply: "I don't manage files or folders...", with where the documents are. Nothing is touched. |
 | `Convert 74 Fahrenheit to Celsius` / `Give me the above temperature in Celsius` / `What is 15% of 240?` | Answered by the local model without a web search (since 17 Dec 2026; code decides, so it starts at once). Sums, unit conversions and questions about an earlier answer never search; "the above temperature" uses the number from the earlier answer. Say "search" or "look up" if you want the web. Money conversions still search, because exchange rates change. |
 | `What is the time right now?` / `What's the date today?` | Answered instantly from the laptop clock (also in Hindi and Telugu). |
@@ -187,6 +188,8 @@ Conversations are saved in `data/checkpoints.sqlite` on the laptop only.
 | `ls -lt ~/assistant_workspace/generated_documents/pdfs/` | Lists the PDFs the assistant created, newest first (same for the other folders). |
 | `xdg-open ~/assistant_workspace/generated_documents/` | Opens the documents folder in the file manager (you open files yourself; the assistant doesn't). |
 | `xdg-open ~/assistant_workspace/generated_documents/pdfs/"<name>.pdf"` | Opens one document. |
+| `fc-list \| grep -i -E "devanagari\|telugu"` | Checks the fonts for Hindi and Telugu PDFs: lines with `NotoSansDevanagari` and `NotoSansTelugu` mean they are installed. |
+| `sudo apt install fonts-noto-core` | One-time, only if the check above prints nothing: installs those fonts (Ubuntu Desktop usually has them already). |
 | `python -m app.sort_documents` | One-time: moves documents made before 16 Dec 2026 (loose in `generated_documents/`) into their type folders. It lists them first and asks `y`/`n`; nothing is overwritten. |
 | `ls -lt ~/assistant_workspace/.trash/` | Lists replaced document versions (names start with the date and time). |
 | `mv ~/assistant_workspace/.trash/<file> ~/Downloads/` | Restores a file from the trash by hand. |
@@ -199,6 +202,7 @@ Unit tests use fake models: no Ollama or internet needed. Evaluations use the re
 |---|---|
 | `pytest -q` | Runs all unit tests; the last line shows how many passed. |
 | `pytest -q tests/test_voice.py` | Runs one test file only. |
+| `pytest -q tests/test_pdf_indic.py` | Checks Hindi and Telugu documents: the right fonts, joined letters, every word reads back. An `s` (skipped) means the Noto fonts are missing. |
 | `python -m benchmarks.router_eval` | Checks that the router sends 28 sample messages to the right agent (chat, research, document, multi_step; conversions and simple questions must NOT be searched), and 13 messages that code decides (file requests get the fixed reply, "look up ..." is searched, conversions go to chat). |
 | `python -m benchmarks.document_agent_eval` | Checks document reading and writing, incl. hidden-instruction files. |
 | `python -m benchmarks.doc_parse_probe` | Shows the raw JSON the model writes for document requests (diagnosis). |
@@ -249,6 +253,8 @@ Settings live in `~/Agentic_AI/.env` (private, never committed). `.env.example` 
 | "Model isn't downloaded yet" (voice) | `ls data/voice_models/` | `python -m app.voice.download` |
 | "I didn't hear anything" | `python -m benchmarks.voice_check` | Check the peak level; raise the mic volume in Settings, Sound. |
 | An older version of a document | `ls -lt ~/assistant_workspace/.trash/` | Move it back with `mv`. |
+| Hindi or Telugu in a PDF shows as empty boxes (the reply also says so) | `fc-list \| grep -i -E "devanagari\|telugu"` | `sudo apt install fonts-noto-core`, then ask for the PDF again. |
+| Hindi letters in a PDF don't join (broken conjuncts, ि after the letter) | `pip show uharfbuzz` | `pip install -r requirements.txt`, then ask for the PDF again. |
 | "I can't find report.pdf" | `ls ~/assistant_workspace/generated_documents/*/` | Check the name, or give the folder: `Downloads/report.pdf`. |
 | Something else failed | `tail -n 50 logs/assistant.log` | Send the error lines to Claude. |
 | "I can't write .../logs/assistant.log" | `ls -l data logs` | `sudo chown -R "$USER:$USER" data logs` |

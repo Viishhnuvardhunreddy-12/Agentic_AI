@@ -146,7 +146,8 @@ Structured output with Ollama (lessons from Stage 5):
 ## Documents (Stage 5, as built)
 
 - `app/tools/document_tools.py` (no model): reads PDF (pypdf), DOCX (python-docx), XLSX (openpyxl),
-  MD, TXT, CSV; writes PDF (reportlab, DejaVu font for Unicode), DOCX, MD, TXT, XLSX.
+  MD, TXT, CSV; writes PDF (reportlab: DejaVu for English, Noto + HarfBuzz shaping for Hindi and
+  Telugu, see "Hindi and Telugu in documents"), DOCX, MD, TXT, XLSX.
 - Reads are capped (`ASSISTANT_DOC_MAX_*`: file size, PDF pages, rows, characters) to fit the 8K context.
 - Writes only create NEW files in the type folder of `generated_documents/` (pdfs, docs,
   spreadsheets, mds, texts); an existing name gets " (1)" (updates: below). File names
@@ -442,7 +443,7 @@ Structured output with Ollama (lessons from Stage 5):
   faster-whisper, piper-tts, sounddevice and pytest.
 - Base `ubuntu:24.04` + its Python 3.12 in /opt/venv: the laptop's OS and Python. (python:3.12-slim
   is Debian; its package mirror is blocked in the cloud session and the OS would differ.)
-  `fonts-dejavu-core` for Unicode PDFs. Default `USER 65534`; compose sets the user's id.
+  `fonts-dejavu-core` and `fonts-noto-core` (Hindi/Telugu) for PDFs. Default `USER 65534`; compose sets the user's id.
 - `network_mode: host`: the app reaches Ollama at 127.0.0.1:11434 without Ollama listening on the
   Docker bridge; the UI binds 127.0.0.1 itself. User `${HOST_UID}:${HOST_GID}` and
   `HOME=${HOST_HOME}` from git-ignored `deploy/.env` (Ubuntu's sudo resets HOME, so it can't come
@@ -598,6 +599,52 @@ design:
   ..." to research by code, "the temperature in tirumala" to the router. Laptop next: the router
   eval and the Tirumala conversation again.
 
+## Hindi and Telugu in documents (17 Dec 2026, 490 tests)
+
+The user writes emails and documents in Hindi. Seen in a test: a Hindi PDF read back as "\x00",
+because DejaVu Sans (the PDF font) has no Devanagari or Telugu letters (boxes in a viewer).
+
+- Fonts (`app/tools/pdf_fonts.py`, `FONT_FILES`): DejaVu Sans for Latin (also Greek, Cyrillic),
+  Noto Sans Devanagari and Noto Sans Telugu (Regular + Bold) from Ubuntu's `fonts-noto-core`
+  (`/usr/share/fonts/truetype/noto/`; Ubuntu Desktop 24.04 installs it, `ubuntu-desktop-minimal`
+  recommends it; the Dockerfile installs it). Nothing is downloaded at runtime. Noto Indic fonts
+  have no Latin letters and no $, &, @, backtick or bullet; DejaVu has no danda.
+- `split_scripts` (code, per character): letters decide their script; a space between two words
+  of one script goes with them; digits, punctuation, joiners and dandas follow the nearest letter
+  of their word, else the nearest letter before (else after); a character the chosen font lacks
+  goes to a font that has it. `PdfFonts.markup` escapes each run (model text never becomes
+  ReportLab markup) and wraps Hindi/Telugu runs in `<font face="NotoSans...">`. `<font face>`
+  resets `<b>` and bold styles, so bold runs name the "-Bold" face themselves.
+- Shaping: `uharfbuzz` (0.57, ready-made abi3 wheel for Python 3.12 on Linux x86_64, Apache-2.0;
+  HarfBuzz is MIT; only libc/libstdc++ needed). ReportLab 5.1 shapes with it when a paragraph
+  style has `shaping=1`; `render_pdf` uses `shaped_style()` (and line height at least 1.4 x the
+  font size) only for paragraphs with Hindi/Telugu letters. Latin runs are never shaped, so
+  English PDFs are byte-identical to before (content streams and page images compared).
+- Two ReportLab functions are wrapped (`_install_shaping`, once): (1) `paragraph.shapeFragWord`
+  shaped a word that mixes fonts ("AI-आधारित") with the FIRST font's glyphs (boxes): now each
+  font's part is shaped on its own. (2) `ttfonts.makeToUnicodeCMap`: ReportLab mapped shaped
+  glyphs to private codes (pypdf read "\ue000ह\ue001द"), and in "हि" the sign ि is drawn before
+  ह. Now every reordered or joined syllable gets its own codes (Plane-15 private use area):
+  the first glyph reads back as the whole syllable, the others as nothing. A vowel sign drawn
+  under the letter before it gets a code whose width covers its offset: otherwise the PDF moves
+  right after it and pypdf (gap >= 0.475 space) read "कु छ". Glyphs and positions are HarfBuzz's.
+  If a ReportLab upgrade renames these, the wrappers aren't installed (log warning) and
+  `tests/test_pdf_indic.py` fails: run it before changing the ReportLab version.
+- Verified the shaping against Chromium (same font, same text: identical). A sample of 110 Hindi
+  and Telugu words with conjuncts, matras, reph and nukta read back word for word.
+- Missing fonts: the PDF is still written (boxes) and the reply adds "... To fix it, run: sudo apt
+  install fonts-noto-core" (`DocumentTools.font_note`, from the saved Markdown source; also after
+  an approved update). Missing uharfbuzz: letters unjoined, the reply says `pip install -r
+  requirements.txt`.
+- Word: Hindi/Telugu runs name their Noto font as the complex-script font (`w:cs`) and set
+  complex-script bold (`w:bCs`). Without that, LibreOffice in the cloud drew bold Hindi with a
+  font that can't join letters (GNU Unifont) and bold Hindi was never bold. English Word XML is
+  unchanged. Markdown and text files are UTF-8 and were already fine (tests read them back).
+- Checked in the cloud: tests; the real terminal chat with a fake Ollama made a Hindi and a
+  Telugu PDF (page images checked); the Docker image (non-root, read-only root) made both with
+  the Noto fonts embedded. Laptop next: `fc-list | grep -i -E "devanagari|telugu"`, `pip install
+  -r requirements.txt`, `pytest -q`, then ask for a Hindi PDF.
+
 ## Directory layout (grows stage by stage)
 
 ```
@@ -606,7 +653,7 @@ app/
   main.py              entry point (CLI first, API later)
   graph/               state.py, nodes.py, routing.py, search_need.py, workflow.py
   agents/              supervisor and specialist subgraphs
-  tools/               document, sheet_edits, web, clock, fuzzy (pure Python, validated)
+  tools/               document, pdf_fonts, sheet_edits, web, clock, fuzzy (pure Python, validated)
   security/            permissions.py, approvals.py, audit.py
   memory/              checkpointer.py, memory_store.py
   voice/               speech_to_text.py, text_to_speech.py, voice_interface.py
@@ -639,6 +686,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Additions: time+weather, progress notes, Excel edits, open tool, spelling tolerance | built (Dec 2026, 403 tests); laptop run 16 Dec found 6 faults, fixed (open tool later removed) |
 | + | Documents-only: no file/folder management, type folders, fixed reply, sort command | built 16 Dec 2026 (383 tests); laptop check next (router eval re-run) |
 | + | Web search only when needed: router prompt + code (search requests, conversions, sums) | built 17 Dec 2026 (463 tests); laptop check next |
+| + | Hindi and Telugu in PDFs (Noto fonts, HarfBuzz shaping) and Word files | built 17 Dec 2026 (490 tests); laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

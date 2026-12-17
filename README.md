@@ -33,6 +33,7 @@ says so in one sentence instead.
 | 9 | Docker Compose | 🧪 built; laptop check next |
 | + | Time and weather together, progress notes, Excel edits | 🧪 built (Dec 2026); laptop check next |
 | + | Documents-only: type folders, no file/folder management | 🧪 built (16 Dec 2026); laptop check next |
+| + | Web search only when needed (conversions and simple questions are not searched) | 🧪 built (17 Dec 2026); laptop check next |
 | 10 | OpenShell / NemoClaw sandboxing | ⏳ |
 
 ## Documentation
@@ -54,7 +55,8 @@ python -m app.main --debug      # chat in the terminal; --debug shows routing
 Chat commands: `/new`, `/threads`, `/folders`, `/audit`, `/help`, `/quit`. Conversations are saved in
 `data/checkpoints.sqlite` and resume automatically (`--thread NAME` picks one).
 
-To check the real router against Ollama (plus the fixed reply for file requests, by code):
+To check the real router against Ollama (plus, by code: the fixed reply for file requests, plain
+search requests, and conversions that must not be searched):
 
 ```bash
 python -m benchmarks.router_eval

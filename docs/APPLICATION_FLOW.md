@@ -51,6 +51,7 @@ what, where each message travels, what is stored where, and what happens when so
   - [A25. Opening things (removed 16 Dec 2026)](#a25-opening-things)
   - [A26. Robustness: spelling slips and code route fixes](#a26-robustness)
   - [A27. Documents-only: type folders and the fixed reply for file requests](#a27-documents-only)
+  - [A28. Web search only when needed](#a28-web-search-only-when-needed)
 - **Part B: What is planned (🔮 Stages 6–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
   - [B2. File agent flow with approval (built in Stage 4, removed 16 Dec 2026)](#b2-file-agent-flow-with-approval)
@@ -103,7 +104,7 @@ flowchart TB
 |---|---|---|---|
 | CLI | Python app | Reads your typing, shows replies, handles `/commands` | `app/main.py` |
 | LangGraph graph | Python app | Decides what to do with each message and runs the steps | `app/graph/*` |
-| Router (supervisor) | Python app → Ollama | Classifies each message into 1 of 4 intents (code answers time/date and file requests first) | `app/graph/routing.py`, `nodes.py` |
+| Router (supervisor) | Python app → Ollama | Classifies each message into 1 of 4 intents (code decides time/date, file requests, plain search requests and conversions first) | `app/graph/routing.py`, `nodes.py` |
 | Chat node | Python app → Ollama | Writes the actual answer for normal conversation | `app/graph/nodes.py` |
 | Checkpointer | Python app | Saves the conversation state to SQLite after every step | `app/memory/checkpointer.py` |
 | Ollama | Separate system service | Runs the language model on your GPU and CPU | `/usr/local/bin/ollama`, models in `/usr/share/ollama/.ollama` |
@@ -175,7 +176,7 @@ sequenceDiagram
     CP->>DB: INSERT checkpoints + writes
 
     G->>SUP: run supervisor(state)
-    Note over SUP: code first: a time/date question goes to the clock,<br/>a file-management request gets the fixed reply (A27)
+    Note over SUP: code first: a time/date question goes to the clock,<br/>a file-management request gets the fixed reply (A27),<br/>"search ..." goes to research, a conversion or sum to chat (A28)
     SUP->>SUP: keep only Human/AI messages, last 4
     SUP->>R: [System: ROUTER_PROMPT, Human: "User: … / Assistant: …"]
     R->>O: POST /api/chat {format: RouteDecision JSON schema, think:false, temp 0}
@@ -361,13 +362,14 @@ flowchart TD
 
 | Intent | Meaning | Example |
 |---|---|---|
-| `chat` | Small talk, general knowledge, anything else. No tools. | "Tell me a joke" |
-| `research` | Needs current information from the web | "Latest NVIDIA news" |
+| `chat` | Small talk, general knowledge, maths, unit conversions, follow-ups that reuse an earlier answer, anything else. No tools. | "Tell me a joke", "give me that in celsius" |
+| `research` | ONLY when the answer needs the web (news, weather, prices, latest versions, things that may have changed) or the user asks to search | "Latest NVIDIA news" |
 | `document` | Create, read, summarize or change PDF/DOCX/MD/TXT/XLSX | "Make a DOCX of this text" |
 | `multi_step` | The web AND a document, in sequence | "Research laptops and write a PDF" |
 
 File and folder requests ("Organize my Downloads") never reach the router: code answers them
-with a fixed reply (A27).
+with a fixed reply (A27). Plain search requests ("look up ...") and conversions or sums
+("convert 74 F to C") don't reach it either (A28).
 
 ---
 
@@ -386,8 +388,9 @@ flowchart LR
 - **History trimming:** only the last 20 messages are sent, so long conversations don't overflow
   the 8192-token context. The **full** history stays saved in SQLite.
 - **System prompt:** it tells the model it's a local assistant, should be concise, and must
-  **not invent current facts** (news, prices) but say it doesn't know. Real web research arrives
-  in Stage 6.
+  **not invent current facts** (news, prices) but say it doesn't know. It works out unit
+  conversions and arithmetic itself, with the number from an earlier answer when the user refers
+  to one, in one sentence with the short working (A28).
 
 ---
 
@@ -649,9 +652,9 @@ Agentic_AI/
 │       └── checkpointer.py    sqlite_checkpointer() context manager; list_threads()
 ├── benchmarks/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
-│   ├── router_eval.py         real router on 19 prompts + code check of the fixed reply
+│   ├── router_eval.py         real router on 26 prompts + 12 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     383 unit tests, fake models, no Ollama needed
+├── tests/                     424 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -693,7 +696,7 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 
 | Test file | What it proves |
 |---|---|
-| `test_graph.py` | Each of the 4 intents reaches the right node; file requests get the fixed reply without the router, while questions and document-content requests still reach it; an old conversation paused on a file approval keeps working; an unknown intent or a router crash falls back to chat; a chat-model crash gives a friendly message; messages build up within a thread; threads are kept separate; the router sees only the last N messages; chat history is trimmed; invalid intents are rejected by the schema; the router input sets the last message apart and drops placeholder replies |
+| `test_graph.py` | Each of the 4 intents reaches the right node; file requests get the fixed reply without the router; conversions and sums go to chat and plain search requests to research without the router, while live questions ("the temperature in Tirumala in celsius", "100 dollars to rupees") still reach it; while questions and document-content requests still reach it; an old conversation paused on a file approval keeps working; an unknown intent or a router crash falls back to chat; a chat-model crash gives a friendly message; messages build up within a thread; threads are kept separate; the router sees only the last N messages; chat history is trimmed; invalid intents are rejected by the schema; the router input sets the last message apart and drops placeholder replies |
 | `test_memory.py` | A conversation **survives a restart** (new connection, same file); `list_threads()` returns the most recent first |
 | `test_config.py` | Defaults point only to localhost; environment variables override settings; settings from before Dec 2026 (`ASSISTANT_OPEN_APPS`, ...) are ignored |
 | `test_permissions.py` | `..` traversal, absolute paths outside roots, `/etc`, `~/.ssh`, hidden folders inside roots and **symlink escapes** are all blocked; home folder or `/` can't be a root; root names like "Downloads" map correctly |
@@ -701,7 +704,7 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_document_agent.py` | Inside the real graph: writes a Word file; an Excel template from column names; saves the previous answer as a PDF **without a new model call**; file text reaches the model **inside `<document>` tags with the untrusted-data prompt**; `/etc/passwd` is refused; converting a file leaves the original; not-a-document replies; model down gives a friendly message; "save it in /reports" stays in pdfs/ with a note; a bare name is found in its type folder or in Downloads |
 | `test_sort_documents.py` | The sort plan maps each type and leaves other files; files and their Markdown sources move; nothing is overwritten; answering n moves nothing |
 
-Live checks against the real model: `python -m benchmarks.router_eval` (19 prompts with the four intents, target at most 2 misses, plus 5 file requests checked by code; the old five-intent version scored 22/23 on the laptop) and `python -m benchmarks.document_agent_eval` (11 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
+Live checks against the real model: `python -m benchmarks.router_eval` (26 prompts with the four intents, target at most 2 misses, plus 12 messages decided by code: file requests, search requests, conversions; the old five-intent version scored 22/23 on the laptop) and `python -m benchmarks.document_agent_eval` (11 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
 
 ## A15. File agent
 
@@ -1182,7 +1185,43 @@ says the assistant never claims to have moved or opened anything. Messages in Hi
 `ASSISTANT_MAX_HASH_BYTES` and `ASSISTANT_TOOL_MAX_TOKENS` (an old `.env` that sets them is
 ignored). A conversation that was paused on a file approval simply continues.
 
----
+
+## A28. Web search only when needed
+
+**Added 17 December 2026.** Seen on the laptop: "what is the temperature in tirumala" was
+searched (74 F), and the follow-up "give me the above temperature in the celcius" was searched
+again. A conversion needs no internet. Now the web is searched only when the answer needs it or
+when the user asks for a search.
+
+```mermaid
+flowchart LR
+    M["message"] --> C{"clock?"}
+    C -->|yes| CL["clock"]
+    C -->|no| F{"file request?"}
+    F -->|yes| U["fixed reply"]
+    F -->|no| S{"asks to search?"}
+    S -->|yes| R["research"]
+    S -->|no| K{"conversion or sum?"}
+    K -->|yes| CH["chat"]
+    K -->|no| RT["router model"]
+```
+
+| Check (code, `app/graph/routing.py`) | Goes to | Examples |
+|---|---|---|
+| `asks_to_search` | research | "search ...", "look up ...", "google ...", "research ...", "find out ...", "check online ...", "look it up" |
+| not a plain search request | router | "search the latest laptops and write a pdf" (a document too), "search report.pdf for ...", "search engine tips" |
+| `is_calculation` | chat | "convert 74 fahrenheit to celsius", "give me the above temperature in the celcius", "and in celsius?", "what is 15% of 2400", "12 times 7" |
+| the value itself is live | router | "the temperature in Tirumala in celsius", "today's temperature", "100 dollars to rupees", "how many pounds is $100" |
+
+- A conversion counts only when the value is in the message or in an earlier answer ("the
+  above", "that", "it", or a short "and in celsius?"). Currencies are never converted by chat:
+  exchange rates change.
+- The router prompt says the same for everything code doesn't catch: chat = anything answerable
+  without the internet (general knowledge, explanations, maths, conversions, translations,
+  follow-ups that reuse an earlier answer); research = ONLY when the answer needs the web or the
+  user asks to search.
+- The chat model sees the conversation, so "the above temperature" uses 74 F from the research
+  answer. It answers in one sentence with the short working, e.g. "(74 - 32) x 5/9 = 23.33".
 
 # Part B: What was planned (Stages 6–9 now built; 🔮 Stage 10 ahead)
 

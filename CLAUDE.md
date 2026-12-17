@@ -74,8 +74,9 @@ Consequences:
 
 ```
 START → supervisor (structured-JSON router, no tools)
-          ├─ chat        → direct answer
-          ├─ research    → research subgraph: search → fetch → extract → cite (untrusted)
+          ├─ chat        → direct answer (also conversions and sums: code sends them here)
+          ├─ research    → research subgraph: search → fetch → extract → cite (untrusted);
+          │                only when the answer needs the web or the user asks to search
           ├─ document    → document subgraph: read | write → render | update → APPROVAL → replace
           ├─ multi_step  → research, then document (code picks the steps)
           ├─ clock       → time/date from the laptop clock (chosen by code, before the router);
@@ -88,7 +89,8 @@ State: SQLite checkpointer (threads). Long-term memory: SQLite store.
 Prefer deterministic nodes and LangGraph subgraphs over adding more independent LLM agents.
 
 Router: 22/23 on `benchmarks/router_eval.py` with the old five intents. The eval was rewritten
-for the four intents on 16 Dec 2026 (plus code checks of the fixed reply): re-run it on the laptop.
+for the four intents on 16 Dec 2026 and extended on 17 Dec (26 router cases + 12 code checks:
+fixed reply, plain search requests, conversions): re-run it on the laptop.
 Don't over-tune the prompt for single cases; specialist subgraphs must re-check that a request
 belongs to them rather than act on a misroute (the document agent answers "not a document task").
 
@@ -558,6 +560,38 @@ jobs. Design: `docs/superpowers/specs/2026-12-16-documents-only-design.md`; plan
   and the sort command. Laptop next: `git pull`, `pytest -q`, `python -m benchmarks.router_eval`,
   `python -m app.sort_documents`, then the voice check.
 
+## Web search only when needed (17 Dec 2026, 424 tests)
+
+Seen on the laptop (web UI): "what is the temperature in tirumala" was researched (74 F, right),
+then "give me the above temperature in the celcius" was researched AGAIN (query "convert 74
+fahrenheit to celsius"). The user: search only when it is needed or when the user asks to search.
+Cause: the router prompt listed weather under research and said nothing about conversions, maths
+or follow-ups that reuse an earlier answer, so the follow-up looked like more weather.
+
+- Router prompt: chat = anything answerable without the internet (general knowledge,
+  explanations, maths, unit conversions, translations, follow-ups that reuse an earlier answer);
+  research = ONLY when the answer needs the internet (things that change: news, weather, prices,
+  exchange rates, scores, latest versions; facts about specific people/companies/places that may
+  have changed) or the user asks to search. Rule: converting, calculating, shortening or
+  rewording an earlier answer is chat, even when that answer came from the web.
+- Code first (`routing.code_route`, after the clock): file management -> fixed reply;
+  `asks_to_search` ("search ...", "look up ...", "google ...", "research ...", "find out ...",
+  "check online ...", "look it up"; not "search engine", not with a document or save/write/make)
+  -> research; `is_calculation` -> chat. `is_calculation`: "X% of Y", square/cube roots, a bare
+  sum ("what's 2+2?", "12 times 7"; a date like 2026-12-17 is not one), and unit conversions
+  (temperature, length, weight, volume, speed, area, data; misspelt "celcius"/"farenheit" too)
+  with the value in the message or in an earlier answer ("the above", "that", "it", or a short
+  "and in celsius?"). Never when the value itself is live: weather, today, current, price,
+  "temperature in <place>", currencies and $/€/£/₹ (exchange rates change).
+- Chat prompt: work out conversions and arithmetic without the web, use the number from the
+  earlier answer, one sentence with the short working, at most two decimals, units as words
+  (spoken). The model does the arithmetic (no converter in code yet; add one if the laptop shows
+  wrong sums, like the spreadsheet totals).
+- Checked in the cloud: tests, and the real terminal chat against a fake Ollama whose router
+  ALWAYS says research: conversions and sums went to chat (0.0 s, no router call), "please look up
+  ..." to research by code, "the temperature in tirumala" to the router. Laptop next: the router
+  eval and the Tirumala conversation again.
+
 ## Directory layout (grows stage by stage)
 
 ```
@@ -598,6 +632,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 9 | Docker Compose: app and SearXNG; Ollama stays on the host | built (image built and run in the cloud session); laptop check next |
 | + | Additions: time+weather, progress notes, Excel edits, open tool, spelling tolerance | built (Dec 2026, 403 tests); laptop run 16 Dec found 6 faults, fixed (open tool later removed) |
 | + | Documents-only: no file/folder management, type folders, fixed reply, sort command | built 16 Dec 2026 (383 tests); laptop check next (router eval re-run) |
+| + | Web search only when needed: router prompt + code (search requests, conversions, sums) | built 17 Dec 2026 (424 tests); laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

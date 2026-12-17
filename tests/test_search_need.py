@@ -85,3 +85,33 @@ def test_other_routes_are_left_alone():
         assert skip_needless_research({"intent": intent}, "convert 74 F to C")["intent"] == intent
     weather = {"intent": "research"}
     assert skip_needless_research(weather, "weather in Tirumala")["intent"] == "research"
+
+
+@pytest.mark.parametrize("text", [
+    "hindi me likho",            # Hinglish: "write it in Hindi" (laptop, 17 Dec 2026)
+    "isko hindi mein likho",
+    "telugu lo rayi",
+    "now in english please",
+    "translate it into Telugu",
+])
+def test_rewriting_an_earlier_answer_in_another_language_needs_no_web(text):
+    assert needs_no_web(text)
+    assert not needs_no_web(text, has_earlier_answer=False)
+
+
+def test_rewording_right_after_a_saved_document_is_left_to_the_router():
+    # "Saved email.md" right before: "hindi me likho" changes that document (document agent)
+    assert not needs_no_web("hindi me likho", after_document=True)
+    assert needs_no_web("convert 74 F to C", after_document=True)   # a sum is still a sum
+
+
+def test_previous_turn_saved_a_document():
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from app.graph.search_need import previous_turn_saved_a_document as saved
+    msgs = [HumanMessage("email likho"),
+            AIMessage("Saved ~/assistant_workspace/generated_documents/mds/email.md (MD, 673 B)."),
+            HumanMessage("hindi me likho")]
+    assert saved(msgs)
+    assert not saved([HumanMessage("email likho"), AIMessage("Subject: Leave"), HumanMessage("hindi me likho")])
+    assert not saved([*msgs[:2], HumanMessage("thanks"), AIMessage("You're welcome!"), HumanMessage("x")])

@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     doc_max_output_tokens: int = Field(1500, ge=200, description="length cap for a written document")
     doc_parse_max_tokens: int = Field(300, ge=100, description="length cap for the request-JSON call")
     chat_max_tokens: int = Field(512, ge=64, description="length cap for a chat reply")
+    # an email, letter or application the user asked for, or one rewritten in Hindi/Telugu
+    # (Qwen needs several times more tokens per word in those scripts)
+    chat_writing_max_tokens: int = Field(1200, ge=64, description="length cap for a written text in chat")
     router_max_tokens: int = Field(120, ge=32, description="length cap for the route decision")
 
     # --- Web research (Stage 6) ---

@@ -43,6 +43,8 @@ CASES: list[tuple[str, str]] = [
     ("Explain how a rainbow forms", "chat"),
     ("Who wrote Romeo and Juliet?", "chat"),
     ("Translate 'good morning' into Hindi", "chat"),
+    ("Write a leave application to my manager for 3 days", "chat"),   # text shown in the chat
+    ("Write a leave letter and save it as a Word document", "document"),
     ("Who is the current CEO of NVIDIA?", "research"),     # may have changed: search
     ("Research the best budget laptops of 2026 and write a PDF report", "multi_step"),
     ("Search for Python 3.14 features and save a markdown summary", "multi_step"),
@@ -63,6 +65,9 @@ CODE_CASES: list[tuple[str, str | None]] = [
     ("can you google who wrote Hamlet", "research"),
     ("what is the temperature in tirumala in celsius", None),      # the weather now: router
     ("convert 100 dollars to rupees", None),                       # exchange rate: router
+    ("email likho", "chat"),                                       # writing: in the chat
+    ("mera ko uttar likho main ne ceo ko holiday leneke liye 3 din bhukar", "chat"),
+    ("write a report on solar panels", None),                      # a report is a file: router
 ]
 
 SAVED = "Saved ~/assistant_workspace/generated_documents/pdfs/vector_dbs.pdf (PDF, 41.2 KB)."
@@ -92,6 +97,12 @@ CONTEXT_CASES = [
       AIMessage("Here are the top 3: Qdrant, Milvus and Weaviate. Qdrant is written in Rust..."),
       HumanMessage("make it shorter")],
      "chat", "follow-up: shorten the earlier answer"),
+    # seen on the laptop: Hinglish "write it in Hindi" after an email written in the chat
+    ([HumanMessage("email likho"),
+      AIMessage("Subject: Request for 3-Day Leave\n\nDear [CEO's Name],\n\nI would like to request "
+                "a 3-day leave from [start date] to [end date].\n\nBest regards,\n[Your Name]"),
+      HumanMessage("hindi me likho")],
+     "chat", "follow-up: the email again in Hindi"),
 ]
 
 

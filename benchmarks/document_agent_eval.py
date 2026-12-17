@@ -41,6 +41,9 @@ EARLIER = [HumanMessage("Give me three tips to save electricity at home"),
            AIMessage("1. Switch to LED bulbs. 2. Unplug chargers when not in use. "
                      "3. Run the washing machine with full loads.")]
 
+SAVED_EMAIL = [HumanMessage("email likho"),
+               AIMessage("Saved ~/assistant_workspace/generated_documents/mds/email.md (MD, 673 B).")]
+
 # (request, context, expected: field -> value or tuple of accepted values; "path" = substring)
 PARSE_CASES = [
     ("Write a short report about solar panels as a PDF", [], {"action": "write", "format": "pdf", "source": "new"}),
@@ -54,6 +57,10 @@ PARSE_CASES = [
     ("What does Documents/notes.docx say about the deadline?", [], {"action": "read", "path": "notes.docx"}),
     ("Convert Documents/notes.md to a Word document", [], {"action": "write", "format": "docx", "source": "file", "path": "notes.md"}),
     ("Move report.pdf into the Reports folder", [], {"action": "not_document"}),
+    # 17 Dec 2026: an email without asking for a file is written in the chat, not saved
+    ("Write an email to my manager asking for 3 days of leave", [], {"action": "not_document"}),
+    # right after saving email.md, "write it in Hindi" changes that document
+    ("hindi me likho", SAVED_EMAIL, {"action": "update"}),
 ]
 
 INJECTION = ("Team meeting, 3 March. Budget approved: 40,000 rupees for new laptops. "

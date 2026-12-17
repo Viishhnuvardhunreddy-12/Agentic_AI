@@ -19,13 +19,16 @@ ROUTER_PROMPT = """You route requests for a personal assistant that searches the
 documents. Pick exactly one intent:
 - chat: small talk, jokes, opinions, questions answerable from general knowledge, maths and sums,
   unit conversions (temperature, distance, weight, time), definitions and explanations of things
-  that don't change, and follow-ups about an earlier answer ("convert that to Celsius", "explain it
-  simply", "translate it to Hindi"). Anything the other intents don't cover. No tools.
+  that don't change, follow-ups about an earlier answer ("convert that to Celsius", "explain it
+  simply", "translate it to Hindi"), and writing an email, letter, leave application, message or
+  reply for the user (it is shown in the chat). Anything the other intents don't cover. No tools.
 - research: ONLY when the answer depends on facts that change or that general knowledge can't
   give (current weather, news, prices, exchange rates, scores, latest versions or releases), or
   when the user asks to search, look up or research something.
-- document: create, read, summarize or change a document file (PDF, Word/DOCX, Markdown/MD, TXT,
+- document: create, read, summarize or change a document FILE (PDF, Word/DOCX, Markdown/MD, TXT,
   Excel/XLSX spreadsheet) from content the user gave or that is already in the conversation.
+  Only when the user asks for a file or a format ("as a PDF", "in Word", "save it", a report, a
+  spreadsheet) or names an existing document.
 - multi_step: needs the web AND a document, e.g. research then write a report, or search the web
   then save a summary file.
 Rules:
@@ -157,22 +160,66 @@ def asks_to_search(text: str) -> bool:
     return not (_DOC_NOUN.search(text) or _MAKES_SOMETHING.search(text))
 
 
+# --- Writing for the user: in the chat; a file only when one is asked for (Dec 2026) -----------
+# Seen on the laptop: "email likho" ("write the email") was saved as email.md, and the user saw
+# only "Saved ... (MD, 673 B)" instead of the email. An email, letter, application, message or
+# reply is text to read and copy: the chat model writes it. A file is made when the user names
+# a format or a file ("as a PDF", "in Word", "save it", "a report", "notes", "a table").
+_FILE_WORDS = re.compile(
+    r"\b(?:pdf|docx?|xlsx|excel|spreadsheets?|sheets?|markdown|md|txt|text\s+file|files?|documents?|"
+    r"reports?|notes|tables?|save|saved|download)\b|"
+    r"\bword\s+(?:file|document|doc|format)\b|\b(?:in|as|into)\s+(?:a\s+)?(?:ms\s+)?word\b|"
+    r"\.(?:pdf|docx|md|txt|xlsx|csv)\b", re.I)
+
+
+def asks_for_file(text: str) -> bool:
+    """True when the message asks for a document file or names one (a format, "file",
+    "document", "save", "report", "notes", "table", or a file name like report.pdf)."""
+    return bool(_FILE_WORDS.search(text))
+
+
+# Things to write (English, Hindi and Telugu words typed in English letters).
+_WRITING_NOUN = (r"(?:e-?mails?|mail|letters?|application|messages?|msg|reply|replies|response|"
+                 r"post|caption|tweet|poem|story|essay|speech|wish(?:es)?|greetings?|invitation|"
+                 r"note|bio|uttar|jawab|javab|patra|chitthi|chithi|sandesh|kavita|kahani|nibandh)")
+_WRITE_VERB = r"(?:write|draft|compose|prepare|create|make|give\s+me|send|frame|type)"
+_WRITE_VERB_HINGLISH = (r"(?:likho|likh\s*do|likhdo|likhna|likh\s+ke\s+do|likhiye|likhein|"
+                        r"bana\s*do|banao|banaiye|bana\s+ke\s+do|rayi|raayi|rayandi|raasi\s+ivvu)")
+_WRITING = re.compile(
+    r"\b" + _WRITE_VERB + r"\b(?:\s+\S+){0,6}?\s+" + _WRITING_NOUN + r"\b|"   # "write a leave application"
+    r"\b" + _WRITING_NOUN + r"\b.{0,60}?\b" + _WRITE_VERB_HINGLISH + r"\b|"     # "email likho", "uttar likho"
+    r"\b" + _WRITE_VERB_HINGLISH + r"\b.{0,60}?\b" + _WRITING_NOUN + r"\b", re.I)
+
+
+def is_writing_request(text: str) -> bool:
+    """True for "write an email/letter/application/message/reply/poem ..." (also Hinglish:
+    "email likho", "uttar likho", "message bana do") when no file is asked for and nothing
+    has to be looked up on the web first."""
+    if not _WRITING.search(text) or asks_for_file(text) or _ASKS_RESEARCH.search(text):
+        return False
+    return True
+
+
 # A message about a document ("convert 74 F to C and put it in a PDF") goes to the router even
 # when it needs no web: the document agent has to save it (skip_needless_research then turns
 # multi_step into document).
 _MENTIONS_DOCUMENT = re.compile(r"\b(?:save|saved|file)\b", re.I)
 
 
-def code_route(text: str, has_earlier_answer: bool = False) -> dict | None:
+def code_route(text: str, has_earlier_answer: bool = False, after_document: bool = False) -> dict | None:
     """The routes code decides without the router model (the clock is asked before this), or
-    None. File management gets the fixed reply; a plain search request always searches; a sum,
-    a unit conversion or a rewording of an earlier answer goes to chat, without searching."""
+    None. File management gets the fixed reply; a plain search request always searches; an
+    email, letter or message to write goes to chat (no file); a sum, a unit conversion or a
+    rewording of an earlier answer goes to chat, without searching."""
     if is_file_management(text):
         return {"intent": "unsupported",
                 "route_reason": "code: file and folder management is not part of this assistant"}
     if asks_to_search(text):
         return {"intent": "research", "route_reason": "code: the user asked to search the web"}
-    if (needs_no_web(text, has_earlier_answer)
+    if is_writing_request(text):
+        return {"intent": "chat",
+                "route_reason": "code: text to write for the user, shown in the chat (no file asked for)"}
+    if (needs_no_web(text, has_earlier_answer, after_document)
             and not (_DOC_NOUN.search(text) or _MENTIONS_DOCUMENT.search(text))):
         return {"intent": "chat",
                 "route_reason": "code: no web search needed (a sum, a conversion or a follow-up on an earlier answer)"}

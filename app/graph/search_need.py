@@ -74,8 +74,34 @@ _DATE = re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b
 _REWORK_EARLIER = re.compile(
     r"\b(explain|simplify|shorten|summari[sz]e|rephrase|reword|translate)\b.*"
     r"\b(above|that|this|it|your\s+(?:answer|reply)|in\s+(?:simple|short|hindi|telugu|english))\b|"
-    r"\bmake\s+(?:it|that|this)\s+(?:shorter|simpler|clearer|easier)\b",
+    r"\bmake\s+(?:it|that|this)\s+(?:shorter|simpler|clearer|easier)\b|"
+    # the same in another language: "hindi me likho" (Hinglish), "telugu lo rayi", "in english"
+    r"\b(?:in|into)\s+(?:hindi|telugu|english)\b|"
+    r"\b(?:hindi|telugu|english|angrezi)\s+(?:me|mein|mai|mei|main|lo|loki)\b",
     re.I)
+
+# "Saved <path> (PDF, 41 KB)." / "Updated ...": the line the document agent ends a turn with
+_SAVED_LINE = re.compile(r"\b(?:Saved|Updated) .+?\.(?:pdf|docx|md|txt|xlsx) \((?:PDF|DOCX|MD|TXT|XLSX),")
+
+
+def previous_turn_saved_a_document(messages) -> bool:
+    """True when the assistant's replies to the previous user message saved or changed a
+    document. Then "hindi me likho" means that document (the document agent rewrites it), not
+    a chat answer the chat model could reword."""
+    msgs = list(messages)
+    last_user = max((i for i, m in enumerate(msgs) if getattr(m, "type", "") == "human"), default=None)
+    for m in reversed(msgs[:last_user] if last_user is not None else msgs):
+        if getattr(m, "type", "") == "human":
+            return False
+        if getattr(m, "type", "") == "ai" and _SAVED_LINE.search(str(m.content)):
+            return True
+    return False
+
+
+def is_rewording(text: str) -> bool:
+    """True for a request to rewrite an earlier answer: explain it simply, shorten it,
+    translate it, "hindi me likho"."""
+    return bool(_REWORK_EARLIER.search(text))
 
 
 def _is_sum(text: str) -> bool:
@@ -84,10 +110,11 @@ def _is_sum(text: str) -> bool:
     return bool(_BARE_SUM.match(_CALC_LEAD.sub("", text, count=1))) and not _DATE.search(text)
 
 
-def needs_no_web(text: str, has_earlier_answer: bool = True) -> bool:
+def needs_no_web(text: str, has_earlier_answer: bool = True, after_document: bool = False) -> bool:
     """True when the message can be answered without the web: a sum, a unit conversion, or a
     rewording of an earlier answer, and the user didn't ask to search and it isn't about
-    something that changes (weather, prices, rates, news...)."""
+    something that changes (weather, prices, rates, news...). `after_document`: the previous
+    turn saved a document, so a rewording is about that document, not a chat answer."""
     if not text or _ASKS_TO_SEARCH.search(text) or _LIVE.search(text):
         return False
     if _is_sum(text):
@@ -97,14 +124,15 @@ def needs_no_web(text: str, has_earlier_answer: bool = True) -> bool:
             return True  # "convert 74 fahrenheit to celsius"
         # "give me the above temperature in celsius", "and in celsius?": the number is in the chat
         return has_earlier_answer and bool(_REFERS_BACK.search(text) or _SHORT_FOLLOW_UP.match(text))
-    return has_earlier_answer and bool(_REWORK_EARLIER.search(text))
+    return has_earlier_answer and not after_document and bool(_REWORK_EARLIER.search(text))
 
 
-def skip_needless_research(decision: dict, text: str, has_earlier_answer: bool = True) -> dict:
+def skip_needless_research(decision: dict, text: str, has_earlier_answer: bool = True,
+                           after_document: bool = False) -> dict:
     """Code correction of the router model's route: research -> chat, multi_step -> document,
     when the message doesn't need the web (see needs_no_web)."""
     intent = decision.get("intent")
-    if intent not in ("research", "multi_step") or not needs_no_web(text, has_earlier_answer):
+    if intent not in ("research", "multi_step") or not needs_no_web(text, has_earlier_answer, after_document):
         return decision
     new = "chat" if intent == "research" else "document"
     reason = f"{decision.get('route_reason', '')} (code: no web search needed, so {new})"

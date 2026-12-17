@@ -2,7 +2,8 @@
 
     START → supervisor ─┬─ chat ──────────────────────────────────────────────┐
                         ├─ document ─┬─ (read / write) ───────────────────────├─→ END
-                        │            └─ doc_approval ─ doc_execute (update) ───┤
+                        │            ├─ doc_approval ─ doc_execute (update) ───┤
+                        │            └─ chat (not a document task, no file asked for)
                         ├─ research  (search, read pages, answer with sources) ┤
                         ├─ multi_step  (research, then document; may update) ──┤
                         ├─ clock (code) ─┬─ (time/date) ───────────────────────┤
@@ -31,7 +32,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.graph.nodes import Router, build_nodes
 from app.graph.routing import code_route, file_management_reply, route_after_supervisor, upgrade_route
-from app.graph.search_need import skip_needless_research
+from app.graph.search_need import previous_turn_saved_a_document, skip_needless_research
 from app.graph.state import INTENTS, AssistantState
 from app.timing import timed
 
@@ -55,6 +56,7 @@ def build_graph(
     max_history_messages: int = 20,
     router_context_messages: int = 4,
     reply_stream: "ReplyStream | None" = None,
+    chat_writing_max_tokens: int | None = None,
 ) -> CompiledStateGraph:
     nodes = build_nodes(
         chat_model,
@@ -62,6 +64,7 @@ def build_graph(
         max_history_messages=max_history_messages,
         router_context_messages=router_context_messages,
         reply_stream=reply_stream,  # the chat answer, sentence by sentence (CLI, later the web UI)
+        writing_max_tokens=chat_writing_max_tokens,  # an email or letter, e.g. in Hindi
     )  # the chat node reads the laptop clock itself (app.tools.clock.now_line)
 
     model_router = nodes["supervisor"]
@@ -70,17 +73,19 @@ def build_graph(
 
     def supervisor(state: AssistantState) -> dict:
         text, earlier = _last_user_text(state), _has_earlier_answer(state)
+        after_doc = previous_turn_saved_a_document(state.get("messages", []))
         # code decides first where it can: time/date questions never reach the router model
         decided = clock_agent.route(state) if clock_agent is not None else None
         if decided is None:  # file management, "search ...", conversions and sums
-            decided = code_route(text, earlier)
+            decided = code_route(text, earlier, after_doc)
         if decided is None:
             decided = model_router(state)
             if multi_step_agent is not None:
                 decided = upgrade_route(decided, state)
             # the model said research for a sum, a conversion or a follow-up on an earlier answer
-            decided = skip_needless_research(decided, text, earlier)
-        return {**decided, "followup": decided.get("followup")}  # never left over from a past turn
+            decided = skip_needless_research(decided, text, earlier, after_doc)
+        # never left over from a past turn
+        return {**decided, "followup": decided.get("followup"), "handoff": None}
 
     nodes["supervisor"] = supervisor
 
@@ -123,7 +128,7 @@ def build_graph(
             if name == "multi_step" and multi_step_agent is None:
                 continue
             graph.add_conditional_edges(name, document_agent.after_document,
-                                        {"approve": "doc_approval", "end": END})
+                                        {"approve": "doc_approval", "end": END, "chat": "chat"})
             conditional.add(name)
         graph.add_conditional_edges("doc_approval", document_agent.after_approval,
                                     {"execute": "doc_execute", "end": END})

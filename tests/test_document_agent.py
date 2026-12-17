@@ -246,3 +246,21 @@ def test_cut_off_table_json_keeps_complete_rows():
            '    ["Raj Kumar", "Pune"],\n    ["Li Wei", "')
     table = make_llm_table_writer(FakeListChatModel(responses=[cut]))([HumanMessage("x")])
     assert table.columns == ["Name", "City"] and len(table.rows) == 2
+
+
+def test_hindi_pdf_reply_says_when_its_font_is_missing(home, monkeypatch):
+    from app.tools import pdf_fonts
+
+    family = pdf_fonts.FONT_FILES[pdf_fonts.DEVANAGARI][0]
+    monkeypatch.setitem(pdf_fonts.FONT_FILES, pdf_fonts.DEVANAGARI,
+                        (family, home / "missing.ttf", home / "missing-Bold.ttf"))
+    pdf_fonts.get_fonts.cache_clear()
+    try:
+        text = Recorder("# पत्र\n\nप्रिय राहुल जी, नमस्ते।")
+        graph, out = make(home, Recorder(DocRequest(action="write", format="pdf", title="पत्र",
+                                                    filename="letter")), text=text)
+        reply = ask(graph, "write a letter in Hindi as a PDF")
+    finally:
+        pdf_fonts.get_fonts.cache_clear()
+    assert reply.startswith("Saved ") and (out / "pdfs" / "letter.pdf").exists()
+    assert "sudo apt install fonts-noto-core" in reply

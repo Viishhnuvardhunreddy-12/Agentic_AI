@@ -27,10 +27,10 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 from app.security.audit import AuditLog
 from app.security.permissions import PathGuard, PermissionDenied
+from app.tools import pdf_fonts
 from app.tools.fuzzy import best_match, corrected_note
 
 log = logging.getLogger(__name__)
@@ -43,9 +43,6 @@ TYPE_FOLDERS: dict[str, str] = {"pdf": "pdfs", "docx": "docs", "xlsx": "spreadsh
 # finding a document by name: how far and how much of the allowed folders is searched
 _SEARCH_DEPTH = 6
 _SEARCH_ENTRIES = 20_000
-
-# Fonts with wide Unicode coverage (Ubuntu ships DejaVu). Fallback: built-in Helvetica.
-_DEJAVU = Path("/usr/share/fonts/truetype/dejavu")
 
 
 class DocumentError(Exception):
@@ -473,6 +470,16 @@ class DocumentTools:
         except OSError as exc:  # the document itself is fine; updates fall back to its text
             log.warning("Couldn't keep the Markdown source of %s: %s", path.name, exc)
 
+    def font_note(self, path: Path) -> str:
+        """For one of our PDFs: Hindi/Telugu it can't show on this laptop (missing fonts), else ""."""
+        src = self._source_path(path)
+        if path.suffix.lower() != ".pdf" or not src.is_file():
+            return ""
+        try:
+            return pdf_fonts.missing_fonts_note(src.read_text(encoding="utf-8"))
+        except OSError:
+            return ""
+
     def editable_text(self, path: Path, thread_id: str = "") -> str:
         """The document as Markdown: its saved source if we made it, else its text."""
         src = self._source_path(path)
@@ -742,13 +749,34 @@ def render_text(blocks: list[Block]) -> str:
     return "\n".join(out).strip() + "\n"
 
 
+# Word keeps the font and bold of "complex scripts" (Hindi, Telugu) apart from English ones
+_DOCX_FONTS = {pdf_fonts.DEVANAGARI: "Noto Sans Devanagari", pdf_fonts.TELUGU: "Noto Sans Telugu"}
+
+
+def _docx_add(paragraph, text: str, bold: bool | None) -> None:
+    """Add text as runs; a Hindi/Telugu run names its Noto font and its own bold flag, so the
+    viewer doesn't pick a font that can't join the letters. English runs are as before."""
+    from docx.oxml.ns import qn
+
+    for script, chunk in pdf_fonts.split_scripts(text) if text else [(pdf_fonts.LATIN, text)]:
+        run = paragraph.add_run(chunk)
+        if bold is not None:
+            run.bold = bold
+        if script in _DOCX_FONTS:
+            run._element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:cs"), _DOCX_FONTS[script])
+            if bold:
+                run.font.cs_bold = True
+
+
 def render_docx(blocks: list[Block], path: Path) -> None:
     import docx
 
     d = docx.Document()
     for b in blocks:
         if b.kind == "heading":
-            d.add_heading(strip_inline(b.text), level=b.level if b.level > 1 or b is not blocks[0] else 0)
+            h = d.add_heading("", level=b.level if b.level > 1 or b is not blocks[0] else 0)
+            if b.text:
+                _docx_add(h, strip_inline(b.text), None)  # bold comes from the heading style
             continue
         if b.kind == "table":
             ncols = max(len(r) for r in b.rows)
@@ -757,37 +785,23 @@ def render_docx(blocks: list[Block], path: Path) -> None:
             for j, r in enumerate(b.rows):
                 cells = t.add_row().cells
                 for i in range(ncols):
-                    run = cells[i].paragraphs[0].add_run(strip_inline(r[i]) if i < len(r) else "")
-                    run.bold = j == 0
+                    _docx_add(cells[i].paragraphs[0], strip_inline(r[i]) if i < len(r) else "", j == 0)
             continue
         style = {"bullet": "List Bullet", "number": "List Number"}.get(b.kind)
         p = d.add_paragraph(style=style)
         for text, bold in _bold_spans(b.text):
-            p.add_run(text).bold = bold
+            _docx_add(p, text, bold)
     d.core_properties.author = "Local assistant"
     d.save(str(path))
 
 
-def _pdf_fonts() -> tuple[str, str]:
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
-
-    regular, bold = _DEJAVU / "DejaVuSans.ttf", _DEJAVU / "DejaVuSans-Bold.ttf"
-    if regular.exists() and bold.exists():
-        if "DejaVuSans" not in pdfmetrics.getRegisteredFontNames():
-            pdfmetrics.registerFont(TTFont("DejaVuSans", str(regular)))
-            pdfmetrics.registerFont(TTFont("DejaVuSans-Bold", str(bold)))
-            pdfmetrics.registerFontFamily("DejaVuSans", normal="DejaVuSans", bold="DejaVuSans-Bold",
-                                          italic="DejaVuSans", boldItalic="DejaVuSans-Bold")
-        return "DejaVuSans", "DejaVuSans-Bold"
-    return "Helvetica", "Helvetica-Bold"
-
-
-def _pdf_inline(text: str) -> str:
-    """Escape &, < and > first (model text must never become ReportLab markup), then add bold."""
+def _pdf_inline(text: str, *, bold_style: bool = False) -> str:
+    """Escape &, < and > first (model text must never become ReportLab markup), then add bold.
+    Hindi and Telugu runs get their own font (pdf_fonts); English text is unchanged."""
+    fonts = pdf_fonts.get_fonts()
     out = []
     for t, bold in _bold_spans(text):
-        e = escape(t)
+        e = fonts.markup(t, bold=bold or bold_style)
         out.append(f"<b>{e}</b>" if bold else e)
     return "".join(out)
 
@@ -803,7 +817,8 @@ def render_pdf(blocks: list[Block], path: Path, *, title: str = "") -> None:
     from reportlab.platypus import (HRFlowable, KeepTogether, ListFlowable, ListItem, Paragraph,
                                     SimpleDocTemplate, Spacer, Table, TableStyle)
 
-    font, bold_font = _pdf_fonts()
+    fonts = pdf_fonts.get_fonts()
+    font, bold_font = fonts.latin, fonts.latin_bold
     navy, blue, grey = colors.HexColor("#17365D"), colors.HexColor("#2E74B5"), colors.HexColor("#595959")
     body = ParagraphStyle("body", fontName=font, fontSize=11, leading=15.5, spaceAfter=7, alignment=TA_LEFT)
     title_style = ParagraphStyle("title", fontName=bold_font, fontSize=22, leading=27, textColor=navy,
@@ -820,6 +835,16 @@ def render_pdf(blocks: list[Block], path: Path, *, title: str = "") -> None:
     cell = ParagraphStyle("cell", fontName=font, fontSize=9.5, leading=12)
     head_cell = ParagraphStyle("headcell", parent=cell, fontName=bold_font)
 
+    shaped: dict[str, ParagraphStyle] = {}
+
+    def para(text: str, style: ParagraphStyle) -> Paragraph:
+        """A paragraph of model text; Hindi/Telugu turns on HarfBuzz shaping for it."""
+        if pdf_fonts.has_indic(text):
+            if style.name not in shaped:
+                shaped[style.name] = pdf_fonts.shaped_style(style)
+            style = shaped[style.name]
+        return Paragraph(_pdf_inline(text, bold_style=style.fontName == bold_font), style)
+
     story: list = []
     pending: list[Block] = []
 
@@ -827,7 +852,7 @@ def render_pdf(blocks: list[Block], path: Path, *, title: str = "") -> None:
         if not pending:
             return
         numbered = pending[0].kind == "number"
-        items = [ListItem(Paragraph(_pdf_inline(b.text), item_style), leftIndent=18,
+        items = [ListItem(para(b.text, item_style), leftIndent=18,
                           value=i if numbered else None)
                  for i, b in enumerate(pending, 1)]
         story.append(ListFlowable(
@@ -849,15 +874,15 @@ def render_pdf(blocks: list[Block], path: Path, *, title: str = "") -> None:
         flush_list()
         if b.kind == "heading":
             if idx == 0 and b.level == 1:  # the document title
-                story += [Paragraph(_pdf_inline(b.text), title_style),
+                story += [para(b.text, title_style),
                           HRFlowable(width="100%", thickness=1.2, color=blue, spaceBefore=2, spaceAfter=12)]
             else:
-                story.append(Paragraph(_pdf_inline(b.text), heads[b.level]))
+                story.append(para(b.text, heads[b.level]))
         elif b.kind == "para":
-            story.append(Paragraph(_pdf_inline(b.text), body))
+            story.append(para(b.text, body))
         elif b.kind == "table":
             ncols = max(len(r) for r in b.rows)
-            data = [[Paragraph(_pdf_inline(r[i]) if i < len(r) else "", head_cell if j == 0 else cell)
+            data = [[para(r[i] if i < len(r) else "", head_cell if j == 0 else cell)
                      for i in range(ncols)] for j, r in enumerate(b.rows)]
             t = Table(data, repeatRows=1, colWidths=[(A4[0] - 44 * mm) / ncols] * ncols)
             t.setStyle(TableStyle([

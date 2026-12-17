@@ -20,6 +20,9 @@ pypdf~=7.3.1                        # read text from PDFs (pure Python, BSD lice
 reportlab~=5.1.3                    # create PDFs (pulls in pillow for images)
 python-docx~=1.2.0                  # read/write Word .docx (pulls in lxml)
 openpyxl~=3.1.5                     # read/write Excel .xlsx
+uharfbuzz~=0.57.0                   # HarfBuzz text shaping for Hindi/Telugu PDFs: joins letters into
+                                    # conjuncts, puts vowel signs in place (ReportLab uses it; local,
+                                    # Apache-2.0, HarfBuzz itself is MIT; ready-made wheel, no compiler)
 
 # --- Stage 6: web research ---------------------------------------------------
 httpx~=0.29.0                       # HTTP client for SearXNG and page downloads (already pulled in by ollama)

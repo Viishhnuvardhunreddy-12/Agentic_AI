@@ -61,3 +61,11 @@ def test_deploy_env_is_git_ignored_and_has_an_example():
     assert "HOST_HOME=" in example and "HOST_UID=" in example
     out = subprocess.run(["git", "check-ignore", "deploy/.env"], cwd=ROOT, capture_output=True, text=True)
     assert out.returncode == 0
+
+
+def test_the_image_can_write_hindi_and_telugu_pdfs():
+    """Noto fonts (Devanagari, Telugu) and HarfBuzz shaping, as on the laptop."""
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    assert "fonts-dejavu-core" in dockerfile and "fonts-noto-core" in dockerfile
+    requirements = (ROOT / "requirements.txt").read_text().splitlines()
+    assert any(line.startswith("uharfbuzz~=") for line in requirements)  # not left out of the image

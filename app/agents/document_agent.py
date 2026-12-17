@@ -830,6 +830,8 @@ class DocumentAgent:
             text = (f"Updated {self.guard.display(path)} ({plan['fmt'].upper()}, "
                     f"{human_size(path.stat().st_size)}). The previous version is in the trash: "
                     f"{self.guard.display(trashed)}.")
+            note = self.tools.font_note(path)
+            text += f" {note}" if note else ""
         return {"doc_plan": None, "doc_approved": False, "messages": [AIMessage(text)]}
 
     def _replace_sheet(self, plan: dict, thread: str) -> Path:
@@ -876,7 +878,8 @@ class DocumentAgent:
     def _saved(self, path, fmt: str) -> str:
         self._last_saved = path
         size = human_size(path.stat().st_size)
-        return f"Saved {self.guard.display(path)} ({fmt.upper()}, {size})."
+        note = self.tools.font_note(path)
+        return f"Saved {self.guard.display(path)} ({fmt.upper()}, {size})." + (f" {note}" if note else "")
 
     @staticmethod
     def _reply(text: str) -> dict[str, Any]:

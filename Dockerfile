@@ -16,9 +16,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     XDG_CACHE_HOME=/tmp/cache \
     PATH=/opt/venv/bin:$PATH
 
-# DejaVu fonts: PDFs with Hindi/Telugu/accents (the same fonts Ubuntu has on the laptop)
+# Fonts for PDFs, the same as on the laptop: DejaVu (English, accents) and Noto (Noto Sans
+# Devanagari for Hindi, Noto Sans Telugu; fonts-noto-core, about 42 MB)
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 python3-venv fonts-dejavu-core ca-certificates \
+ && apt-get install -y --no-install-recommends python3 python3-venv fonts-dejavu-core fonts-noto-core ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && python3 -m venv /opt/venv
 

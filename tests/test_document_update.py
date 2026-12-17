@@ -180,3 +180,20 @@ def test_old_pdf_without_source_keeps_its_structure(home):
     text = tools.editable_text(path)
     assert text.startswith("# Google\n\n") and f"\n\n{body}\n\n" in text
     assert "## Price" in text and "- fast" in text and "[1] Blog - https://b.org" in text
+
+
+def test_updated_hindi_pdf_reply_says_when_its_font_is_missing(home, monkeypatch):
+    from app.tools import pdf_fonts
+
+    family = pdf_fonts.FONT_FILES[pdf_fonts.DEVANAGARI][0]
+    monkeypatch.setitem(pdf_fonts.FONT_FILES, pdf_fonts.DEVANAGARI,
+                        (family, home / "missing.ttf", home / "missing-Bold.ttf"))
+    pdf_fonts.get_fonts.cache_clear()
+    try:
+        graph, tools, _ = setup(home, Recorder(req(title="हिंदी सारांश")))
+        seed(graph, tools, "यह एक छोटा सारांश है।")
+        turn(graph, "put this info in the above created pdf")
+        reply = graph.invoke(Command(resume={"approved": True}), CFG)["messages"][-1].content
+    finally:
+        pdf_fonts.get_fonts.cache_clear()
+    assert reply.startswith("Updated ") and "sudo apt install fonts-noto-core" in reply

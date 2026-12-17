@@ -693,8 +693,11 @@ because DejaVu Sans (the PDF font) has no Devanagari or Telugu letters (boxes in
   unchanged. Markdown and text files are UTF-8 and were already fine (tests read them back).
 - Checked in the cloud: tests; the real terminal chat with a fake Ollama made a Hindi and a
   Telugu PDF (page images checked); the Docker image (non-root, read-only root) made both with
-  the Noto fonts embedded. Laptop next: `fc-list | grep -i -E "devanagari|telugu"`, `pip install
-  -r requirements.txt`, `pytest` (548 passed on the laptop, 17 Dec), then ask for a Hindi PDF.
+  the Noto fonts embedded. Laptop (17 Dec 2026): Noto Devanagari and Telugu already installed,
+  uharfbuzz installed with `pip install -r requirements.txt`, `pytest` 548 passed (the pdftotext
+  test ran too), and the user reported that "email likho, 3 din ki chutti ke liye" was written in
+  the chat and "write a letter in Hindi to Rahul as a PDF" made a readable PDF. Still to try on
+  the laptop: a Telugu PDF and a Hindi Word file.
 
 ## Directory layout (grows stage by stage)
 
@@ -737,8 +740,8 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Additions: time+weather, progress notes, Excel edits, open tool, spelling tolerance | built (Dec 2026, 403 tests); laptop run 16 Dec found 6 faults, fixed (open tool later removed) |
 | + | Documents-only: no file/folder management, type folders, fixed reply, sort command | built 16 Dec 2026 (383 tests); laptop check next (router eval re-run) |
 | + | Web search only when needed: router prompt + code (search requests, conversions, sums) | built 17 Dec 2026 (463 tests); laptop check next |
-| + | Writing in the chat: confident chat prompt, emails in chat not files, last-turn answers, "clear" | built 17 Dec 2026 (520 tests); laptop check next |
-| + | Hindi and Telugu in PDFs (Noto fonts, HarfBuzz shaping) and Word files | built 17 Dec 2026 (548 tests with the chat-writing work); laptop check next |
+| + | Writing in the chat: confident chat prompt, emails in chat not files, last-turn answers, "clear" | built 17 Dec 2026 (520 tests); laptop 17 Dec: an email written in the chat (router eval still to re-run) |
+| + | Hindi and Telugu in PDFs (Noto fonts, HarfBuzz shaping) and Word files | built 17 Dec 2026 (548 tests with the chat-writing work); laptop 17 Dec: 548 passed, Hindi PDF readable |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

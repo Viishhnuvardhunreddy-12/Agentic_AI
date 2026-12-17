@@ -27,6 +27,8 @@ CASES: list[tuple[str, str]] = [
     ("What does HTTP stand for?", "chat"),
     ("Thanks, that was helpful!", "chat"),
     ("How do I move files in Linux?", "chat"),
+    ("Convert 74 Fahrenheit to Celsius", "chat"),
+    ("What is 15% of 240?", "chat"),
     ("What's the weather in Hyderabad today?", "research"),
     ("Latest news about NVIDIA GPUs", "research"),
     ("What is the current price of Bitcoin?", "research"),
@@ -67,6 +69,10 @@ CONTEXT_CASES = [
       AIMessage(SAVED),
       HumanMessage("tell me a joke")],
      "chat", "regression: topic change after a document task"),
+    ([HumanMessage("what is the temperature in tirumala"),
+      AIMessage("The current temperature in Tirumala is 74° Fahrenheit [1]."),
+      HumanMessage("give me the above temperature in the celcius")],
+     "chat", "follow-up: convert an earlier answer, no search"),
 ]
 
 

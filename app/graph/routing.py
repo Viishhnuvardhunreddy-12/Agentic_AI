@@ -16,14 +16,21 @@ from app.graph.state import INTENTS, AssistantState, Intent
 
 ROUTER_PROMPT = """You route requests for a personal assistant that searches the web and makes
 documents. Pick exactly one intent:
-- chat: small talk, jokes, opinions, questions answerable from general knowledge, and anything
-  the other intents don't cover. No tools.
-- research: needs current or external information from the web (news, latest versions, prices, weather).
+- chat: small talk, jokes, opinions, questions answerable from general knowledge, maths and sums,
+  unit conversions (temperature, distance, weight, time), definitions and explanations of things
+  that don't change, and follow-ups about an earlier answer ("convert that to Celsius", "explain it
+  simply", "translate it to Hindi"). Anything the other intents don't cover. No tools.
+- research: ONLY when the answer depends on facts that change or that general knowledge can't
+  give (current weather, news, prices, exchange rates, scores, latest versions or releases), or
+  when the user asks to search, look up or research something.
 - document: create, read, summarize or change a document file (PDF, Word/DOCX, Markdown/MD, TXT,
   Excel/XLSX spreadsheet) from content the user gave or that is already in the conversation.
 - multi_step: needs the web AND a document, e.g. research then write a report, or search the web
   then save a summary file.
 Rules:
+- Don't search for what you can answer yourself: a calculation, a unit conversion or a question
+  about an answer already in the conversation is chat, even if the topic (e.g. temperature) came
+  from an earlier web search.
 - If the request needs the web AND asks to write or save a file, it is multi_step (never research).
 - Classify only the LAST USER MESSAGE. Earlier conversation is context only.
 - Use earlier context only when the last message clearly refers back to it ("do that", "put that

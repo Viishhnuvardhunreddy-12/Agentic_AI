@@ -9,7 +9,9 @@
                         │                └─ research ("...and the weather") ───┤
                         └─ unsupported (code: file/folder management, fixed reply)┘
                            (code moves "research" to multi_step when the message
-                            also names a document format)
+                            also names a document format, and moves "research" back to
+                            chat, or multi_step to document, for sums, unit conversions and
+                            follow-ups on an earlier answer: app.graph.search_need)
 
 Documents-only since Dec 2026: no file agent and no open tool. Code answers "move/rename/
 delete/open/organize ..." requests itself, before the router model is asked.
@@ -28,6 +30,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.graph.nodes import Router, build_nodes
 from app.graph.routing import file_management_reply, is_file_management, route_after_supervisor, upgrade_route
+from app.graph.search_need import skip_needless_research
 from app.graph.state import INTENTS, AssistantState
 from app.timing import timed
 
@@ -73,6 +76,8 @@ def build_graph(
         if decided is None:
             decided = model_router(state)
         decided = upgrade_route(decided, state) if multi_step_agent is not None else decided
+        # sums, unit conversions and follow-ups on an earlier answer don't need the web
+        decided = skip_needless_research(decided, _last_user_text(state), _has_earlier_answer(state))
         return {**decided, "followup": decided.get("followup")}  # never left over from a past turn
 
     nodes["supervisor"] = supervisor
@@ -139,3 +144,9 @@ def build_graph(
 def _last_user_text(state: AssistantState) -> str:
     last = next((m for m in reversed(state.get("messages", [])) if isinstance(m, HumanMessage)), None)
     return str(last.content) if last is not None else ""
+
+
+def _has_earlier_answer(state: AssistantState) -> bool:
+    """True when the assistant has answered before in this conversation, so a follow-up like
+    "give me that in celsius" has its number in the chat already."""
+    return any(isinstance(m, AIMessage) and m.content for m in state.get("messages", [])[:-1])

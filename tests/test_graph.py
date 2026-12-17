@@ -229,3 +229,18 @@ class OldState(TypedDict, total=False):
 
     messages: Annotated[list, add_messages]
     file_plan: dict | None
+
+
+def test_follow_up_conversion_is_not_searched(chat_model):
+    """Even when the router model says research, a conversion of an earlier answer is chat."""
+
+    def always_research(messages):
+        return RouteDecision(reason="sounds like weather", intent="research")
+
+    graph = build_graph(chat_model, always_research, InMemorySaver())
+    first = run(graph, "what is the temperature in tirumala", thread="temp")
+    assert first["intent"] == "research"
+    second = run(graph, "give me the above temperature in the celcius", thread="temp")
+    assert second["intent"] == "chat"
+    assert "no web search needed" in second["route_reason"]
+    assert second["messages"][-1].content == "reply 1"

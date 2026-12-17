@@ -96,6 +96,7 @@ Type these at the `you>` prompt.
 | `Make an Excel sheet with 50 rows of dummy names and cities` | Creates an XLSX in `generated_documents/spreadsheets/` (made-up data only when you ask for dummy data). |
 | `Put that into a PDF` | Saves the assistant's previous answer as a new PDF in `generated_documents/pdfs/`. |
 | `Move report.pdf to Downloads` / `Open my Downloads folder` / `Organize Downloads` | One short fixed reply: "I don't manage files or folders...", with where the documents are. Nothing is touched. |
+| `Convert 74 Fahrenheit to Celsius` / `Give me the above temperature in Celsius` / `What is 15% of 240?` | Answered by the local model without a web search (since 17 Dec 2026). Sums, unit conversions and questions about an earlier answer never search; say "search" or "look up" if you want the web. Money conversions still search, because exchange rates change. |
 | `What is the time right now?` / `What's the date today?` | Answered instantly from the laptop clock (also in Hindi and Telugu). |
 | `What time is it in Tokyo?` | Uses the time-zone database (offline, exact); unknown places are searched on the web. |
 | `What is the time in Africa?` / `in USA?` | One short sentence with the main time zones (up to 4) and the date. |
@@ -197,7 +198,7 @@ Unit tests use fake models: no Ollama or internet needed. Evaluations use the re
 |---|---|
 | `pytest -q` | Runs all unit tests; the last line shows how many passed. |
 | `pytest -q tests/test_voice.py` | Runs one test file only. |
-| `python -m benchmarks.router_eval` | Checks that the router sends 19 sample messages to the right agent (chat, research, document, multi_step), and that code gives file requests the fixed reply. |
+| `python -m benchmarks.router_eval` | Checks that the router sends 22 sample messages to the right agent (chat, research, document, multi_step), and that code gives file requests the fixed reply. |
 | `python -m benchmarks.document_agent_eval` | Checks document reading and writing, incl. hidden-instruction files. |
 | `python -m benchmarks.doc_parse_probe` | Shows the raw JSON the model writes for document requests (diagnosis). |
 | `python -m benchmarks.research_eval` | Checks research on fixed pages (with planted attacks) and live questions. |

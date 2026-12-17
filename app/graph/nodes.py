@@ -41,6 +41,9 @@ CHAT_SYSTEM_PROMPT = (
     "symbols, and avoid markdown formatting unless the user asks for a list or code, because "
     "your replies may be read aloud. If you do not know something current (news, prices, "
     "latest versions), say so instead of guessing and suggest asking you to search the web. "
+    "Do maths and unit conversions yourself and give the result directly (for example: 74 degrees "
+    "Fahrenheit is about 23.3 degrees Celsius). When the answer is already in the conversation, "
+    "for example a temperature from an earlier search, use it instead of asking for a search. "
     "Reply in the language the user writes in (for example English, Telugu or Hindi)."
 )
 

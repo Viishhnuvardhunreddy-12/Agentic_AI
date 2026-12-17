@@ -599,7 +599,7 @@ design:
   ..." to research by code, "the temperature in tirumala" to the router. Laptop next: the router
   eval and the Tirumala conversation again.
 
-## Hindi and Telugu in documents (17 Dec 2026, 490 tests)
+## Hindi and Telugu in documents (17 Dec 2026, 491 tests)
 
 The user writes emails and documents in Hindi. Seen in a test: a Hindi PDF read back as "\x00",
 because DejaVu Sans (the PDF font) has no Devanagari or Telugu letters (boxes in a viewer).
@@ -625,13 +625,16 @@ because DejaVu Sans (the PDF font) has no Devanagari or Telugu letters (boxes in
   font's part is shaped on its own. (2) `ttfonts.makeToUnicodeCMap`: ReportLab mapped shaped
   glyphs to private codes (pypdf read "\ue000ह\ue001द"), and in "हि" the sign ि is drawn before
   ह. Now every reordered or joined syllable gets its own codes (Plane-15 private use area):
-  the first glyph reads back as the whole syllable, the others as nothing. A vowel sign drawn
-  under the letter before it gets a code whose width covers its offset: otherwise the PDF moves
-  right after it and pypdf (gap >= 0.475 space) read "कु छ". Glyphs and positions are HarfBuzz's.
+  the first glyph reads back as the whole syllable, the others as nothing. Code widths leave no
+  gaps inside a word: the syllable's glyph is as wide as the syllable (else poppler, i.e. Ubuntu's
+  Document Viewer and pdftotext, read "रि पोर्ट"), and a vowel sign drawn under the letter before
+  it covers its offset (else the PDF moves right after it and pypdf, gap >= 0.475 space, read
+  "कु छ"). Glyphs and positions are HarfBuzz's (page images identical with and without this).
   If a ReportLab upgrade renames these, the wrappers aren't installed (log warning) and
   `tests/test_pdf_indic.py` fails: run it before changing the ReportLab version.
 - Verified the shaping against Chromium (same font, same text: identical). A sample of 110 Hindi
-  and Telugu words with conjuncts, matras, reph and nukta read back word for word.
+  and Telugu words with conjuncts, matras, reph and nukta read back word for word (pypdf and
+  pdftotext).
 - Missing fonts: the PDF is still written (boxes) and the reply adds "... To fix it, run: sudo apt
   install fonts-noto-core" (`DocumentTools.font_note`, from the saved Markdown source; also after
   an approved update). Missing uharfbuzz: letters unjoined, the reply says `pip install -r
@@ -686,7 +689,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Additions: time+weather, progress notes, Excel edits, open tool, spelling tolerance | built (Dec 2026, 403 tests); laptop run 16 Dec found 6 faults, fixed (open tool later removed) |
 | + | Documents-only: no file/folder management, type folders, fixed reply, sort command | built 16 Dec 2026 (383 tests); laptop check next (router eval re-run) |
 | + | Web search only when needed: router prompt + code (search requests, conversions, sums) | built 17 Dec 2026 (463 tests); laptop check next |
-| + | Hindi and Telugu in PDFs (Noto fonts, HarfBuzz shaping) and Word files | built 17 Dec 2026 (490 tests); laptop check next |
+| + | Hindi and Telugu in PDFs (Noto fonts, HarfBuzz shaping) and Word files | built 17 Dec 2026 (491 tests); laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

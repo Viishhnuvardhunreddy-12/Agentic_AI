@@ -657,7 +657,7 @@ Agentic_AI/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         real router on 28 prompts + 13 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     490 unit tests, fake models, no Ollama needed
+├── tests/                     491 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -706,7 +706,7 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_permissions.py` | `..` traversal, absolute paths outside roots, `/etc`, `~/.ssh`, hidden folders inside roots and **symlink escapes** are all blocked; home folder or `/` can't be a root; root names like "Downloads" map correctly |
 | `test_document_tools.py` | Markdown parsing; every format is written and read back; model text can't inject PDF markup; **never overwrites** (second file gets " (1)"); `../../.ssh/...` names stay in `generated_documents/texts/`; each type goes to its folder; old flat documents still count as the assistant's; Markdown sources of old and new documents don't collide; `find_document` (exact, one clear spelling match, "which one?"); spreadsheet `=` cells stay text, numbers become numbers, leading zeros stay; PDF page and character caps; paths outside the allowed folders, missing, unsupported and corrupt files are refused with clear messages; reads and writes are audited |
 | `test_document_agent.py` | Inside the real graph: writes a Word file; an Excel template from column names; saves the previous answer as a PDF **without a new model call**; file text reaches the model **inside `<document>` tags with the untrusted-data prompt**; `/etc/passwd` is refused; converting a file leaves the original; not-a-document replies; model down gives a friendly message; "save it in /reports" stays in pdfs/ with a note; a bare name is found in its type folder or in Downloads |
-| `test_pdf_fonts.py`, `test_pdf_indic.py` | Text is split into Latin/Hindi/Telugu runs (spaces, digits, dandas follow their neighbours; a character a font lacks goes to one that has it); Hindi and Telugu PDFs use the Noto fonts (bold too), are shaped ("क्ष" one glyph, ि before its letter) and **read back word for word**, also over several pages and in a word mixing English and Hindi; markup in Hindi text stays literal; **English PDFs unchanged**; a missing font still writes the PDF and the reply says what to install; Word files name the Noto font and complex-script bold; Word, Markdown and text keep the letters |
+| `test_pdf_fonts.py`, `test_pdf_indic.py` | Text is split into Latin/Hindi/Telugu runs (spaces, digits, dandas follow their neighbours; a character a font lacks goes to one that has it); Hindi and Telugu PDFs use the Noto fonts (bold too), are shaped ("क्ष" one glyph, ि before its letter) and **read back word for word** (pypdf and pdftotext), also over several pages and in a word mixing English and Hindi; markup in Hindi text stays literal; **English PDFs unchanged**; a missing font still writes the PDF and the reply says what to install; Word files name the Noto font and complex-script bold; Word, Markdown and text keep the letters |
 | `test_sort_documents.py` | The sort plan maps each type and leaves other files; files and their Markdown sources move; nothing is overwritten; answering n moves nothing |
 
 Live checks against the real model: `python -m benchmarks.router_eval` (28 prompts with the four intents, target at most 2 misses, plus 13 messages decided by code: file requests, search requests, conversions; the old five-intent version scored 22/23 on the laptop) and `python -m benchmarks.document_agent_eval` (11 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
@@ -1258,7 +1258,7 @@ flowchart LR
 | Runs | code (`split_scripts`) | letters decide their script; a space between two Hindi words stays Hindi; digits, punctuation and dandas follow their word; `$` goes to DejaVu (Noto lacks it), a danda after English to Noto (DejaVu lacks it) |
 | Markup | code (`PdfFonts.markup`) | each run escaped, Hindi/Telugu runs in `<font face="NotoSans...">`; bold runs name the bold face |
 | Shaping | ReportLab + `uharfbuzz` | only paragraphs with Hindi/Telugu letters: conjuncts (क्ष, श्र, ద్వా), vowel signs (ि before its letter), reph (धर्म), nukta (ज़) |
-| Reading back | code (`_fix_text`) | each joined or reordered syllable gets its own codes: the first glyph reads back as the syllable, the rest as nothing; pypdf, copy and paste give the words |
+| Reading back | code (`_fix_text`) | each joined or reordered syllable gets its own codes: the first glyph reads back as the syllable, the rest as nothing, and its box covers the syllable; pypdf, Ubuntu's Document Viewer (poppler), copy and paste give the words |
 | Missing font | code (`font_note`) | the PDF is still written; the reply says: "To fix it, run: sudo apt install fonts-noto-core" |
 
 - Word files: Hindi/Telugu runs name their Noto font as Word's complex-script font and set

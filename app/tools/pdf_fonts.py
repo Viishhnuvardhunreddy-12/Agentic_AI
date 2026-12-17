@@ -227,8 +227,9 @@ def shaped_style(style):
 #    drawn BEFORE ह. The PDF's ToUnicode map says which text each glyph code stands for, and
 #    ReportLab put private codes (\ue000...) there. `_fix_text` gives each such syllable its own
 #    codes instead: the first glyph stands for the whole syllable ("हि"), the others for nothing.
-#    It also widens a vowel sign drawn under the letter before it, so the PDF doesn't need a jump
-#    to the right after it, which readers took for a space ("कु छ").
+#    Code widths are chosen so readers see no gaps inside a word: the glyph standing for the
+#    syllable is as wide as the syllable (else Ubuntu's viewer, poppler, read "रि पोर्ट"), and a
+#    vowel sign drawn under the letter before it covers its offset (else pypdf read "कु छ").
 # The glyphs and their positions are exactly HarfBuzz's: only the codes and the text change.
 
 _PRIVATE_FIRST, _PRIVATE_LAST = 0xF0000, 0xFFFFD  # Supplementary Private Use Area-A
@@ -314,9 +315,13 @@ def _fix_text(shaped, text: str):
         end = glyphs[j][2].cluster if j < len(glyphs) else len(text)
         syllable = text[cluster:end]
         reordered = "".join(g[1] for g in glyphs[i:j]) != syllable
+        advance = sum(g[2].x_advance for g in glyphs[i:j])
         for k in range(i, j):
             _, ch, sd, f = glyphs[k]
-            width = sd.x_advance - sd.x_offset  # no jump needed after this glyph
+            if reordered and k == i:  # the glyph standing for the syllable: its box covers it all
+                width = advance - sd.x_offset
+            else:  # no jump to the right needed after this glyph
+                width = sd.x_advance - sd.x_offset
             width = width if width >= 0 and abs(width - sd.width) > 0.5 else sd.width
             if not reordered and width == sd.width:
                 continue

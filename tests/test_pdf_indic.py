@@ -7,6 +7,8 @@ AND give the same words back when it is read (pypdf, as the assistant itself rea
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 
 import pytest
 from pypdf import PdfReader
@@ -219,3 +221,15 @@ def test_word_file_gives_hindi_and_telugu_their_font_and_bold(tools):
     assert cs_font(runs["सामान्य"]) == "Noto Sans Devanagari" and not runs["सामान्य"].font.cs_bold
     assert runs["नाम"].font.cs_bold and runs["Marks"].bold  # table header row
     assert cs_font(runs[" normal "]) is None and runs[" normal "].bold is False  # English as before
+
+
+@needs_noto
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="pdftotext (poppler-utils) not installed")
+def test_ubuntu_pdf_viewers_read_the_words_without_extra_spaces(tools):
+    """Poppler (Ubuntu's Document Viewer, pdftotext) splits words where a glyph's box ends early:
+    "रि पोर्ट" when the narrow ि carries the syllable "रि"."""
+    for md in (HINDI_MD, TELUGU_MD):
+        path = tools.write_markdown_doc("pdf", md, filename="viewer")
+        text = subprocess.run(["pdftotext", str(path), "-"], capture_output=True, text=True, check=True).stdout
+        got = set(text.split())
+        assert not [w for w in words(md) if w not in got]

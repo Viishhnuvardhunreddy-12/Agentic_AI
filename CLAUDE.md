@@ -694,7 +694,7 @@ because DejaVu Sans (the PDF font) has no Devanagari or Telugu letters (boxes in
 - Checked in the cloud: tests; the real terminal chat with a fake Ollama made a Hindi and a
   Telugu PDF (page images checked); the Docker image (non-root, read-only root) made both with
   the Noto fonts embedded. Laptop next: `fc-list | grep -i -E "devanagari|telugu"`, `pip install
-  -r requirements.txt`, `pytest -q`, then ask for a Hindi PDF.
+  -r requirements.txt`, `pytest` (548 passed on the laptop, 17 Dec), then ask for a Hindi PDF.
 
 ## Directory layout (grows stage by stage)
 

@@ -202,9 +202,9 @@ Unit tests use fake models: no Ollama or internet needed. Evaluations use the re
 
 | Command | What it does |
 |---|---|
-| `pytest -q` | Runs all unit tests; the last line shows how many passed. |
-| `pytest -q tests/test_voice.py` | Runs one test file only. |
-| `pytest -q tests/test_pdf_indic.py` | Checks Hindi and Telugu documents: the right fonts, joined letters, every word reads back. An `s` (skipped) means the Noto fonts are missing. |
+| `pytest` | Runs all unit tests; the last line shows how many passed (one dot per passed test above it). Don't add `-q`: the project already sets it, and a second `-q` hides that last line. |
+| `pytest tests/test_voice.py` | Runs one test file only. |
+| `pytest tests/test_pdf_indic.py` | Checks Hindi and Telugu documents: the right fonts, joined letters, every word reads back. An `s` (skipped) means the Noto fonts are missing. |
 | `python -m benchmarks.router_eval` | Checks that the router sends 31 sample messages to the right agent (chat, research, document, multi_step; conversions and simple questions must NOT be searched, an email without a file is chat), and 16 messages that code decides (file requests get the fixed reply, "look up ..." is searched, conversions and "email likho" go to chat). |
 | `python -m benchmarks.document_agent_eval` | Checks document reading and writing, incl. hidden-instruction files. |
 | `python -m benchmarks.doc_parse_probe` | Shows the raw JSON the model writes for document requests (diagnosis). |

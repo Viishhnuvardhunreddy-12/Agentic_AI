@@ -251,6 +251,7 @@ Settings live in `~/Agentic_AI/.env` (private, never committed). `.env.example` 
 | "Web search isn't reachable" | `cd deploy/searxng && sudo docker compose ps` | `sudo docker compose up -d` |
 | "found nothing … didn't respond (duckduckgo: CAPTCHA …)" | `python -m benchmarks.search_check` | Wait a while (engines pause after a CAPTCHA), or `sudo docker compose restart` after a settings change. |
 | Very slow answers | `ollama ps`, `free -h` | Close Chrome tabs; check the model is mostly on the GPU. |
+| apt ends with "Errors were encountered while processing: linux-modules-nvidia-580-7.0.0-NN-generic" ("objtool: not found", "module.lds: No such file") | `dpkg -l | grep linux-modules-nvidia` (`iF` = setup failed) | `sudo apt install linux-headers-7.0.0-NN-generic` (the NN from the error). The NVIDIA package links its driver with two files from that kernel's headers but doesn't ask apt for them. Fixed this way on the laptop, 17 Dec 2026. |
 | "The audio library is missing" | `dpkg -l libportaudio2` | `sudo apt install libportaudio2` |
 | "Model isn't downloaded yet" (voice) | `ls data/voice_models/` | `python -m app.voice.download` |
 | "I didn't hear anything" | `python -m benchmarks.voice_check` | Check the peak level; raise the mic volume in Settings, Sound. |

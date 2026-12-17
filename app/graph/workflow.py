@@ -12,7 +12,8 @@
                             also names a document format)
 
 Documents-only since Dec 2026: no file agent and no open tool. Code answers "move/rename/
-delete/open/organize ..." requests itself, before the router model is asked.
+delete/open/organize ..." requests itself, before the router model is asked. Code also sends a
+plain "search ..." request to research, and a unit conversion or a sum to chat (no web search).
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.graph.nodes import Router, build_nodes
-from app.graph.routing import file_management_reply, is_file_management, route_after_supervisor, upgrade_route
+from app.graph.routing import code_route, file_management_reply, route_after_supervisor, upgrade_route
 from app.graph.state import INTENTS, AssistantState
 from app.timing import timed
 
@@ -67,9 +68,8 @@ def build_graph(
     def supervisor(state: AssistantState) -> dict:
         # code decides first where it can: time/date questions never reach the router model
         decided = clock_agent.route(state) if clock_agent is not None else None
-        if decided is None and is_file_management(_last_user_text(state)):
-            decided = {"intent": "unsupported",
-                       "route_reason": "code: file and folder management is not part of this assistant"}
+        if decided is None:  # file management, "search ...", conversions and sums
+            decided = code_route(_last_user_text(state))
         if decided is None:
             decided = model_router(state)
         decided = upgrade_route(decided, state) if multi_step_agent is not None else decided

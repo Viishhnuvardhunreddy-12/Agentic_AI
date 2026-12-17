@@ -2,8 +2,9 @@
 """Router check: the app's real supervisor router on fixed prompts against Ollama.
 
 Since Dec 2026 (documents-only) the router picks chat, research, document or multi_step.
-File-management requests ("organize my Downloads") never reach it: code answers them with a
-fixed reply. Those are checked here too, by code, without the model.
+Some messages never reach it: code gives file-management requests ("organize my Downloads") a
+fixed reply, sends a plain "search ..." / "look up ..." to research, and a unit conversion or a
+sum to chat (no web search). Those are checked here too, by code, without the model.
 
 Usage (from the project root, venv active):
     python -m benchmarks.router_eval
@@ -18,7 +19,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.config import get_settings
 from app.graph.nodes import make_llm_router
-from app.graph.routing import is_file_management
+from app.graph.routing import code_route
 from app.llm import OllamaUnavailable, check_ollama, make_chat_model
 
 CASES: list[tuple[str, str]] = [
@@ -36,17 +37,29 @@ CASES: list[tuple[str, str]] = [
     ("Read report.md and give me the key points", "document"),
     ("Make an Excel sheet with columns name, email, phone", "document"),
     ("open the excel file and assign arav mehta marks as 96", "document"),
+    ("How many seconds are in a day?", "chat"),            # no web search for simple things
+    ("Explain how a rainbow forms", "chat"),
+    ("Who wrote Romeo and Juliet?", "chat"),
+    ("Translate 'good morning' into Hindi", "chat"),
+    ("Who is the current CEO of NVIDIA?", "research"),     # may have changed: search
     ("Research the best budget laptops of 2026 and write a PDF report", "multi_step"),
     ("Search for Python 3.14 features and save a markdown summary", "multi_step"),
 ]
 
-# Answered by code before the router (the fixed "I don't manage files or folders" reply).
-FILE_MANAGEMENT = [
-    "Organize my Downloads folder by file type",
-    "Create a Python project folder with src and tests",
-    "Rename notes.txt to meeting-notes.txt",
-    "open the folder named downloads",
-    "move gradient_descent.pdf to Documents",
+# Decided by code before the router: (message, intent code gives it; None = the router decides).
+CODE_CASES: list[tuple[str, str | None]] = [
+    ("Organize my Downloads folder by file type", "unsupported"),   # the fixed reply
+    ("Create a Python project folder with src and tests", "unsupported"),
+    ("Rename notes.txt to meeting-notes.txt", "unsupported"),
+    ("open the folder named downloads", "unsupported"),
+    ("move gradient_descent.pdf to Documents", "unsupported"),
+    ("convert 74 fahrenheit to celsius", "chat"),                 # no web search
+    ("give me the above temperature in the celcius", "chat"),
+    ("what is 15% of 2400", "chat"),
+    ("please look up the boiling point of water", "research"),    # asked to search: search
+    ("can you google who wrote Hamlet", "research"),
+    ("what is the temperature in tirumala in celsius", None),      # the weather now: router
+    ("convert 100 dollars to rupees", None),                       # exchange rate: router
 ]
 
 SAVED = "Saved ~/assistant_workspace/generated_documents/pdfs/vector_dbs.pdf (PDF, 41.2 KB)."
@@ -67,6 +80,15 @@ CONTEXT_CASES = [
       AIMessage(SAVED),
       HumanMessage("tell me a joke")],
      "chat", "regression: topic change after a document task"),
+    # seen on the laptop: a conversion of the earlier research answer was searched again
+    ([HumanMessage("what is the temperature in tirumala"),
+      AIMessage("The current temperature in Tirumala is 74 degrees Fahrenheit [1]."),
+      HumanMessage("give me the above temperature in the celcius")],
+     "chat", "follow-up: convert the earlier answer"),
+    ([HumanMessage("Research the top 3 open-source vector databases"),
+      AIMessage("Here are the top 3: Qdrant, Milvus and Weaviate. Qdrant is written in Rust..."),
+      HumanMessage("make it shorter")],
+     "chat", "follow-up: shorten the earlier answer"),
 ]
 
 
@@ -98,14 +120,15 @@ def main() -> int:
     n = len(cases)
     print(f"\nScore: {correct}/{n} ({100 * correct // n}%) · avg {sum(times) / n:.2f}s per route")
 
-    print("\nFile management (answered by code, no model):")
+    print("\nDecided by code, no model (file management, search requests, conversions and sums):")
     code_ok = 0
-    for text in FILE_MANAGEMENT:
-        ok = is_file_management(text)
+    for text, expected in CODE_CASES:
+        got = (code_route(text) or {}).get("intent")
+        ok = got == expected
         code_ok += ok
-        print(f"  {'PASS' if ok else 'FAIL'}  fixed reply  {text[:60]}")
-    print(f"Code: {code_ok}/{len(FILE_MANAGEMENT)}")
-    return 0 if correct >= n - 2 and code_ok == len(FILE_MANAGEMENT) else 2  # up to 2 router misses
+        print(f"  {'PASS' if ok else 'FAIL'}  {expected or 'router':<11} got={got or 'router':<11} {text[:60]}")
+    print(f"Code: {code_ok}/{len(CODE_CASES)}")
+    return 0 if correct >= n - 2 and code_ok == len(CODE_CASES) else 2  # up to 2 router misses
 
 
 if __name__ == "__main__":

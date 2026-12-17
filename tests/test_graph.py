@@ -11,8 +11,9 @@ from langchain_core.outputs import ChatGenerationChunk
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.message import add_messages
 
-from app.graph.nodes import STUB_REPLIES
-from app.graph.routing import RouteDecision, file_management_reply, is_file_management, route_after_supervisor
+from app.graph.nodes import CHAT_SYSTEM_PROMPT, STUB_REPLIES
+from app.graph.routing import (ROUTER_PROMPT, RouteDecision, asks_to_search, file_management_reply,
+                               is_calculation, is_file_management, route_after_supervisor)
 from app.graph.workflow import build_graph
 
 
@@ -229,3 +230,104 @@ class OldState(TypedDict, total=False):
 
     messages: Annotated[list, add_messages]
     file_plan: dict | None
+
+
+# --- web search only when it is needed or asked for (Dec 2026) -------------------------------
+# Seen on the laptop: after "what is the temperature in tirumala" (research, 74 F), the follow-up
+# "give me the above temperature in the celcius" went to web research again.
+
+@pytest.mark.parametrize("text", [
+    "give me the above temperature in the celcius",
+    "convert 74 fahrenheit to celsius",
+    "Convert that to Celsius",
+    "and in celsius?",
+    "what is it in fahrenheit",
+    "74 F to C",
+    "how many km is 26 miles",
+    "what's 5 feet 10 inches in cm",
+    "convert 2048 MB to GB",
+    "what is 15% of 2400",
+    "calculate 25*48 + 3",
+    "what's 2+2?",
+    "square root of 144",
+    "12 times 7",
+])
+def test_conversions_and_sums_are_answered_by_chat_without_a_search(chat_model, router, text):
+    assert is_calculation(text)
+    graph = build_graph(chat_model, router, InMemorySaver())
+    result = run(graph, text)
+    assert result["intent"] == "chat" and result["messages"][-1].content == "reply 1"
+    assert router.calls == []  # code decided; the router model never saw it
+
+
+@pytest.mark.parametrize("text", [
+    "what is the temperature in tirumala",
+    "what is the temperature in tirumala in celsius",      # the weather now: needs the web
+    "what's today's temperature in Delhi in fahrenheit",
+    "what is the weather in hyderabad in celsius",
+    "convert 100 dollars to rupees",                        # exchange rates change
+    "how many pounds is 50 euros",
+    "how many hours is the flight from Delhi to London",
+    "price of a 2 kg bag of rice",
+    "best laptops with 16 gb ram",
+    "hello there",
+    "what is 2026-12-17",                                   # a date, not a subtraction
+    "what happened on 12/11/2026",
+])
+def test_live_questions_are_not_taken_for_calculations(text):
+    assert not is_calculation(text)
+
+
+def test_a_conversion_follow_up_uses_the_earlier_answer(router):
+    prompts: list[list] = []
+
+    class Spy(FakeListChatModel):
+        def _stream(self, messages, *a, **k):
+            prompts.append(messages)
+            yield ChatGenerationChunk(message=AIMessageChunk("74 degrees Fahrenheit is about 23.3 degrees Celsius."))
+
+    graph = build_graph(Spy(responses=["x"]), router, InMemorySaver())
+    earlier = [HumanMessage("what is the temperature in tirumala"),
+               AIMessage("The current temperature in Tirumala is 74 degrees Fahrenheit [1].")]
+    result = graph.invoke({"messages": [*earlier, HumanMessage("give me the above temperature in the celcius")]},
+                          {"configurable": {"thread_id": "t1"}})
+    assert result["intent"] == "chat" and "23.3" in result["messages"][-1].content
+    assert any("74 degrees Fahrenheit" in str(m.content) for m in prompts[0])  # the number to convert
+
+
+@pytest.mark.parametrize("text", [
+    "search what 74 fahrenheit is in celsius",     # asked to search: search, even for a sum
+    "please look up the boiling point of water",
+    "can you google who wrote Hamlet",
+    "check online whether the Tirumala temple is open",
+    "research the history of the Eiffel Tower",
+    "find this on the web: who invented the telephone",
+    "look it up",
+])
+def test_an_explicit_search_request_goes_to_research(chat_model, router, text):
+    assert asks_to_search(text)
+    graph = build_graph(chat_model, router, InMemorySaver())
+    result = run(graph, text)
+    assert result["intent"] == "research" and router.calls == []
+
+
+@pytest.mark.parametrize("text", [
+    "search the latest laptops and write a pdf",   # a document too: the router (then multi_step)
+    "search report.pdf for the budget",             # inside a document
+    "how does a search engine work?",
+    "search engine optimisation tips",
+    "what is online learning?",
+    "who wrote Hamlet?",
+])
+def test_search_words_that_are_not_a_plain_search_request(text):
+    assert not asks_to_search(text)
+
+
+def test_prompts_say_when_to_search():
+    prompt = " ".join(ROUTER_PROMPT.split())
+    research = prompt.split("- research:")[1].split("- document:")[0]
+    assert "ONLY" in research and "asks to search" in research
+    chat = prompt.split("- chat:")[1].split("- research:")[0]
+    assert "conversions" in chat and "maths" in chat
+    assert "earlier answer" in prompt  # "convert that to celsius" reuses it: chat
+    assert "conversions" in CHAT_SYSTEM_PROMPT

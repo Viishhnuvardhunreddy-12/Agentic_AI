@@ -92,7 +92,11 @@ Prefer deterministic nodes and LangGraph subgraphs over adding more independent 
 
 Router: 22/23 on `benchmarks/router_eval.py` with the old five intents. The eval was rewritten
 for the four intents on 16 Dec 2026 and extended on 17 Dec (31 router cases + 16 code checks:
-fixed reply, plain search requests, conversions, texts to write): re-run it on the laptop.
+fixed reply, plain search requests, conversions, texts to write). Laptop, 17 Dec 2026: router
+28/31, code 16/16, 1.5 s per route. Misses: "How do I move files in Linux?" and "Who wrote Romeo
+and Juliet?" -> research (unchanging facts searched: right answer with sources, but slower), and
+"Write a leave application to my manager for 3 days" -> document (in the app `is_writing_request`
+sends it to chat before the router, and the document agent would hand it to chat anyway).
 Don't over-tune the prompt for single cases; specialist subgraphs must re-check that a request
 belongs to them rather than act on a misroute (the document agent hands it to chat).
 

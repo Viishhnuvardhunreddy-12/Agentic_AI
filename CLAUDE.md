@@ -742,10 +742,10 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 8 | FastAPI web UI: chat, approvals, history, logs | done (laptop, real model: research + PDF + folder create/move with approvals; 3 faults fixed 15 Dec) |
 | 9 | Docker Compose: app and SearXNG; Ollama stays on the host | built (image built and run in the cloud session); laptop check next |
 | + | Additions: time+weather, progress notes, Excel edits, open tool, spelling tolerance | built (Dec 2026, 403 tests); laptop run 16 Dec found 6 faults, fixed (open tool later removed) |
-| + | Documents-only: no file/folder management, type folders, fixed reply, sort command | built 16 Dec 2026 (383 tests); laptop check next (router eval re-run) |
-| + | Web search only when needed: router prompt + code (search requests, conversions, sums) | built 17 Dec 2026 (463 tests); laptop check next |
-| + | Writing in the chat: confident chat prompt, emails in chat not files, last-turn answers, "clear" | built 17 Dec 2026 (520 tests); laptop 17 Dec: an email written in the chat (router eval still to re-run) |
-| + | Hindi and Telugu in PDFs (Noto fonts, HarfBuzz shaping) and Word files | built 17 Dec 2026 (548 tests with the chat-writing work); laptop 17 Dec: 548 passed, Hindi PDF readable |
+| + | Documents-only: no file/folder management, type folders, fixed reply, sort command | built 16 Dec 2026 (383 tests); laptop 17 Dec: router eval 28/31 + code 16/16; `app.sort_documents` next |
+| + | Web search only when needed: router prompt + code (search requests, conversions, sums) | built 17 Dec 2026 (463 tests); laptop 17 Dec: code checks 16/16; the Tirumala conversation next |
+| + | Writing in the chat: confident chat prompt, emails in chat not files, last-turn answers, "clear" | built 17 Dec 2026 (520 tests); laptop 17 Dec: an email written in the chat, router eval 28/31 |
+| + | Hindi and Telugu in PDFs (Noto fonts, HarfBuzz shaping) and Word files | built 17 Dec 2026 (548 tests with the chat-writing work); laptop 17 Dec: 548 passed, Hindi PDF readable; Telugu PDF and Hindi Word file next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

@@ -70,6 +70,7 @@ CODE_CASES: list[tuple[str, str | None]] = [
     ("mera ko uttar likho main ne ceo ko holiday leneke liye 3 din bhukar", "chat"),
     ("write a report on solar panels", None),                      # a report is a file: router
     ("remember that my manager is Ravi", "memory"),               # saved facts and old chats
+    ("please keep my name as viishhnu and my manager/vice president name is sujeeth", "memory"),
     ("what do you remember about me?", "memory"),
     ("forget my manager's name", "memory"),
     ("what did we discuss about Nipah virus?", "memory"),

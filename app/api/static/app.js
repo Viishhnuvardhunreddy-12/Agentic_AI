@@ -387,7 +387,7 @@ function handleEvent(ev) {
       settleTrail();
       if (turn.last) {
         if (turn.folded) turn.folded.title = ev.steps;  // its line already says how long it took
-        else turn.last.article.querySelector(".foot-row")?.append(h("small", { title: ev.steps }, `${ev.seconds} s`));
+        else if (ev.seconds >= 0.5) turn.last.article.querySelector(".foot-row")?.append(h("small", { title: ev.steps }, `${ev.seconds} s`));
         announce("The answer is ready.");
         follow();
       }

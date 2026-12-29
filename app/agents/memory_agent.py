@@ -2,6 +2,9 @@
 
     supervisor --(code: "remember that ...", "forget ...", "what did we discuss ...")--> memory --> END
 
+    "what is my name", when nothing is saved: says so and asks; a fact given in answer to that
+    is saved, because the user was asked for it.
+
 It is asked FIRST, before the clock and the router model. Rules (docs/superpowers/specs/
 2026-12-29-memory-design.md): a fact is saved only from the user's own message and only when
 they ask; "forget everything" needs approval; replies are marked (`memory_reply`) so web
@@ -17,13 +20,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from langchain_core.messages import AnyMessage, HumanMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
-from app.memory.conversations import (SearchResult, load_conversations, memory_reply, search_conversations)
-from app.memory.memory_requests import (Fact, MemoryRequest, clean_label, is_secret, parse_facts,
-                                        parse_memory_request)
+from app.memory.conversations import (SearchResult, is_memory_reply, load_conversations, memory_reply,
+                                      search_conversations)
+from app.memory.memory_requests import (ABOUT_THE_USER, Fact, MemoryRequest, as_a_name, clean_label,
+                                        is_secret, only_facts, parse_facts, parse_memory_request,
+                                        stated_facts)
 from app.memory.memory_store import MemoryFull, MemoryStore
 from app.security.audit import AuditLog
 from app.tools.fuzzy import corrected_note, normalise
@@ -48,6 +53,18 @@ _ASKS_FACT = re.compile(r"^\s*(?:(?:do\s+you\s+(?:know|remember)|tell\s+me)\s+)?
                         r"(?:\s+is|\s+(?:kya|kaun)\s+hai)?\s*[?.!]*\s*$", re.I)
 
 
+_ASKED = re.compile(r"^I don't have your (?P<label>.+) saved\.")
+# a one-word answer to "who is my manager?" is a name, unless it is one of these
+_NOT_AN_ANSWER = frozenset("yes no nah nope ok okay nothing none cancel stop skip later why what how who when where "
+                           "hi hello hey thanks help clear reset joke weather time date news new quit exit".split())
+
+
+def not_saved(label: str) -> str:
+    example = "my name is Ravi" if label.endswith("name") else f"my {label} is ..."
+    return (f"I don't have your {label} saved. Tell me here, for example: {example}. I'll keep it for new "
+            "chats too.")
+
+
 def describe(fact: Fact) -> str:
     return f"Your {fact.label}: {fact.value}" if fact.label else f'You said: "{fact.value}"'
 
@@ -70,28 +87,65 @@ class MemoryAgent:
     def route(self, state: dict) -> dict | None:
         """A routing decision made by code, or None when the message isn't about the memory."""
         text = (_user_texts(state) or [""])[-1]
-        request = parse_memory_request(text)
+        request = self._request(state)
         if request is not None:
             return {"intent": "memory", "route_reason": f"code: memory request ({request.action})"}
-        if self._asks_saved_fact(text):
+        if self._asked_label(text) in self._saved_labels():
             return {"intent": "chat", "route_reason": "code: a question about a saved fact"}
         return None
 
-    def _asks_saved_fact(self, text: str) -> bool:
+    def _request(self, state: dict) -> MemoryRequest | None:
+        """What the newest message asks of the memory, also from what was said before it."""
+        texts = _user_texts(state) or [""]
+        text = texts[-1]
+        request = parse_memory_request(text)
+        if request is not None and request.action == "update":
+            # "change my name to X" may be about an email: only an entry that exists is changed
+            return request if any(normalise(f.label) in self._saved_labels() for f in request.facts) else None
+        if request is not None:
+            return request
+        answer = self._answers_my_question(state.get("messages", []), text)
+        if answer:
+            return MemoryRequest("save", answer)
+        label = self._asked_label(text)
+        # "what is my name" is about a saved fact, "what is my horoscope" is not
+        if label in ABOUT_THE_USER and label not in self._saved_labels():
+            here = {normalise(f.label) for t in texts[:-1] for f in stated_facts(t)}
+            if label not in here:  # said in this chat: the chat model can answer it
+                return MemoryRequest("not_saved", text=label)
+        return None
+
+    @staticmethod
+    def _asked_label(text: str) -> str:
+        """"what is my manager's name" -> "manager"; "" for other messages."""
         m = _ASKS_FACT.match(text)
-        if not m:
-            return False
+        return normalise(clean_label(m.group("label"))) if m else ""
+
+    def _saved_labels(self) -> set[str]:
         try:
-            labels = {normalise(f.label) for f in self.store.all() if f.label}
+            return {normalise(f.label) for f in self.store.all() if f.label}
         except sqlite3.Error:
-            return False
-        return normalise(clean_label(m.group("label"))) in labels
+            return set()
+
+    @staticmethod
+    def _answers_my_question(messages: list[AnyMessage], text: str) -> tuple[Fact, ...]:
+        """Facts given right after "I don't have your name saved. Tell me here ..."."""
+        before = messages[-2] if len(messages) > 1 else None
+        asked = _ASKED.match(str(before.content)) if isinstance(before, AIMessage) and is_memory_reply(before) else None
+        if not asked:
+            return ()
+        if only_facts(text):
+            return tuple(stated_facts(text))
+        word = text.strip(" .!")
+        if re.fullmatch(r"[^\W\d_]{2,30}", word) and word.lower() not in _NOT_AN_ANSWER:
+            return (Fact(asked.group("label"), as_a_name(word)),)
+        return ()
 
     # ---------------------------------------------------------------- the node
     def node(self, state: dict, config: RunnableConfig) -> dict[str, Any]:
         thread = config.get("configurable", {}).get("thread_id", "")
         texts = _user_texts(state)
-        request = parse_memory_request(texts[-1]) or MemoryRequest("list")
+        request = self._request(state) or MemoryRequest("list")
         try:
             text = self._answer(request, state["messages"], texts, thread)
         except sqlite3.Error as exc:
@@ -100,11 +154,14 @@ class MemoryAgent:
         return {"messages": [memory_reply(text)]}
 
     def _answer(self, req: MemoryRequest, messages: list[AnyMessage], texts: list[str], thread: str) -> str:
-        if req.action == "save":
+        if req.action == "not_saved":
+            return not_saved(req.text)
+        if req.action in ("save", "update"):
             return self._save(list(req.facts), texts[-1], thread)
         if req.action == "save_previous":
             before = texts[-2] if len(texts) > 1 else ""  # the user's message, never the assistant's
-            return self._save(parse_facts(before), before, thread)
+            asked = parse_memory_request(before)  # "set my name as X" has its facts already
+            return self._save(list(asked.facts) if asked and asked.facts else parse_facts(before), before, thread)
         if req.action == "list":
             return self._list()
         if req.action == "forget":

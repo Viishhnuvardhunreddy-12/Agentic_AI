@@ -15,7 +15,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.memory.memory_requests import Fact
+from app.memory.memory_requests import Fact, as_a_name
 from app.tools.fuzzy import best_match, normalise
 
 log = logging.getLogger(__name__)
@@ -44,6 +44,30 @@ def _private_parts(fact: Fact) -> list[str]:
     names = [w for w in (words if fact.label else words[1:])
              if len(w) >= 3 and w[0].isupper() and w.lower() not in _ORDINARY]
     return [fact.value, *names]
+
+
+# "[Your Name]", "[Manager's Name]", "[आपका नाम]" -> the entry that fills it
+_BLANK = re.compile(r"\[([^\[\]\n]{2,60})\](?!\()")
+_BLANKS = {"आपका नाम": "name", "मेरा नाम": "name", "मैनेजर का नाम": "manager", "प्रबंधक का नाम": "manager",
+           "మీ పేరు": "name", "నా పేరు": "name", "మేనేజర్ పేరు": "manager"}
+_SAME = (("name", "full name"), ("manager", "boss", "supervisor", "reporting manager", "line manager"),
+         ("job title", "designation", "position", "role"), ("company", "organization", "organisation", "employer"),
+         ("phone", "phone number", "mobile", "mobile number", "contact number"),
+         ("email", "email address", "email id", "mail id"))
+
+
+def _blank_label(blank: str) -> tuple[str, bool]:
+    """The entry a blank asks for, and whether it asks for a name. "" for "[Name]" alone and
+    "[Recipient's Name]": those are someone else, or unclear."""
+    if blank.strip() in _BLANKS:
+        return _BLANKS[blank.strip()], True
+    words = re.sub(r"^(?:insert|enter|add|fill in)\s+", "", blank.strip().lower().replace("’", "'"))
+    mine = re.match(r"(?:your|my)\s+(.+)", words)
+    words = mine.group(1) if mine else words
+    if words in ("name", "full name"):
+        return ("name" if mine else ""), True
+    person = re.fullmatch(r"(.+?)(?:'s)?\s+(?:full\s+)?name", words)
+    return (person.group(1), True) if person else (words, False)
 
 
 def fact_key(fact: Fact) -> str:
@@ -126,6 +150,27 @@ class MemoryStore:
         lines = [f"- The user's {f.label}: {f.value}" if f.label else f'- The user said: "{f.value}"'
                  for f in facts]
         return "\n".join([PROMPT_INTRO, *lines])
+
+    def fill(self, text: str) -> str:
+        """Put saved facts into the blanks of a text: "Dear [Manager's Name]" -> "Dear Ravi". The
+        prompt asks the model for this, but a small model often leaves the blank. Unknown or
+        unclear blanks stay for the user."""
+        if "[" not in text:
+            return text
+        try:
+            saved = {normalise(f.label): f.value for f in self.all() if f.label}
+        except sqlite3.Error:
+            return text
+
+        def value(m: re.Match[str]) -> str:
+            label, is_name = _blank_label(m.group(1))
+            same = next((group for group in _SAME if label in group), (label,))
+            found = next((saved[k] for k in (label, *same) if k in saved), None)
+            if found is None:
+                return m.group()
+            return as_a_name(found) if is_name else found
+
+        return _BLANK.sub(value, text)
 
     def redact(self, query: str, said: str) -> str:
         """Take saved values out of a web search query, unless the user wrote them (`said`)."""

@@ -71,7 +71,7 @@ class World:
         ws.mkdir(exist_ok=True)
         tools = DocumentTools(PathGuard(ws, []), self.audit, ws / "generated_documents")
         document = DocumentAgent(tools, parser or Recorder(), writer or Recorder(), Recorder(), Recorder(),
-                                 facts=self.store.prompt)
+                                 facts=self.store.prompt, fill=self.store.fill)
         research = ResearchAgent(self.search, FakeFetcher(), self.audit, query_maker=self.query_maker,
                                  answerer=self.answerer, today=lambda: date(2026, 12, 29),
                                  memory=self.store)
@@ -323,3 +323,130 @@ def test_without_a_memory_agent_the_graph_works_as_before(chat_model, router):
     graph = build_graph(chat_model, router)
     out = graph.invoke({"messages": [HumanMessage("remember that my name is Vishnu")]})
     assert isinstance(out["messages"][-1], AIMessage)
+
+
+# ---------------------------------------------------------------- laptop, 29 Dec 2026
+PROMISE = ("Got it! I’ll keep your name as **Viishhnu** and your manager/VP’s name as **Sujeeth** in any future "
+           "communications. Let me know when you’d like to proceed.")
+EMAIL = ("Subject: Request for Leave of 3 Days\n\nDear [Manager's Name],\n\nI would like three days off from "
+         "[start date].\n\nBest regards,\n[Your Full Name]\n[Your Job Title]")
+
+
+def test_the_laptop_conversation_now_works(make):
+    w = make()
+    reply = w.ask("please keep my name as viishhnu and my manager/vice president name is sujeeth", "chat-one")
+    assert "Your name: Viishhnu" in reply and "Your manager: Sujeeth" in reply and w.model.seen == []
+    w.model.responses = [EMAIL]  # a small model that ignores the facts in its prompt
+    letter = w.ask("write a leave email to my manager for 3 days", "chat-two")
+    assert "Dear Sujeeth," in letter and "Best regards,\nViishhnu" in letter
+    assert "[start date]" in letter and "[Your Job Title]" in letter  # unknown: still open
+
+
+def test_a_false_promise_is_replaced_by_the_truth(make):
+    """The chat model said "I'll keep your name"; nothing was saved."""
+    w = make()
+    w.model.responses = [PROMISE]
+    reply = w.ask("so you know, my name is viishhnu and I am tired")
+    assert "future communications" not in reply and "Let me know when" in reply
+    assert "haven't saved" in reply and "remember that" in reply
+    assert facts(w) == []
+    w.ask("remember that")  # what the note says to do really works
+    assert ("name", "Viishhnu") in facts(w)
+
+
+def test_only_facts_and_no_promise_still_says_how_to_keep_them(make):
+    w = make()
+    w.model.responses = ["Nice to meet you, Viishhnu!"]
+    reply = w.ask("my name is viishhnu")
+    assert reply.startswith("Nice to meet you, Viishhnu!") and "remember that" in reply
+
+
+def test_ordinary_answers_get_no_note(make):
+    w = make()
+    for text, answer in [("hello", "Hello! How can I help?"), ("keep it short", "I'll keep it short."),
+                         ("my name is viishhnu, what does it mean?", "It is a name of Vishnu.")]:
+        w.model.responses, w.model.i = [answer], 0
+        assert w.ask(text) == answer
+
+
+def test_a_poem_may_promise_to_remember(make):
+    w = make()
+    w.model.responses = ["I will remember you, my friend."]
+    assert w.ask("write a poem about friendship") == "I will remember you, my friend."
+
+
+def test_live_pieces_are_the_saved_reply(make):
+    """The screen and the voice get the corrected text too, not the promise."""
+    from app.graph.live_reply import ReplyStream
+    from app.graph.nodes import build_nodes
+
+    w, stream, pieces = make(), ReplyStream(), []
+    stream.listener = pieces.append
+    w.model.responses = [PROMISE]
+    chat = build_nodes(w.model, None, reply_stream=stream, facts=w.store.prompt, fill=w.store.fill)["chat"]
+    reply = chat({"messages": [HumanMessage("my name is viishhnu")]})["messages"][0].content
+    assert "".join(pieces).strip() == reply and "future communications" not in "".join(pieces)
+
+
+def test_asking_for_a_fact_that_was_never_saved(make):
+    w = make()
+    reply = w.ask("what is my name")
+    assert "don't have your name saved" in reply and w.model.seen == []
+    assert "Your name: Viishhnu" in w.ask("my name is viishhnu")  # the answer to that question is kept
+    assert facts(w) == [("name", "Viishhnu")]
+
+
+def test_a_one_word_answer_to_that_question(make):
+    w = make()
+    w.ask("who is my manager?")
+    assert "Your manager: Sujeeth" in w.ask("sujeeth")
+    w.ask("what is my name")
+    w.ask("never mind")
+    assert facts(w) == [("manager", "Sujeeth")]
+
+
+def test_a_name_said_in_this_chat_is_still_known_here(make):
+    w = make()
+    w.ask("my name is viishhnu")
+    w.ask("what is my name")
+    assert len(w.model.seen) == 2  # the chat model answers from the conversation
+
+
+def test_other_questions_about_me_stay_in_the_chat(make):
+    w = make()
+    for text in ("what is my horoscope", "what is my ip address", "who is my favourite actor"):
+        w.ask(text)
+    assert len(w.model.seen) == 3
+
+
+def test_change_updates_only_what_is_saved(make):
+    w = make()
+    w.ask("change my manager to sujeeth")
+    assert facts(w) == [] and len(w.model.seen) == 1
+    w.ask("remember my manager is Ravi")
+    assert "(it was Ravi)" in w.ask("change my manager name to sujeeth")
+    assert facts(w) == [("manager", "Sujeeth")]
+
+
+def test_a_document_uses_the_saved_names(make):
+    req = DocRequest(action="write", format="txt", source="new", path="", title="Leave", filename="leave")
+    w = make(intent="document", parser=Recorder(req), writer=Recorder(EMAIL))
+    w.store.save(Fact("name", "Viishhnu"))
+    w.store.save(Fact("manager", "Sujeeth"))
+    w.ask("write a leave letter to my manager as a text file")
+    [saved] = list((w.audit.path.parent / "assistant_workspace").rglob("leave.txt"))
+    text = saved.read_text()
+    assert "Dear Sujeeth," in text and "Viishhnu" in text and "[start date]" in text
+
+
+def test_remember_that_after_a_change_that_was_not_a_memory_request(make):
+    w = make()
+    w.ask("set my name as viishhnu")  # nothing saved yet: could be about a text
+    w.ask("remember that")
+    assert facts(w) == [("name", "Viishhnu")]
+
+
+def test_a_problem_gets_help_not_a_memory_note(make):
+    w = make()
+    w.model.responses = ["Which error do you see?"]
+    assert w.ask("my code is broken") == "Which error do you see?"

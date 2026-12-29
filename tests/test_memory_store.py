@@ -93,3 +93,23 @@ def test_saved_values_are_taken_out_of_a_search_query(store):
     # part of another word is not the value
     store.save(Fact("nickname", "Vi"))
     assert store.redact("vitamin D", said="") == "vitamin D"
+
+
+# ---------------------------------------------------------------- blanks in a text (29 Dec 2026)
+def test_saved_facts_fill_the_blanks_in_a_letter(store):
+    store.save(Fact("name", "Viishhnu"))
+    store.save(Fact("manager", "sujeeth"))
+    store.save(Fact("designation", "AI Engineer"))
+    letter = ("Dear [Manager's Name],\n\nfrom [start date].\n\nBest regards,\n[Your Full Name]\n[Your Job Title]\n"
+              "[Your Contact Information]")
+    assert store.fill(letter) == ("Dear Sujeeth,\n\nfrom [start date].\n\nBest regards,\nViishhnu\nAI Engineer\n"
+                                  "[Your Contact Information]")
+    assert store.fill("प्रिय [मैनेजर का नाम], [आपका नाम]") == "प्रिय Sujeeth, Viishhnu"
+
+
+def test_only_a_clear_blank_is_filled(store):
+    store.save(Fact("name", "Viishhnu"))
+    for text in ("[Name]", "[Recipient's Name]", "[Colleague's Name]", "[1]", "[your name](https://x.org)", "Your Name"):
+        assert store.fill(text) == text
+    store.forget_all()
+    assert store.fill("[Your Name]") == "[Your Name]"

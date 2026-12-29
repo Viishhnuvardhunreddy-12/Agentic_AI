@@ -169,6 +169,7 @@ def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog,
         sheet_editor=make_llm_sheet_editor(make_chat_model(settings, temperature=0.0,
                                                            max_tokens=settings.doc_max_output_tokens)),
         facts=memory.prompt if memory is not None else None,
+        fill=memory.fill if memory is not None else None,
     )
 
 

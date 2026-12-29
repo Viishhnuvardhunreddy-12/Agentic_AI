@@ -69,6 +69,7 @@ def build_graph(
         reply_stream=reply_stream,  # the chat answer, sentence by sentence (CLI, later the web UI)
         writing_max_tokens=chat_writing_max_tokens,  # an email or letter, e.g. in Hindi
         facts=memory_agent.store.prompt if memory_agent is not None else None,
+        fill=memory_agent.store.fill if memory_agent is not None else None,
     )  # the chat node reads the laptop clock itself (app.tools.clock.now_line)
 
     model_router = nodes["supervisor"]

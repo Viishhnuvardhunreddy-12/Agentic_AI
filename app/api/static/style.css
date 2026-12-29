@@ -210,6 +210,8 @@ tr + tr td, tbody tr:first-child td { border-top: 1px solid var(--line); }
 .foot-row { display: flex; align-items: center; gap: 0.5rem; margin: 0.25rem 0 -0.5rem -0.625rem; min-height: 2.25rem; }
 .foot-row:not(:has(button)) { margin-inline-start: 0; }
 .foot-row:empty { display: none; }
+.foot-row small { order: -1; padding-inline-start: 0.625rem; }  /* first: Copy is hidden on older replies */
+.foot-row:not(:has(button)) small { padding: 0; }
 .foot-row .copy { font-size: 0.9375rem; }
 @media (hover: hover) {
   .msg:has(~ .msg) .foot-row .copy { opacity: 0; transition: opacity var(--fast); }

@@ -774,12 +774,39 @@ Design: `docs/superpowers/specs/2026-12-29-memory-design.md`. No new package, no
   the chat in `logs/assistant.log` (research questions, document titles).
 - Audit events `memory_saved`, `memory_forgotten`, `memory_refused`, `chat_search`,
   `chat_deleted`: never the content.
-- Limits: other wordings go to the normal chat (its prompt says never to claim something was
-  saved); replies about the memory are in English; the files aren't encrypted.
+- Limits: other wordings go to the normal chat, which says how to save it (below); replies about
+  the memory are in English; the files aren't encrypted.
 - Checked in the cloud: tests (the privacy code was broken on purpose; the tests failed each
   time), the real terminal chat and web page (Playwright) against a fake Ollama and SearXNG whose
   query model leaked the saved name on purpose: the search went out without it. Laptop next: does
   the real 4B model use the facts in an email, and leave them out when they don't fit?
+
+### Laptop run (29 Dec 2026, 890 tests)
+
+"please keep my name as viishhnu and my manager/vice president name is sujeeth" -> the chat model
+said "Got it! I'll keep your name ... in any future communications"; nothing was saved. In a new
+chat "what is my name" -> "I don't know your name", and the email had [Manager's Name]. Causes: the
+parser only knew "remember/save/store/note ... as", and the ban on such promises was only in the prompt,
+which the 4B model ignored. Found on the way: "remember my name as X and my manager name is Y" saved
+the whole rest as the name, and "mera naam X yaad rakho" saved the message before.
+
+- Parser: `_KEEP` ("keep/save/store/note down my X as Y", several facts; EVERY clause must be a fact,
+  else None), "from now on my ...", "... for all future emails". "change/set/add my X to Y" = action
+  `update`: only for an entry that exists, because it may be about an email. "manager/vice president"
+  -> two entries. "my name is viishhnu" -> "Viishhnu" (`as_a_name`, only for names).
+- `app/memory/promises.py`: `promises_to_remember(sentence)`. The chat node drops such a sentence before
+  it is shown or spoken (`LiveReply(edit=...)`; not in a poem or letter the user asked for) and adds
+  "I haven't saved this for new chats. To keep it, say: remember that." Also after a message that only
+  tells who the user is (`only_facts`: name, manager, email, ...; not "my code is broken").
+- "what is my name" with nothing saved or said: a fixed reply that asks for it (no model); the fact
+  given right after that is saved, also as one word ("sujeeth").
+- `MemoryStore.fill`: code puts saved facts into "[Your Name]", "[Manager's Name]", "[Your Job Title]",
+  "[आपका नाम]" in chat answers and new documents, because a small model often leaves them open.
+  "[Name]" and "[Recipient's Name]" stay (unclear, or someone else). Not when changing a document.
+- Lesson: a rule that matters goes into code, not only into the prompt (hard rule 7).
+- Checked: 2,503 messages from the tests and benchmarks give the same result as before, except the
+  intended ones; the laptop conversation replayed in the real page with a fake model that makes the
+  promise and ignores the saved names.
 
 ## Directory layout (grows stage by stage)
 
@@ -791,7 +818,8 @@ app/
   agents/              supervisor and specialist subgraphs
   tools/               document, pdf_fonts, sheet_edits, web, clock, fuzzy (pure Python, validated)
   security/            permissions.py, approvals.py, audit.py
-  memory/              checkpointer.py, memory_requests.py, memory_store.py, conversations.py
+  memory/              checkpointer.py, memory_requests.py, memory_store.py, promises.py,
+                       conversations.py
   voice/               speech_to_text.py, text_to_speech.py, voice_interface.py
   api/                 web UI (Stage 8): server.py, turns.py, static/ (index.html, app.js, render.js,
                        format.js, style.css, icon.svg, fonts/)
@@ -825,8 +853,8 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Web search only when needed: router prompt + code (search requests, conversions, sums) | built 17 Dec 2026 (463 tests); laptop 17 Dec: code checks 16/16; the Tirumala conversation next |
 | + | Writing in the chat: confident chat prompt, emails in chat not files, last-turn answers, "clear" | built 17 Dec 2026 (520 tests); laptop 17 Dec: an email written in the chat, router eval 28/31 |
 | + | Hindi and Telugu in PDFs (Noto fonts, HarfBuzz shaping) and Word files | built 17 Dec 2026 (548 tests with the chat-writing work); laptop 17 Dec: 548 passed, Hindi PDF readable; Telugu PDF and Hindi Word file next |
-| + | Memory: saved facts, search in old chats, delete a chat (SQLite) | built 29 Dec 2026 (775 tests); laptop check next |
-| + | Web page redesign: letters with blanks, documents view, steps, light and dark | built 29 Dec 2026 (811 tests); laptop check next |
+| + | Memory: saved facts, search in old chats, delete a chat (SQLite) | built 29 Dec 2026 (775 tests); laptop 29 Dec: "keep my name as ..." was missed, fixed (890 tests); recheck next |
+| + | Web page redesign: letters with blanks, documents view, steps, light and dark | built 29 Dec 2026 (811 tests); laptop 29 Dec: the page and the email letter work with the real model |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

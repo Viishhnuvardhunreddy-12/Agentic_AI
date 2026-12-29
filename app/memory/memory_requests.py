@@ -6,6 +6,8 @@
     "forget my manager's name"                   -> forget   manager
     "forget everything about me"                 -> forget_all (asks for approval)
     "what did we discuss about Nipah virus?"     -> search   Nipah virus
+    "keep my name as Vishnu"                     -> save     name = Vishnu
+    "change my manager to Kumar"                 -> update   manager = Kumar (only if it was saved)
     "remember to call Ravi at 5"                 -> reminder (not possible, said plainly)
     "delete the chat about Nipah"                -> delete_chat (explained: a button, /delete)
 
@@ -22,7 +24,7 @@ from typing import Literal
 
 from app.graph.routing import _MAKES_SOMETHING, _POLITE, asks_for_file
 
-Action = Literal["save", "save_previous", "reminder", "list", "forget", "forget_all", "search",
+Action = Literal["save", "save_previous", "update", "not_saved", "reminder", "list", "forget", "forget_all", "search",
                  "delete_chat"]
 
 
@@ -57,19 +59,31 @@ _CLAUSES = _rx(r"\s*(?:[,;.]\s*(?:and\s+|aur\s+)?|\s(?:and|aur|और)\s+)(?=(?:
 _MY_AGAIN = _rx(r"(,\s*(?:and\s+)?|\sand\s+)(?!(?:my|our|his|her|their|its|the)\s)"
                 r"((?:[\w'’-]+\s+)?(?:number|e-?mail|mail|id|phone|mobile|address|age|"
                 r"birthday|company|manager|name|city|team|role|designation|department)\s+(?:is|are)\s)")
-_MY_IS = _rx(r"^(?:my|our)\s+(?P<label>[\w'’ -]{1,50}?)\s+(?:is|are)\s+(?P<value>.+)$")
+_LABEL = r"(?P<label>[\w'’&./ -]{1,50}?)"  # "manager/vice president"
+_MY_IS = _rx(r"^(?:my|our)\s+" + _LABEL + r"\s+(?:is|are)\s+(?P<value>.+)$")
+# only after "keep", "save", "remember", ...: "my name as Vishnu", "my name Vishnu"
+_MY_AS = _rx(r"^(?:my|our)\s+" + _LABEL + r"(?:\s+(?:as|to)\s+|\s*[:=]\s*)(?P<value>.+)$")
+_MY_NAME = _rx(r"^(?:my|mera|meri|मेरा)\s+(?P<label>(?:[\w'’/-]+\s+){0,3}?(?:name|naam|nam|नाम))\s+(?P<value>.+)$")
+_AND_NAME = _rx(r"(,\s*(?:and\s+)?|\sand\s+)(?!my\s)(?=(?:[\w'’/-]+\s+){1,3}?(?:name\s+\w|(?:is|as)\s))")
 _MYS = _rx(r"^my\s+(?P<label>name|full\s+name|nickname)['’]s\s+(?P<value>.+)$")
 _MERA = _rx(r"^(?:mera|meri|mere|मेरा|मेरी|मेरे)\s+(?P<label>\S+)(?:\s+(?:k[aie]|का|की|के)\s+(?:naam|nam|नाम))?"
             r"\s+(?P<value>.+?)\s+(?:hai|hain|है|हैं)$")
 _TELUGU_NAME = _rx(r"^(?:na|naa|నా)\s+(?P<label>peru|పేరు)\s+(?P<value>.+)$")
 _LABEL_WORDS = {"naam": "name", "nam": "name", "नाम": "name", "peru": "name", "పేరు": "name"}
+# "keep my name as the title", "add my name at the end", "keep my name private": about a text
+_NOT_A_NAME = _rx(r"^(?:the|an?|it|is|are|as|this|that|in|on|at|to|for|of|out|off|and|or|with|from|first|last|"
+                  r"below|above|again|too|also|only|same|there|here|everywhere|blank|empty|private|secret|hidden|"
+                  r"confidential|safe|anonymous|short|planned|please)\b|\b(?:in|on|to|at|of)\s+(?:the|this|that|it)\b")
 # "my manager is on leave": that isn't who the manager is, so it stays a sentence
 _NOT_A_VALUE = _rx(r"^(?:on|in|at|not|very|going|coming|leaving|always|never|from|also|now|so|too|away|"
                    r"back|here|there|because|about|the\s+one)\b")
 _I = _rx(r"^(?:i|i'm|i’m|im|i've|i’ve|we|we're|my|our|main|mai|mujhe|मैं|मुझे|nenu|నేను)\s+\S")
 _VERB = _rx(r"\b(?:is|are|was|were|am|has|have|had|likes?|loves?|hates?|prefers?|wants?|needs?|lives?|"
             r"works?|uses?|speaks?|should|must|will|can|always|never|hai|hain|hoon)\b|['’](?:s|m|re)\s|है")
+_CALL_ME = _rx(r"^call\s+me\s+(?!(?:at|on|in|back|later|tomorrow|today|tonight|now|soon|when|if|after|before|an?|"
+               r"the|once|maybe|asap|up|by|from)\b)[^\W\d_]+(?:\s+[^\W\d_]+){0,2}$")
 _OWN_NAME_KINDS = ("full", "first", "last", "middle", "nick", "user", "pet", "sur", "family")
+_NOT_A_PERSONS_NAME = _rx(r"\b(?:user|file|domain|host|screen|login|network|wifi)[ -]?name$")
 
 
 def _clean(text: str) -> str:
@@ -86,34 +100,81 @@ def clean_label(label: str) -> str:
     return label
 
 
-def _clause_fact(clause: str) -> Fact | None:
-    for pattern in (_MY_IS, _MYS, _MERA, _TELUGU_NAME):
+def as_a_name(value: str) -> str:
+    """"viishhnu vardhun" -> "Viishhnu Vardhun": names are often typed without capitals."""
+    if value != value.lower() or not re.fullmatch(r"[a-z][a-z.'’ -]*", value):
+        return value
+    return re.sub(r"(?<![a-z'’])[a-z]", lambda m: m.group().upper(), value)
+
+
+def _labels(label: str) -> list[str]:
+    """"manager/vice president name" is one person with two entries: asking for either finds it."""
+    parts = [clean_label(p) for p in clean_label(label).split("/")]
+    return parts if 1 < len(parts) <= 3 and all(len(p) >= 2 for p in parts) else [clean_label(label)]
+
+
+def _clause_facts(clause: str, asked: bool = False) -> list[Fact]:
+    """The entries of one clause. `asked`: the message says to keep it, so "my name as Vishnu"
+    and "my name Vishnu" count too."""
+    for pattern in (_MY_IS, _MYS, _MERA, _TELUGU_NAME, *((_MY_AS, _MY_NAME) if asked else ())):
         m = pattern.match(clause)
         if not m:
             continue
         value = _clean(re.sub(r"^(?:called|named)\s+", "", m.group("value"), flags=re.I))
         if not value or _NOT_A_VALUE.match(value) or len(value.split()) > 8:
-            return None
-        return Fact(clean_label(m.group("label")), value)
-    return None
+            return []
+        if pattern in (_MY_AS, _MY_NAME) and _NOT_A_NAME.search(value):
+            return []
+        label = m.group("label").strip()
+        if re.search(r"(?:name|naam|nam|नाम)$", label, re.I) and not _NOT_A_PERSONS_NAME.search(label):
+            value = as_a_name(value)
+        return [Fact(one, value) for one in _labels(label)]
+    return []
+
+
+def _clauses(statement: str, asked: bool = False) -> list[str]:
+    text = _clean(_GREETING.sub("", statement))
+    if asked:  # "my name Vishnu and manager name Ravi"
+        text = _AND_NAME.sub(r"\1my ", text)
+    elif _MY_IS.match(text):  # "my email is x and phone number is y"
+        text = _MY_AGAIN.sub(r"\1my \2", text)
+    if not text or statement.rstrip().endswith("?"):
+        return []
+    return [c for c in (_clean(c) for c in _CLAUSES.split(text)) if c]
 
 
 def parse_facts(statement: str, *, loose: bool = False) -> list[Fact]:
     """The facts in a statement: "my X is Y" as X = Y, other statements about the user as their
     own sentence. `loose` (after "remember that ...") also takes "Ravi is on leave on Fridays"."""
-    text = _clean(_GREETING.sub("", statement))
-    if _MY_IS.match(text):  # "my email is x and phone number is y"
-        text = _MY_AGAIN.sub(r"\1my \2", text)
-    if not text or statement.rstrip().endswith("?"):
-        return []
-    facts = []
-    for clause in filter(None, (_clean(c) for c in _CLAUSES.split(text))):
-        fact = _clause_fact(clause)
-        if fact is None and (_I.match(clause) or (loose and _VERB.search(clause))):
-            fact = Fact("", clause)
-        if fact is not None:
-            facts.append(fact)
+    facts: list[Fact] = []
+    for clause in _clauses(statement):
+        found = _clause_facts(clause)
+        if not found and (_I.match(clause) or _CALL_ME.match(clause) or (loose and _VERB.search(clause))):
+            found = [Fact("", clause)]
+        facts += found
     return facts
+
+
+def stated_facts(text: str) -> list[Fact]:
+    """What a message says about the user, whether or not it asks to keep it."""
+    return parse_facts(re.sub(r"\s+", " ", text))
+
+
+# what people tell about themselves to be known by; "my code is broken" is a problem to solve
+ABOUT_THE_USER = frozenset(("name", "full name", "nickname", "manager", "boss", "vice president", "vp", "team lead",
+                            "company", "designation", "job title", "team", "department", "email", "email id",
+                            "email address", "phone number", "mobile number", "address", "birthday"))
+
+
+def only_facts(text: str) -> bool:
+    """True when the message does nothing but tell who the user is: "my name is X and my manager is Y"."""
+    def tells(clause: str) -> bool:
+        return bool(_CALL_ME.match(clause)) or any(
+            f.label.lower() in ABOUT_THE_USER or re.search(r"\bname\s+is\s", clause, re.I)
+            for f in _clause_facts(clause))
+
+    clauses = _clauses(re.sub(r"\s+", " ", text))
+    return bool(clauses) and all(map(tells, clauses))
 
 
 _SECRET = _rx(
@@ -137,20 +198,48 @@ _REMEMBER = _rx(_START + r"(?:remember|keep\s+in\s+mind|memori[sz]e|(?P<dont>(?:
 _YAAD_FIRST = _rx(_START + _YAAD + r"[\s,:]*(?:(?:ki|कि|that)\s+)?(?P<rest>.*)$")
 _YAAD_LAST = _rx(r"^\s*(?P<rest>.+?)[\s,]+(?:(?:ye|yeh|isko|ise|ani|అని)\s+)?" + _YAAD + _END)
 _POINTS_BACK = _rx(r"^(?:that|this|it|ye|yeh|isko|ise)?(?:\s+(?:please|pls|for\s+me|too|also))*" + _END)
-_ONLY_NAMED = _rx(r"^(?:my|mera|meri|मेरा|मेरी)\s+(?!.*(?:\d|\b(?:is|are|hai)\b))\S+(?:\s+\S+)?" + _END)
+# "remember my name", "remember my manager name", but not "remember my name Vishnu"
+_ONLY_NAMED = _rx(r"^(?:my|mera|meri|मेरा|मेरी)\s+(?!.*(?:\d|\b(?:is|are|hai)\b))(?!(?:name|naam|nam|नाम)\s+(?!please|pls)\S)"
+                  r"\S+(?:\s+\S+)?" + _END)
 _LEAD = _rx(r"^(?:the\s+fact\s+that|that|this)\b[\s,:]*")
 _PREFERENCE = _rx(r"^to\s+(?=(?:always|never|not|call\s+me|address\s+me|reply|respond|answer|use|keep)\b)")
 _REMEMBER_LAST = _rx(r"^\s*(?P<rest>.+?)[\s,.;]+(?:(?:and|so)\s+)?" + _POLITE + r"remember\s+(?:that|this|it)" + _END)
-_SAVE_AS = _rx(_START + r"(?:save|store|remember|note)\s+my\s+(?P<label>[\w'’ -]{1,40}?)\s+as\s+(?P<value>.+)$")
+# "keep my name as Vishnu": every clause must be a fact, else it is about something else
+_KEEP = _rx(_START + r"(?:keep|save|store|remember|record|register|note(?:\s+down)?|write\s+down)\s+(?:that\s+)?(?P<rest>my\s.+)$")
+_FROM_NOW = _rx(_START + r"(?:from\s+now\s+on(?:wards)?|always)[\s,]+(?P<rest>(?:my|call\s+me)\s.+)$")
+# "add my name as Vishnu" may be about an email: only with "... to your memory" or "from now on"
+_CHANGE = _rx(_START + r"(?:add|set|put|use|take|update|change|correct)\s+(?P<rest>my\s.+)$")
+_FOR_LATER = _rx(r"[\s,]+(?:from\s+now\s+on(?:wards)?|always|forever|permanently|(?:in|to|into)\s+(?:your\s+|the\s+)?memory|"
+                 r"(?:in|for)\s+(?:(?:the|my|your|our|any)\s+)?(?:all|every|future|new|upcoming|next)\b[\w\s]{0,40})$")
 _FORMAT = _rx(r"\b(?:pdf|docx?|word|xlsx|excel|md|markdown|txt|text|file|document|draft)\b")
 _NOTE_THAT = _rx(_START + r"(?:note|save|store)\s+that\s+(?P<rest>(?:my|i|i'm)\s.+)$")
 _REMIND = _rx(_START + r"(?:set\s+(?:a|an)\s+(?:reminder|alarm)|remind\s+me\s+(?:to|about|at|on|in|that|tomorrow))\b")
 
 
+def _keep(text: str) -> MemoryRequest | None:
+    """"keep my name as Vishnu and my manager name as Ravi", "change my manager to Kumar"."""
+    asks, changes = _KEEP.match(text) or _FROM_NOW.match(text), _CHANGE.match(text)
+    m = asks or changes
+    if not m or _FORMAT.search(text):  # "save my essay as essay.pdf"
+        return None
+    rest = re.sub(r"[\s.!?]+$|[\s,]+(?:please|pls)$", "", m.group("rest"), flags=re.I)
+    for_later = _FOR_LATER.search(rest)
+    rest = _FOR_LATER.sub("", rest)
+    facts: list[Fact] = []
+    for clause in _clauses(rest, asked=True):
+        found = _clause_facts(clause, asked=True) or ([Fact("", clause)] if _CALL_ME.match(clause) else [])
+        if not found:
+            return None
+        facts += found
+    if not facts:
+        return None
+    return MemoryRequest("save" if asks or for_later else "update", tuple(facts))
+
+
 def _remember(text: str) -> MemoryRequest | None:
-    m = _SAVE_AS.match(text)
-    if m and not _FORMAT.search(text):  # "save my name as Vishnu", not "save my essay as essay.pdf"
-        return MemoryRequest("save", (Fact(clean_label(m.group("label")), _clean(m.group("value"))),))
+    kept = _keep(text)
+    if kept is not None:
+        return kept
     m = _REMEMBER_LAST.match(text) or _NOTE_THAT.match(text)
     if m and not _REMEMBER.match(text):
         facts = parse_facts(m.group("rest"))
@@ -171,7 +260,10 @@ def _remember(text: str) -> MemoryRequest | None:
         return None if dont_forget or asks_for_file(rest) else MemoryRequest("reminder")
     if _PREFERENCE.match(rest):
         return MemoryRequest("save", (Fact("", _clean(_PREFERENCE.sub("", rest))),))
-    facts = parse_facts(_LEAD.sub("", rest), loose=True)
+    said = _LEAD.sub("", rest)
+    facts = parse_facts(said, loose=True)
+    if not any(f.label for f in facts):  # "mera naam Vishnu yaad rakho", "remember my name Vishnu"
+        facts = [f for c in _clauses(said, asked=True) for f in _clause_facts(c, asked=True)] or facts
     return MemoryRequest("save", tuple(facts)) if facts else None
 
 

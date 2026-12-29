@@ -7,7 +7,7 @@ Only the chat answer is live. Research and document answers are not: code checks
 (dates, numbers, citations, task talk), and a sentence must not be shown before it is checked.
 
 `LiveReply` cuts the model's text into sentences and cleans each one as it completes (no
-emojis, no repeated sentences); the saved reply is exactly the pieces it passed on, so what
+emojis, no repeated sentences, and whatever `edit` changes or drops); the saved reply is exactly the pieces it passed on, so what
 the user saw and heard is what the conversation keeps. `ReplyStream` is the hook between the
 chat node and whoever shows the pieces (the CLI now, the web UI in Stage 8). The node runs in
 the caller's thread, so Ctrl+C stops the model's HTTP stream directly (Ollama then stops).
@@ -74,8 +74,11 @@ def _key(sentence: str) -> str:
 class LiveReply:
     """Feed it the model's text as it arrives; it passes on complete, cleaned sentences."""
 
-    def __init__(self, emit: Listener | None = None) -> None:
+    def __init__(self, emit: Listener | None = None, edit: Callable[[str], str] | None = None) -> None:
+        """`edit` gets each complete sentence before anyone sees it and returns what to pass on
+        ("" drops it)."""
         self._emit = emit
+        self._edit = edit
         self._buffer = ""
         self._seen: set[str] = set()
         self.pieces: list[str] = []
@@ -86,6 +89,8 @@ class LiveReply:
 
     def _pass_on(self, piece: str) -> None:
         piece = _clean(piece)
+        if self._edit is not None:
+            piece = self._edit(piece)
         if not self.pieces:
             piece = piece.lstrip()
         elif self.pieces[-1][-1:].isspace():
@@ -98,6 +103,13 @@ class LiveReply:
             self.pieces.append(piece)
             if self._emit is not None:
                 self._emit(piece)
+
+    def add(self, note: str) -> None:
+        """A line of the app's own after the model's reply (not edited)."""
+        piece = f"\n\n{note}" if self.pieces else note
+        self.pieces.append(piece)
+        if self._emit is not None:
+            self._emit(piece)
 
     def feed(self, text: str) -> None:
         self._buffer += text

@@ -452,7 +452,8 @@ class DocumentAgent:
     def __init__(self, tools: DocumentTools, parser: Parser, text_writer: TextWriter,
                  table_writer: TableWriter, answerer: TextWriter, *, context_messages: int = 6,
                  max_edit_chars: int = 4500, sheet_editor: SheetEditor | None = None,
-                 facts: Callable[[], str] | None = None) -> None:
+                 facts: Callable[[], str] | None = None,
+                 fill: Callable[[str], str] | None = None) -> None:
         self.tools = tools
         self._last_saved: Path | None = None
         self._path_note = ""  # "I took 'x' to mean 'y'." for this request
@@ -464,6 +465,7 @@ class DocumentAgent:
         self.answer = answerer
         self.edit_sheet = sheet_editor  # spreadsheet edits as checked operations
         self.facts = facts or (lambda: "")  # what the user asked to be remembered (names in a letter)
+        self.fill = fill or (lambda text: text)  # ... put into "[Your Name]" when the model left it open
         self.context_messages = context_messages
         # a model rewrite must fit in one answer (about 1500 output tokens): longer documents
         # can still be added to, which needs no rewrite
@@ -651,7 +653,7 @@ class DocumentAgent:
                 SystemMessage(self._with_facts(WRITE_PROMPT)), *recent[:-1],
                 HumanMessage(self._brief(req, recent)),
             ]))
-            path = self.tools.write_markdown_doc(fmt, md, **common)
+            path = self.tools.write_markdown_doc(fmt, self.fill(md), **common)
         return self._saved(path, fmt)
 
     def _write_table_from_model(self, req: DocRequest, recent: list[AnyMessage], **common) -> str:

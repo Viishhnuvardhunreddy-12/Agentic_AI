@@ -670,13 +670,14 @@ Agentic_AI/
 │   └── memory/
 │       ├── checkpointer.py    sqlite_checkpointer() context manager; list_threads()
 │       ├── memory_requests.py parse_memory_request(): what "remember ...", "forget ..." ask for
-│       ├── memory_store.py    MemoryStore: the saved facts (data/memory.sqlite)
+│       ├── memory_store.py    MemoryStore: the saved facts (data/memory.sqlite), fill() for "[Your Name]"
+│       ├── promises.py        promises_to_remember(): takes false promises out of chat answers
 │       └── conversations.py   list, search and delete saved conversations
 ├── benchmarks/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
-│   ├── router_eval.py         real router on 31 prompts + 21 messages decided by code
+│   ├── router_eval.py         real router on 31 prompts + 22 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     811 unit tests, fake models, no Ollama needed
+├── tests/                     890 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -727,6 +728,7 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_memory_requests.py` | "Remember that my manager is Ravi" (also Hinglish, Hindi, Telugu) is a fact; "remember to call Ravi" is a reminder and refused; "do you remember how X works?" is a normal question; passwords, PINs and card numbers are recognised |
 | `test_memory_store.py` | Facts survive a restart; a new value replaces the old; forgotten text is gone from the file; the total length is limited; saved values are taken out of a search query unless you wrote them |
 | `test_memory_agent.py` | Inside the real graph: a fact saved in one chat is used in another; **a web page or document can't add a fact**; the research model never sees the facts or memory replies; "forget everything" waits for approval; the audit log has no content |
+| `test_promises.py` | "I'll keep your name for future emails" is a promise, "I'll keep it short" isn't |
 | `test_conversations.py` | Titles, dates and order; search by topic (also misspelt), by day; memory replies aren't found; **a deleted conversation's text is gone from the database files** while the app is still running |
 | `test_web.py` | The web page's security (token, host, origin, strict policy, no `innerHTML`), streamed turns, approvals, stop, deleting; only listed page files and only the assistant's own documents are served; a document with HTML in it is shown as text |
 | `test_web_format.py` | How the page reads a reply (runs in Node, skipped without it): letters and their blanks, sources, saved documents, approval previews, day groups; made from the app's real texts; every activity event has a plain sentence |
@@ -737,7 +739,7 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_pdf_fonts.py`, `test_pdf_indic.py` | Text is split into Latin/Hindi/Telugu runs (spaces, digits, dandas follow their neighbours; a character a font lacks goes to one that has it); Hindi and Telugu PDFs use the Noto fonts (bold too), are shaped ("क्ष" one glyph, ि before its letter) and **read back word for word** (pypdf and pdftotext), also over several pages and in a word mixing English and Hindi; markup in Hindi text stays literal; **English PDFs unchanged**; a missing font still writes the PDF and the reply says what to install; Word files name the Noto font and complex-script bold; Word, Markdown and text keep the letters |
 | `test_sort_documents.py` | The sort plan maps each type and leaves other files; files and their Markdown sources move; nothing is overwritten; answering n moves nothing |
 
-Live checks against the real model: `python -m benchmarks.router_eval` (31 prompts with the four intents, target at most 2 misses, plus 21 messages decided by code: file requests, search requests, conversions, texts to write, memory; the old five-intent version scored 22/23 on the laptop) and `python -m benchmarks.document_agent_eval` (13 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
+Live checks against the real model: `python -m benchmarks.router_eval` (31 prompts with the four intents, target at most 2 misses, plus 22 messages decided by code: file requests, search requests, conversions, texts to write, memory; the old five-intent version scored 22/23 on the laptop) and `python -m benchmarks.document_agent_eval` (13 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
 
 ## A15. File agent
 
@@ -1380,6 +1382,9 @@ flowchart TB
 | You say | What happens |
 |---|---|
 | "remember that my manager is Ravi", "my name is Vishnu, remember that" | saved as *manager = Ravi*; a new value replaces the old one, and the reply says what it was |
+| "keep my name as Vishnu and my manager name as Ravi" | the same: every part must be a fact, otherwise it is a normal message |
+| "change my manager to Kumar" | changes an entry that is already saved |
+| "what is my name" (nothing saved) | asks you for it, and keeps your answer |
 | "remember that" (alone) | takes your previous message, never the assistant's answer |
 | "remember to call Ravi at 5" | not saved: the assistant can't set reminders, and says so |
 | "what do you remember about me?" | the list |
@@ -1400,8 +1405,14 @@ flowchart TB
   write-ahead file is emptied). What stays: documents made in the chat, backups you made yourself,
   the audit log, and pieces of the chat in `logs/assistant.log` (research questions, titles).
 
-**Limits:** only the wordings the code knows save a fact (otherwise it is a normal chat message,
-and the chat model is told never to claim it saved something); replies about the memory are in
+**No false promises (29 December 2026).** On the laptop the chat model answered "I'll keep your name"
+although nothing was saved. Now code reads each sentence before it is shown or spoken. A promise to
+remember is left out, and the answer ends with "I haven't saved this for new chats. To keep it,
+say: remember that." Code also puts the saved names into "[Your Name]" and "[Manager's Name]" when
+the model leaves them open.
+
+**Limits:** only the wordings the code knows save a fact (otherwise it is a normal chat message
+with the note above); replies about the memory are in
 English; the files aren't encrypted.
 
 - Code: `app/agents/memory_agent.py`, `app/memory/`. Design:

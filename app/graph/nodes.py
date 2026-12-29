@@ -18,6 +18,8 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemM
 from app.graph.live_reply import LiveReply, ReplyStream
 from app.graph.routing import ROUTER_PROMPT, RouteDecision, is_writing_request
 from app.graph.search_need import is_rewording
+from app.memory.memory_requests import only_facts
+from app.memory.promises import NOT_SAVED_NOTE, promises_to_remember
 from app.tools.clock import Now, laptop_now, now_line
 from app.graph.state import AssistantState
 from app.timing import was_cut_off
@@ -139,9 +141,14 @@ def with_output_cap(model: BaseChatModel, max_tokens: int) -> BaseChatModel:
     return model
 
 
-def _wants_written_text(history: Sequence[AnyMessage]) -> bool:
+def _last_text(history: Sequence[AnyMessage]) -> str:
+    """The user's newest message."""
     last = next((m for m in reversed(history) if isinstance(m, HumanMessage)), None)
-    text = str(last.content) if last is not None else ""
+    return str(last.content) if last is not None else ""
+
+
+def _wants_written_text(history: Sequence[AnyMessage]) -> bool:
+    text = _last_text(history)
     return is_writing_request(text) or is_rewording(text)
 
 
@@ -200,11 +207,13 @@ def build_nodes(
     reply_stream: ReplyStream | None = None,
     writing_max_tokens: int | None = None,
     facts: Callable[[], str] | None = None,
+    fill: Callable[[str], str] | None = None,
 ) -> dict[str, Callable[[AssistantState], dict[str, Any]]]:
     """Return the node functions keyed by node name. With a `reply_stream`, the chat answer is
     passed on sentence by sentence while the model writes it. `writing_max_tokens`: the output
     cap for a text the user asked to have written (an email, or one rewritten in Hindi).
-    `facts`: what the user asked to be remembered, as text for the system prompt."""
+    `facts`: what the user asked to be remembered, as text for the system prompt; `fill` puts
+    those facts into blanks the model left open ("[Your Name]")."""
 
     def supervisor(state: AssistantState) -> dict[str, Any]:
         recent = [m for m in state["messages"] if isinstance(m, (HumanMessage, AIMessage))]
@@ -219,10 +228,23 @@ def build_nodes(
 
     def chat(state: AssistantState) -> dict[str, Any]:
         history = state["messages"][-max_history_messages:]
-        live = LiveReply(reply_stream.emit if reply_stream else None)
         model = chat_model
-        if writing_max_tokens and (state.get("handoff") == "chat" or _wants_written_text(history)):
+        writing = state.get("handoff") == "chat" or _wants_written_text(history)
+        if writing_max_tokens and writing:
             model = with_output_cap(chat_model, writing_max_tokens)
+        promised = False
+
+        def edit(sentence: str) -> str:
+            """Nothing is saved here (that is the memory agent's job), so a sentence that promises
+            it is left out; a poem or letter may promise what it likes."""
+            nonlocal promised
+            if facts is not None and not writing and promises_to_remember(sentence):
+                log.info("Left out a promise to remember")
+                promised = True
+                return ""
+            return fill(sentence) if fill is not None else sentence
+
+        live = LiveReply(reply_stream.emit if reply_stream else None, edit)
         try:
             # the model's own idea of "now" is its training date (it said "after 2024"):
             # give it the laptop's date and time on every call
@@ -236,7 +258,10 @@ def build_nodes(
                     cut_off = cut_off or was_cut_off(chunk)
             if cut_off:
                 log.info("Chat reply reached the length cap; it ends at its last full sentence")
-            reply = AIMessage(live.finish(cut_off))
+            live.finish(cut_off)
+            if promised or (facts is not None and only_facts(_last_text(history))):
+                live.add(NOT_SAVED_NOTE)
+            reply = AIMessage(live.text)
         except Exception as exc:
             log.error("Chat model failed: %s", exc)
             reply = AIMessage(

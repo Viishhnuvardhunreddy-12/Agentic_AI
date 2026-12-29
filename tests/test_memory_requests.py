@@ -209,3 +209,72 @@ def test_saving_a_document_is_not_saving_a_fact(text):
 ])
 def test_commands_typed_on_the_web_page_are_answered_by_code(text, action):
     assert parse_memory_request(text).action == action
+
+
+# ---------------------------------------------------------------- laptop, 29 Dec 2026
+LAPTOP = "please keep my name as viishhnu and my manager/vice president name is sujeeth"
+
+
+def _saved(text):
+    request = parse_memory_request(text)
+    return {f.label: f.value for f in request.facts} if request and request.action == "save" else request
+
+
+def test_the_laptop_message_saves_both_names():
+    """It went to the chat model, which said "I'll keep your name" and saved nothing."""
+    assert _saved(LAPTOP) == {"name": "Viishhnu", "manager": "Sujeeth", "vice president": "Sujeeth"}
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("keep my name as viishhnu", {"name": "Viishhnu"}),
+    ("keep my manager name as sujeeth", {"manager": "Sujeeth"}),
+    ("remember my name as viishhnu and my manager name is sujeeth", {"name": "Viishhnu", "manager": "Sujeeth"}),
+    ("save my name viishhnu and manager name sujeeth", {"name": "Viishhnu", "manager": "Sujeeth"}),
+    ("note down my name is viishhnu", {"name": "Viishhnu"}),
+    ("Can you keep my name as Viishhnu for all future emails?", {"name": "Viishhnu"}),
+    ("keep my name as viishhnu from now on", {"name": "Viishhnu"}),
+    ("from now on my name is viishhnu", {"name": "Viishhnu"}),
+    ("add my name as viishhnu to your memory", {"name": "Viishhnu"}),
+    ("mera naam viishhnu yaad rakho", {"name": "Viishhnu"}),
+    ("mera naam viishhnu hai yaad rakhna", {"name": "Viishhnu"}),
+    ("remember my name viishhnu", {"name": "Viishhnu"}),
+    ("keep my email as viishhnu@example.com", {"email": "viishhnu@example.com"}),
+    ("my manager/vice president name is sujeeth, remember that",
+     {"manager": "Sujeeth", "vice president": "Sujeeth"}),
+])
+def test_other_ways_to_say_keep_this(text, expected):
+    assert _saved(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "keep it short", "keep my email short", "keep my name out of the email", "keep my name private",
+    "keep my name as the title", "keep my name as viishhnu in the email", "save my essay as essay.pdf",
+    "write an email and keep my name as viishhnu", "add my name to the letter",
+    "put my name at the end", "use my name in the email", "keep my notes as a pdf", "my name is viishhnu",
+    "keep my meeting as planned", "set my name as the heading", "what is my name",
+])
+def test_these_are_not_a_request_to_remember(text):
+    assert parse_memory_request(text) is None
+
+
+@pytest.mark.parametrize("text", ["change my manager to sujeeth", "update my manager name to sujeeth",
+                                  "set my manager as sujeeth", "add my manager name as sujeeth"])
+def test_a_change_is_an_update_of_something_saved(text):
+    request = parse_memory_request(text)
+    assert request.action == "update" and request.facts[0].label == "manager"
+
+
+@pytest.mark.parametrize("text", ["remember my name", "remember my manager name", "remember my name please"])
+def test_a_name_without_the_name_still_points_back(text):
+    assert parse_memory_request(text).action == "save_previous"
+
+
+def test_facts_the_user_only_mentions():
+    from app.memory.memory_requests import only_facts, stated_facts
+
+    assert [f.label for f in stated_facts("my name is viishhnu, write a poem about it")] == ["name"]
+    assert only_facts("My name is viishhnu and my manager is sujeeth.") and only_facts("call me viishhnu")
+    for text in ("my name is viishhnu, what does it mean?", "write an email", "my head hurts",
+                 "call me tomorrow", "hello", "my code is broken", "my internet is slow", "my head is hurting"):
+        assert not only_facts(text), text
+    assert only_facts("my wife name is priya")

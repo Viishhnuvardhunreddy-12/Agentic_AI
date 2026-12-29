@@ -52,6 +52,12 @@ and a deleted chat is really gone.
   (`secure_delete`). Documents made in the chat stay. The activity log keeps its entries.
 - The audit log records that a fact was saved, forgotten or a chat deleted, never the content.
 
+## Changed after the first laptop run (29 Dec 2026)
+
+The model promised to keep a name that wasn't saved. Promises are now removed by code
+(`app/memory/promises.py`), more wordings are known, a missing fact is asked for, and code fills
+"[Your Name]" in letters. Details: CLAUDE.md, "Laptop run (29 Dec 2026, 890 tests)".
+
 ## Parts
 
 - `app/memory/memory_store.py`: the facts (`data/memory.sqlite`) and the text for the prompt.

@@ -44,6 +44,7 @@ from app.graph.app_lines import without_app_lines, without_app_notes, without_fa
 from app.graph.live_reply import Listener, tell
 from app.graph.loops import CHECK_TELUGU, WentInCircles, mostly_telugu, stream_text, what_to_do
 from app.graph.routing import asks_for_file
+from app.graph.telugu import SecondModel
 from app.security.injection import clean_untrusted
 from app.security.permissions import PermissionDenied
 from app.tools.clock import laptop_now, now_line
@@ -463,7 +464,7 @@ class DocumentAgent:
                  table_writer: TableWriter, answerer: TextWriter, *, context_messages: int = 6,
                  max_edit_chars: int = 4500, sheet_editor: SheetEditor | None = None,
                  facts: Callable[[], str] | None = None,
-                 fill: Callable[[str], str] | None = None) -> None:
+                 fill: Callable[[str], str] | None = None, telugu: SecondModel | None = None) -> None:
         self.tools = tools
         self._last_saved: Path | None = None
         self._path_note = ""  # "I took 'x' to mean 'y'." for this request
@@ -476,6 +477,7 @@ class DocumentAgent:
         self.edit_sheet = sheet_editor  # spreadsheet edits as checked operations
         self.facts = facts or (lambda: "")  # what the user asked to be remembered (names in a letter)
         self.fill = fill or (lambda text: text)  # ... put into "[Your Name]" when the model left it open
+        self.telugu = telugu  # only for the note below a Telugu text; text_writer picks the model
         self.context_messages = context_messages
         # a model rewrite must fit in one answer (about 1500 output tokens): longer documents
         # can still be added to, which needs no rewrite
@@ -669,8 +671,9 @@ class DocumentAgent:
             md = self._write_new_text(req, recent)
             letter = is_letter_request(str(recent[-1].content) if recent else "")
             path = self.tools.write_markdown_doc(fmt, self.fill(md), **common, add_title=not letter)
-            if mostly_telugu(md):
-                return f"{self._saved(path, fmt)} {CHECK_TELUGU}"
+            check = self.telugu.note() if self.telugu is not None else CHECK_TELUGU
+            if check and mostly_telugu(md):
+                return f"{self._saved(path, fmt)} {check}"
         return self._saved(path, fmt)
 
     def _write_new_text(self, req: DocRequest, recent: list[AnyMessage]) -> str:

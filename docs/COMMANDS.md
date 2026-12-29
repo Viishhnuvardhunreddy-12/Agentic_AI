@@ -47,6 +47,8 @@ folder with the virtual environment active (section 1).
 | `ollama pull qwen3:4b-instruct-2507-q4_K_M` | Downloads the assistant's default model (only needed once). |
 | `ollama stop qwen3:4b-instruct-2507-q4_K_M` | Unloads the model from memory now (it otherwise stays loaded for 30 minutes after the last question, `ASSISTANT_KEEP_ALIVE`), e.g. to free the GPU for something else. |
 | `curl -s http://127.0.0.1:11434/api/tags` | Asks Ollama directly which models it has; a quick "is it alive?" check. |
+| `ollama pull gemma4:e2b-it-qat` | One-time, optional: downloads the second model, used only for Telugu (4.3 GB). Not `gemma4:e2b`: that is 7.2 GB. |
+| `ollama rm gemma4:e2b-it-qat` | Removes it again and frees the disk space. |
 | `journalctl -u ollama -n 50 --no-pager` | Shows Ollama's last 50 log lines, useful when a model fails to load. |
 
 ## 3. Running the assistant
@@ -105,7 +107,8 @@ Type these at the `you>` prompt.
 | `Write a one-page trip plan as a Word document` | Creates a new DOCX in `generated_documents/docs/`. |
 | `Make an Excel sheet with 50 rows of dummy names and cities` | Creates an XLSX in `generated_documents/spreadsheets/` (made-up data only when you ask for dummy data). |
 | `Put that into a PDF` | Saves the assistant's previous answer as a new PDF in `generated_documents/pdfs/`. |
-| `Write a letter in Hindi to Rahul as a PDF` | A Hindi PDF in `generated_documents/pdfs/`, letters joined correctly (Noto fonts). Word files work too. Hindi is usable but worth checking before you send it; the default model can't write longer Telugu texts reliably (it stops and says so instead of saving nonsense). |
+| `Write a letter in Hindi to Rahul as a PDF` | A Hindi PDF in `generated_documents/pdfs/`, letters joined correctly (Noto fonts). Word files work too. Hindi is usable but worth checking before you send it. |
+| `Write a letter to my friend in Telugu` / `translate it to Telugu` | Written by the second model, Gemma 4 (it takes a few seconds to load; the page says so). Without that model the default one tries, and the reply says how to install it. |
 | `Move report.pdf to Downloads` / `Open my Downloads folder` / `Organize Downloads` | One short fixed reply: "I don't manage files or folders...", with where the documents are. Nothing is touched. |
 | `Convert 74 Fahrenheit to Celsius` / `Give me the above temperature in Celsius` / `What is 15% of 240?` | Answered by the local model without a web search (since 17 Dec 2026; code decides, so it starts at once). Sums, unit conversions and questions about an earlier answer never search; "the above temperature" uses the number from the earlier answer. Say "search" or "look up" if you want the web. Money conversions still search, because exchange rates change. |
 | `What is the time right now?` / `What's the date today?` | Answered instantly from the laptop clock (also in Hindi and Telugu). |
@@ -224,6 +227,7 @@ Unit tests use fake models: no Ollama or internet needed. Evaluations use the re
 | `python -m benchmarks.document_agent_eval` | Checks document reading and writing, incl. hidden-instruction files. |
 | `python -m benchmarks.doc_parse_probe` | Shows the raw JSON the model writes for document requests (diagnosis). |
 | `python -m benchmarks.research_eval` | Checks research on fixed pages (with planted attacks) and live questions. |
+| `python -m benchmarks.telugu_check` | Checks the Telugu model: three sample texts to read, its speed, how much of it fits on the graphics card and what switching models costs. |
 | `python -m benchmarks.voice_check` | Checks the microphone, recognition speed and voices. |
 | `python3 benchmarks/model_benchmark.py qwen3:4b-instruct-2507-q4_K_M` | Compares models for tool use and speed; run before switching models. |
 

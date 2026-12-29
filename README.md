@@ -38,6 +38,7 @@ says so in one sentence instead.
 | + | Hindi and Telugu in PDFs and Word files (Noto fonts, letters joined correctly) | ✅ built (17 Dec 2026); laptop: Hindi PDF readable |
 | + | Memory: facts you ask it to remember, search in old chats, delete a chat | 🧪 built (29 Dec 2026); laptop check next |
 | + | Web page redesign: emails with fill-in blanks, a documents view, live steps, light and dark | 🧪 built (29 Dec 2026); laptop check next |
+| + | Telugu by a second local model (Gemma 4 E2B) | 🧪 built (29 Dec 2026); laptop check next |
 | 10 | OpenShell / NemoClaw sandboxing | ⏳ |
 
 ## Documentation
@@ -97,6 +98,18 @@ The same assistant in your browser, on this laptop only: chat, your conversation
 documents it made (open or download them), approvals and an activity list. An email comes as a letter
 with the open details highlighted: fill them in and press Copy. The page's font is
 [Anek](https://github.com/EkType/Anek) (SIL Open Font License), included in the project.
+
+## Telugu (optional second model)
+
+The default model writes good English and usable Hindi, but not Telugu. A second local model, Gemma 4
+E2B (Apache-2.0), is used only when you ask for Telugu:
+
+```bash
+ollama pull gemma4:e2b-it-qat            # 4.3 GB, once
+python -m benchmarks.telugu_check        # three sample texts, speed, memory
+```
+
+Without it everything else works as before. `ASSISTANT_TELUGU_MODEL=` in `.env` switches it off.
 
 ## Web search (SearXNG, Stage 6)
 

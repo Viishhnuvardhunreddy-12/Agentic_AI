@@ -36,8 +36,9 @@ from app.agents.research_agent import ResearchAgent, make_llm_answerer, make_llm
 from app.config import Settings, get_settings
 from app.graph.live_reply import ReplyStream
 from app.graph.nodes import make_llm_router
+from app.graph.telugu import SecondModel, by_language
 from app.graph.workflow import build_graph
-from app.llm import OllamaUnavailable, check_ollama, make_chat_model
+from app.llm import OllamaUnavailable, check_ollama, installed_models, make_chat_model
 from app.memory.checkpointer import list_threads, sqlite_checkpointer
 from app.memory.conversations import Conversation, delete_conversation, load_conversations
 from app.memory.memory_store import MemoryStore
@@ -145,8 +146,13 @@ def pick_chat(which: str, chats: list[Conversation]) -> Conversation | None:
     return next((c for c in chats if c.id == which), None)
 
 
+def make_telugu_model(settings: Settings) -> SecondModel:
+    return SecondModel(settings.telugu_model, lambda: installed_models(settings),
+                       lambda **kw: make_chat_model(settings, **kw))
+
+
 def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog,
-                         memory: MemoryStore | None = None) -> DocumentAgent:
+                         memory: MemoryStore | None = None, telugu: SecondModel | None = None) -> DocumentAgent:
     tools = DocumentTools(
         guard,
         audit,
@@ -158,13 +164,19 @@ def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog,
     )
     exact = make_chat_model(settings, temperature=0.0, max_tokens=settings.doc_parse_max_tokens)
     writer = make_chat_model(settings, max_tokens=settings.doc_max_output_tokens)
+    telugu = telugu or make_telugu_model(settings)
+
+    def in_telugu(messages):  # made when needed: most sessions never use it
+        return make_llm_text_writer(telugu.model(max_tokens=settings.doc_max_output_tokens))(messages)
+
     return DocumentAgent(
         tools,
         parser=make_llm_parser(exact),
-        text_writer=make_llm_text_writer(writer),
+        text_writer=by_language(make_llm_text_writer(writer), in_telugu, telugu),
         table_writer=make_llm_table_writer(writer),
-        answerer=make_llm_text_writer(make_chat_model(settings, temperature=0.1,
-                                                      max_tokens=settings.doc_max_output_tokens)),
+        answerer=by_language(make_llm_text_writer(make_chat_model(
+            settings, temperature=0.1, max_tokens=settings.doc_max_output_tokens)), in_telugu, telugu),
+        telugu=telugu,
         # spreadsheet edits: a list of operations as strict JSON, checked by code
         sheet_editor=make_llm_sheet_editor(make_chat_model(settings, temperature=0.0,
                                                            max_tokens=settings.doc_max_output_tokens)),
@@ -173,8 +185,13 @@ def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog,
     )
 
 
-def build_research_agent(settings: Settings, audit: AuditLog,
-                         memory: MemoryStore | None = None) -> ResearchAgent:
+def build_research_agent(settings: Settings, audit: AuditLog, memory: MemoryStore | None = None,
+                         telugu: SecondModel | None = None) -> ResearchAgent:
+    telugu = telugu or make_telugu_model(settings)
+
+    def in_telugu(messages):
+        return make_llm_answerer(telugu.model(max_tokens=settings.doc_max_output_tokens))(messages)
+
     fetcher = SafeFetcher(timeout_s=settings.research_fetch_timeout_s,
                           max_bytes=settings.research_max_page_mb * 2**20,
                           respect_robots=settings.research_respect_robots)
@@ -183,8 +200,8 @@ def build_research_agent(settings: Settings, audit: AuditLog,
         fetcher,
         audit,
         query_maker=make_llm_query_maker(make_chat_model(settings, temperature=0.0, max_tokens=60)),
-        answerer=make_llm_answerer(make_chat_model(settings, temperature=0.1,
-                                                   max_tokens=settings.doc_max_output_tokens)),
+        answerer=by_language(make_llm_answerer(make_chat_model(
+            settings, temperature=0.1, max_tokens=settings.doc_max_output_tokens)), in_telugu, telugu),
         max_sources=settings.research_max_sources,
         chars_per_source=settings.research_chars_per_source,
         context_messages=settings.router_context_messages,
@@ -204,6 +221,7 @@ class Assistant:
     chat_model: Any
     router: Any
     memory: MemoryStore
+    telugu: SecondModel
 
     def graph(self, checkpointer, reply_stream: ReplyStream | None = None):
         s = self.settings
@@ -223,6 +241,7 @@ class Assistant:
             router_context_messages=s.router_context_messages,
             reply_stream=reply_stream,
             chat_writing_max_tokens=s.chat_writing_max_tokens,
+            telugu=self.telugu,
         )
 
 
@@ -234,9 +253,10 @@ def build_assistant(settings: Settings) -> Assistant:
     guard = PathGuard(settings.workspace_dir, settings.extra_roots)
     audit = AuditLog(settings.audit_log)
     memory = MemoryStore(settings.memory_db, max_chars=settings.memory_max_chars)
-    document_agent = build_document_agent(settings, guard, audit, memory)
-    research_agent = build_research_agent(settings, audit, memory)
-    return Assistant(settings, audit, guard, document_agent, research_agent, chat_model, router, memory)
+    telugu = make_telugu_model(settings)
+    document_agent = build_document_agent(settings, guard, audit, memory, telugu)
+    research_agent = build_research_agent(settings, audit, memory, telugu)
+    return Assistant(settings, audit, guard, document_agent, research_agent, chat_model, router, memory, telugu)
 
 
 def pending_interrupts(graph, config: dict) -> list:

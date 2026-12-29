@@ -69,6 +69,8 @@ Consequences:
   `think: false` (about 400 tokens and 11.6 s per call).
 - Re-run `benchmarks/model_benchmark.py` before switching models.
 - Keep the model name in config (`.env`), never hard-coded.
+- **Second model, only for Telugu: `gemma4:e2b-it-qat`** (`ASSISTANT_TELUGU_MODEL`, "" = off). See
+  "Telugu by a second model".
 
 ## Architecture
 
@@ -852,10 +854,31 @@ had written them, and a 4B model copies patterns.
 - **Telugu is beyond qwen3:4b-instruct-2507**: directly or as a translation it loops or writes nonsense.
   Hindi is usable, English good. Compared in the cloud (CPU, same request, temperature 0.2): `gemma3:4b`
   and `gemma4:e2b` (Apache-2.0) both wrote a natural Telugu letter in 106-128 tokens; qwen hit its cap of
-  500-600. Offered to the user as a second model for Telugu (not built; one model at a time, so a switch
-  costs a reload; run the benchmark and check the 4 GB VRAM first).
+  500-600. Now the second model, next section.
 - Found by the way: "did we ever discuss X?" could find the question itself (the checkpoint is written
   while the node runs); the current chat is now searched from the state, without the question.
+
+## Telugu by a second model (29 Dec 2026, 1053 tests)
+
+The user: "yes add gemma 4 as second model for telugu". `app/graph/telugu.py`:
+
+- `gemma4:e2b-it-qat` (Apache-2.0): 4.3 GB download (3.3 GB language model Q4_0 + 1 GB image part). The plain tag
+  `gemma4:e2b` is 7.2 GB: too much for this laptop. Tested in the cloud with the same QAT build from Docker Hub
+  (`ai/gemma4:e2b-qat`): natural letters and leave requests, 12-15 tokens/s on 4 CPU cores.
+- `wants_telugu(messages)`: "in Telugu", "telugu lo", "telugu letter", a message in Telugu script, or a rewording
+  of a Telugu answer; the LAST language named counts ("translate this Telugu letter to English" -> first
+  model). In a prompt with a file or web pages only the question decides. Telugu typed in English
+  letters ("ela unnavu") isn't recognised.
+- Used for chat answers (streamed), new and rewritten documents, answers about files and web answers
+  (`by_language` wraps the model call). Routing, JSON, tables and search queries stay with qwen. Not
+  installed or failing (e.g. memory): the first model answers and the note says `ollama pull ...`;
+  `SecondModel.ready()` asks Ollama again each time, so a pull works without a restart.
+- `TELUGU_PROMPT` is added to the usual prompt: everything in Telugu script (it had written "Dear ...", "Thank you"
+  around the text), no repeated question, the seven weekday names. It still wrote Saturday for Sunday
+  once, so `WeekdayFixer` also checks Telugu and Hindi weekday names against the one day the user named.
+- One model at a time (`OLLAMA_MAX_LOADED_MODELS=1`): each switch is a reload. Laptop check:
+  `python -m benchmarks.telugu_check` (three texts, speed, share on the graphics card, cost of a switch).
+- Known: technical words can be wrong in web answers ("fruit bats" became "fruit foxes"); the sources are listed.
 
 ## Testing with the real model in a cloud session
 
@@ -872,7 +895,8 @@ prompt or in what the model sees works. (registry.ollama.ai and huggingface.co a
 app/
   config.py            settings via pydantic-settings (.env)
   main.py              entry point (CLI first, API later)
-  graph/               state.py, nodes.py, routing.py, search_need.py, app_lines.py, loops.py, workflow.py
+  graph/               state.py, nodes.py, routing.py, search_need.py, app_lines.py, loops.py, telugu.py,
+                       workflow.py
   agents/              supervisor and specialist subgraphs
   tools/               document, letters, pdf_fonts, sheet_edits, web, clock, fuzzy (pure Python, validated)
   security/            permissions.py, approvals.py, audit.py
@@ -914,6 +938,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Memory: saved facts, search in old chats, delete a chat (SQLite) | built 29 Dec 2026 (775 tests); laptop 29 Dec: "keep my name as ..." was missed, fixed (912 tests); recheck: name saved and used |
 | + | Web page redesign: letters with blanks, documents view, steps, light and dark | built 29 Dec 2026 (811 tests); laptop 29 Dec: the page and the email letter work with the real model |
 | + | No made-up "Saved ..." lines, letters as files, loop guard | built 29 Dec 2026 (1018 tests), checked with the real model in the cloud; laptop check next |
+| + | Telugu by a second model (Gemma 4 E2B) | built 29 Dec 2026 (1053 tests), checked with both real models in the cloud; laptop: `benchmarks.telugu_check` next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

@@ -54,3 +54,24 @@ def test_a_corrected_date_is_corrected_everywhere_after():
     assert f("Subject: Leave on Friday, 31 December 2026\n\n") == "Subject: Leave on Friday, 1 January 2027\n\n"
     assert f("I will be back after 31 December 2026.") == "I will be back after 1 January 2027."
     assert WeekdayFixer("x", TODAY)("after 31 December 2026") == "after 31 December 2026"
+
+
+# ---------------------------------------------------------------- weekday names in Telugu and Hindi
+@pytest.mark.parametrize("asked,text,expected", [
+    # the real Gemma 4: asked for Sunday, it invited for Saturday night
+    ("invite his family for dinner on Sunday in Telugu", "శనివారం రాత్రి భోజన ఆహ్వానం", "ఆదివారం రాత్రి భోజన ఆహ్వానం"),
+    ("write in telugu: leave on friday", "నాకు గురువారం సెలవు కావాలి.", "నాకు శుక్రవారం సెలవు కావాలి."),
+    ("dinner on sunday, in hindi", "शनिवार को खाने पर आइए।", "रविवार को खाने पर आइए।"),
+    ("ఆదివారం భోజనానికి పిలువు", "శనివారం రండి.", "ఆదివారం రండి."),
+])
+def test_the_weekday_the_user_said_also_in_telugu_and_hindi(asked, text, expected):
+    assert fix(text, asked) == expected
+
+
+def test_other_weekdays_that_may_be_meant_stay():
+    assert fix("ఆదివారం రండి.", "dinner on sunday") == "ఆదివారం రండి."
+    assert fix("శనివారం కాదు, ఆదివారం రండి.", "dinner on sunday") == "శనివారం కాదు, ఆదివారం రండి."  # not Saturday, Sunday
+    assert fix("శనివారం రండి.", "write an invitation in telugu") == "శనివారం రండి."  # no day given
+    assert fix("సోమవారం మరియు మంగళవారం", "leave on monday and tuesday") == "సోమవారం మరియు మంగళవారం"
+    f = WeekdayFixer("dinner on sunday", TODAY)
+    assert f("ఆదివారం రండి. ") + f("సోమవారం నేను ఊరికి వెళ్తాను.") == "ఆదివారం రండి. సోమవారం నేను ఊరికి వెళ్తాను."

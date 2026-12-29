@@ -344,9 +344,17 @@ _FILLER = re.compile(r"\b(research|researching|report|reports|information|info|d
                      r"about|on|summary|overview|find|search|tell|me)\b", re.I)
 
 
+# "... and tell me in Telugu": the language of the answer; "best movies in Telugu" is the topic
+_ANSWER_LANGUAGE = re.compile(r"\b(?:tell|explain|answer|reply|say|summari[sz]e|write|describe)\b[^.]*\bin\s+"
+                              r"(telugu|hindi|english)\b", re.I)
+
+
 def tidy_query(query: str, asked: str) -> str:
-    """Remove file/saving words, folder paths and a year the user didn't ask for."""
+    """Remove file/saving words, folder paths, the language of the answer and a year the user
+    didn't ask for."""
     q = _FILE_WORDS.sub(" ", _PATHS.sub(" ", query))
+    if language := _ANSWER_LANGUAGE.search(asked):
+        q = re.sub(rf"\b(?:in\s+)?{language.group(1)}\b", " ", q, flags=re.I)
     if not _WANTS_NEW.search(asked):
         q = _YEAR.sub(lambda m: m.group(0) if m.group(0) in asked else " ", q)
     return re.sub(r"\s+", " ", q).strip(" ,.-")

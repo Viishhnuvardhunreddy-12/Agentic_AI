@@ -25,6 +25,9 @@ class Settings(BaseSettings):
 
     # --- LLM (local Ollama only) ---
     model: str = "qwen3:4b-instruct-2507-q4_K_M"
+    # Writes Telugu, which the model above can't (app/graph/telugu.py). Optional: until it is pulled
+    # the first model answers. "" switches it off. Not the plain "gemma4:e2b": that is 7.2 GB.
+    telugu_model: str = "gemma4:e2b-it-qat"
     ollama_base_url: str = "http://127.0.0.1:11434"
     num_ctx: int = Field(8192, ge=1024, le=32768)
     temperature: float = Field(0.2, ge=0.0, le=2.0)

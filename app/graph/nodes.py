@@ -16,10 +16,11 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 
 from app.graph.app_lines import NO_FILE_NOTE, NO_FILE_REPLY, claims_a_file, documents_note, without_app_lines
-from app.graph.live_reply import LiveReply, ReplyStream
+from app.graph.live_reply import LiveReply, ReplyStream, tell
 from app.graph.loops import CHECK_TELUGU, WentInCircles, mostly_telugu, stopped_note, stream_text
 from app.graph.routing import ROUTER_PROMPT, RouteDecision, is_writing_request
 from app.graph.search_need import is_rewording
+from app.graph.telugu import SecondModel, in_telugu, wants_telugu
 from app.memory.memory_requests import only_facts
 from app.memory.promises import NOT_SAVED_NOTE, promises_to_remember
 from app.tools.clock import Now, laptop_now, now_line
@@ -211,12 +212,14 @@ def build_nodes(
     writing_max_tokens: int | None = None,
     facts: Callable[[], str] | None = None,
     fill: Callable[[str], str] | None = None,
+    telugu: SecondModel | None = None,
 ) -> dict[str, Callable[[AssistantState], dict[str, Any]]]:
     """Return the node functions keyed by node name. With a `reply_stream`, the chat answer is
     passed on sentence by sentence while the model writes it. `writing_max_tokens`: the output
     cap for a text the user asked to have written (an email, or one rewritten in Hindi).
     `facts`: what the user asked to be remembered, as text for the system prompt; `fill` puts
-    those facts into blanks the model left open ("[Your Name]")."""
+    those facts into blanks the model left open ("[Your Name]"). `telugu`: the model that
+    answers when Telugu is wanted."""
 
     def supervisor(state: AssistantState) -> dict[str, Any]:
         recent = [m for m in state["messages"] if isinstance(m, (HumanMessage, AIMessage))]
@@ -255,7 +258,9 @@ def build_nodes(
             return fill(sentence) if fill is not None else sentence
 
         live = LiveReply(reply_stream.emit if reply_stream else None, edit)
-        try:
+
+        def write(writer: BaseChatModel, prepare: Callable[[list], list] = list) -> None:
+            nonlocal claimed
             # the model's own idea of "now" is its training date (it said "after 2024"):
             # give it the laptop's date and time on every call
             cut_off = False
@@ -265,7 +270,7 @@ def build_nodes(
             for conversation in (without_app_lines(history), history[-1:]):
                 claimed = False
                 # closing() ends the HTTP stream as soon as this stops (Ctrl+C), so Ollama stops too
-                with closing(stream_text(model, [SystemMessage(system), *conversation])) as chunks:
+                with closing(stream_text(writer, prepare([SystemMessage(system), *conversation]))) as chunks:
                     for chunk in chunks:
                         live.feed(str(chunk.content))  # complete sentences are shown/spoken at once
                         cut_off = cut_off or was_cut_off(chunk)
@@ -274,10 +279,26 @@ def build_nodes(
                 live.finish(cut_off)
                 if live.text or not claimed:
                     break  # else: nothing but a made-up file; ask once more, without the conversation
+
+        try:
+            second = telugu is not None and wants_telugu(history) and telugu.ready()
+            if second:
+                tell(reply_stream.progress if reply_stream else None, f"Writing in Telugu with {telugu.name}")
+                try:
+                    write(telugu.model(max_tokens=getattr(model, "num_predict", None)), in_telugu)
+                except WentInCircles:
+                    raise
+                except Exception as exc:  # e.g. not enough memory: the first model still answers
+                    if live.text:
+                        raise
+                    log.warning("The Telugu model failed (%s); using the first model", exc)
+                    second = False
+            if not second:
+                write(model)
             if claimed:
                 live.add(NO_FILE_NOTE if live.text else NO_FILE_REPLY)
-            if writing and mostly_telugu(live.text):
-                live.add(f"---\n\n{CHECK_TELUGU}")
+            if writing and not second and mostly_telugu(live.text):
+                live.add(f"---\n\n{(telugu.note() if telugu else '') or CHECK_TELUGU}")
             if promised or (facts is not None and only_facts(_last_text(history))):
                 live.add(NOT_SAVED_NOTE)
             reply = AIMessage(live.text)

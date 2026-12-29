@@ -10,10 +10,13 @@ from __future__ import annotations
 import re
 from datetime import date, timedelta
 
-_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
            "November", "December")
-_W, _M = "|".join(_DAYS), "|".join(_MONTHS)
+# the same days in Telugu and Hindi, Monday first
+TELUGU_DAYS = ("సోమవారం", "మంగళవారం", "బుధవారం", "గురువారం", "శుక్రవారం", "శనివారం", "ఆదివారం")
+_HINDI_DAYS = ("सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार", "रविवार")
+_W, _M = "|".join(DAYS), "|".join(_MONTHS)
 _NUM = r"(?P<{0}>\d{{1,2}})(?P<{0}s>st|nd|rd|th)?"
 _YEAR = r"(?P<year>,?\s+\d{4})?"
 _GAP = r"(?P<gap>,?\s+(?:the\s+)?|\s*\()"
@@ -39,7 +42,9 @@ class WeekdayFixer:
     def __init__(self, asked: str, today: date) -> None:
         self.today = today
         self.next_week = bool(re.search(r"\bnext\s+week\b", asked, re.I))
-        self.named = {d for d in _DAYS if re.search(rf"\b{d}\b", asked, re.I)}
+        self.named = {d for i, d in enumerate(DAYS) if re.search(rf"\b{d}\b", asked, re.I)
+                      or TELUGU_DAYS[i] in asked or _HINDI_DAYS[i] in asked}
+        self.said = False  # the day the user named is in the text already
         self.given = {(int(m["d"]), m["m"].lower()) for m in _PLAIN.finditer(re.sub(r"\b[a-z]", lambda c: c[0].upper(), asked))}
         self.moved: dict[date, date] = {}  # a wrong date -> the right one, for the sentences after it
 
@@ -58,8 +63,8 @@ class WeekdayFixer:
     def _coming(self, weekday: str) -> date:
         if self.next_week:
             monday = self.today + timedelta(days=7 - self.today.weekday())
-            return monday + timedelta(days=_DAYS.index(weekday))
-        return self.today + timedelta(days=(_DAYS.index(weekday) - self.today.weekday()) % 7 or 7)
+            return monday + timedelta(days=DAYS.index(weekday))
+        return self.today + timedelta(days=(DAYS.index(weekday) - self.today.weekday()) % 7 or 7)
 
     def _user_means_the_weekday(self, weekday: str, written: date) -> bool:
         return weekday in self.named and (written.day, _MONTHS[written.month - 1].lower()) not in self.given
@@ -67,10 +72,10 @@ class WeekdayFixer:
     def _one(self, m: re.Match[str]) -> str:
         month, day, suffix = (m["m"], m["d"], m["ds"]) if m["m"] else (m["m2"], m["d2"], m["d2s"])
         written = self._date(day, month, m["year"])
-        if written is None or _DAYS[written.weekday()] == m["w"]:
+        if written is None or DAYS[written.weekday()] == m["w"]:
             return m.group()
         if not self._user_means_the_weekday(m["w"], written):
-            return _DAYS[written.weekday()] + m.group()[len(m["w"]):]
+            return DAYS[written.weekday()] + m.group()[len(m["w"]):]
         right = self._coming(m["w"])
         if abs(written - right) > _NEAR:
             return m.group()  # some other Friday, years ago: not the one the user means
@@ -81,7 +86,7 @@ class WeekdayFixer:
 
     def _two(self, m: re.Match[str]) -> str:
         first, second = self._date(m["d"], m["m"], m["year"]), self._date(m["d2"], m["m"], m["year"])
-        if first is None or second is None or (_DAYS[first.weekday()], _DAYS[second.weekday()]) == (m["w"], m["w2"]):
+        if first is None or second is None or (DAYS[first.weekday()], DAYS[second.weekday()]) == (m["w"], m["w2"]):
             return m.group()
         if not (self._user_means_the_weekday(m["w"], first) and self._user_means_the_weekday(m["w2"], second)):
             return m.group()
@@ -103,7 +108,22 @@ class WeekdayFixer:
         year = re.sub(r"\d{4}", str(right.year), m["year"]) if m["year"] else ""
         return f"{right.day}{_suffix(right.day, m['ds'])} {right:%B}{year}"
 
+    def _day_name(self, text: str) -> str:
+        """"Sunday" became "శనివారం" (Saturday) in the invitation of a real model. Only when the user
+        named one day, and the text has one other day and not (yet) the right one."""
+        if len(self.named) != 1:
+            return text
+        right = DAYS.index(next(iter(self.named)))
+        for names in (TELUGU_DAYS, _HINDI_DAYS):
+            found = [name for name in names if name in text]
+            if names[right] in found:
+                self.said = True
+            elif len(found) == 1 and not self.said:
+                text = text.replace(found[0], names[right])
+        return text
+
     def __call__(self, text: str) -> str:
+        text = self._day_name(text)
         if self.moved:
             text = _PLAIN.sub(self._plain, text) if not _ONE.search(text) else text
         return _ONE.sub(self._one, _TWO.sub(self._two, text))

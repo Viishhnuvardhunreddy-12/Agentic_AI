@@ -16,12 +16,17 @@ class OllamaUnavailable(RuntimeError):
     pass
 
 
+def installed_models(settings: Settings) -> set[str]:
+    """The names of the models Ollama has on this laptop."""
+    url = settings.ollama_base_url.rstrip("/") + "/api/tags"
+    with urllib.request.urlopen(url, timeout=5) as resp:
+        return {m["name"] for m in json.loads(resp.read()).get("models", [])}
+
+
 def check_ollama(settings: Settings) -> None:
     """Fail early with a helpful message if Ollama is down or the model isn't pulled."""
-    url = settings.ollama_base_url.rstrip("/") + "/api/tags"
     try:
-        with urllib.request.urlopen(url, timeout=5) as resp:
-            models = {m["name"] for m in json.loads(resp.read()).get("models", [])}
+        models = installed_models(settings)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise OllamaUnavailable(
             f"Cannot reach Ollama at {settings.ollama_base_url} ({exc}).\n"
@@ -34,9 +39,10 @@ def check_ollama(settings: Settings) -> None:
 
 
 def make_chat_model(settings: Settings, *, temperature: float | None = None,
-                    max_tokens: int | None = None) -> ChatOllama:
+                    max_tokens: int | None = None, model: str | None = None) -> ChatOllama:
+    """`model`: another model than the default one (the Telugu model)."""
     return ChatOllama(
-        model=settings.model,
+        model=model or settings.model,
         base_url=settings.ollama_base_url,
         temperature=settings.temperature if temperature is None else temperature,
         num_ctx=settings.num_ctx,

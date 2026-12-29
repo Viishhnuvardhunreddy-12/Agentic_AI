@@ -56,6 +56,7 @@ what, where each message travels, what is stored where, and what happens when so
   - [A30. Hindi and Telugu in documents](#a30-hindi-and-telugu-in-documents)
   - [A31. Memory: saved facts, old chats, deleting a chat](#a31-memory)
   - [A32. Checks on what the model writes](#a32-checks-on-what-the-model-writes)
+  - [A33. Telugu by a second model](#a33-telugu-by-a-second-model)
 - **Part B: What is planned (🔮 Stages 6–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
   - [B2. File agent flow with approval (built in Stage 4, removed 16 Dec 2026)](#b2-file-agent-flow-with-approval)
@@ -610,6 +611,7 @@ can never change a file: replacing a document always waits for your approval.
 | Setting (`.env` name) | Default | Used by | Effect |
 |---|---|---|---|
 | `ASSISTANT_MODEL` | `qwen3:4b-instruct-2507-q4_K_M` | `llm.py` | Which Ollama model to use |
+| `ASSISTANT_TELUGU_MODEL` | `gemma4:e2b-it-qat` | `graph/telugu.py` | Second model, only when Telugu is wanted; empty = off |
 | `ASSISTANT_OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | `llm.py` | Where Ollama runs |
 | `ASSISTANT_NUM_CTX` | 8192 | `llm.py` | Context window per request |
 | `ASSISTANT_TEMPERATURE` | 0.2 | chat model | How creative the answers are |
@@ -662,6 +664,7 @@ Agentic_AI/
 │   │   │                      is_file_management(), file_management_reply(), asks_to_search(), code_route()
 │   │   ├── app_lines.py       the app's own "Saved ..." lines: hidden from the model, never written by it
 │   │   ├── loops.py           stops a model that repeats itself
+│   │   ├── telugu.py          the second model: when Telugu is wanted, and calling it
 │   │   ├── search_need.py     needs_no_web(), skip_needless_research(): sums and conversions need no web
 │   │   ├── nodes.py           make_llm_router(), build_nodes(): supervisor, chat, stubs
 │   │   ├── live_reply.py      LiveReply (sentence by sentence), ReplyStream (pieces + progress notes)
@@ -680,7 +683,7 @@ Agentic_AI/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         real router on 31 prompts + 22 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     1018 unit tests, fake models, no Ollama needed
+├── tests/                     1053 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -737,6 +740,7 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_web_format.py` | How the page reads a reply (runs in Node, skipped without it): letters and their blanks, sources, saved documents, approval previews, day groups; made from the app's real texts; every activity event has a plain sentence |
 | `test_app_lines.py`, `test_letters.py`, `test_loops.py` | The app's "Saved ..." lines never reach a writing model and never come from one; letters saved as files look like letters and keep their lines; a text that repeats itself is stopped and not saved |
 | `test_weekdays.py` | "Friday, 30 December 2026" becomes the coming Friday when you said Friday; a right date is never changed |
+| `test_telugu.py` | When Telugu is wanted and when not; the second model is used only then, only when installed, and the first one steps in when it fails |
 | `test_config.py` | Defaults point only to localhost; environment variables override settings; settings from before Dec 2026 (`ASSISTANT_OPEN_APPS`, ...) are ignored |
 | `test_permissions.py` | `..` traversal, absolute paths outside roots, `/etc`, `~/.ssh`, hidden folders inside roots and **symlink escapes** are all blocked; home folder or `/` can't be a root; root names like "Downloads" map correctly |
 | `test_document_tools.py` | Markdown parsing; every format is written and read back; model text can't inject PDF markup; **never overwrites** (second file gets " (1)"); `../../.ssh/...` names stay in `generated_documents/texts/`; each type goes to its folder; old flat documents still count as the assistant's; Markdown sources of old and new documents don't collide; `find_document` (exact, one clear spelling match, "which one?"); spreadsheet `=` cells stay text, numbers become numbers, leading zeros stay; PDF page and character caps; paths outside the allowed folders, missing, unsupported and corrupt files are refused with clear messages; reads and writes are audited |
@@ -1454,6 +1458,34 @@ flowchart LR
 | A date must fit its weekday | `app/tools/weekdays.py` | "leave on Friday, 30 December" when Friday is 1 January |
 | A Telugu text comes with "please check it" | `CHECK_TELUGU` | trusting nonsense: the default model is weak in Telugu |
 | The page asks if the file exists | `render.js`, `/api/documents` | an Open button for a missing file |
+
+## A33. Telugu by a second model
+
+**Added 29 December 2026.** The default model can't write Telugu. Gemma 4 E2B, a second local model, can. It
+is used only when Telugu is wanted; Ollama keeps one model in memory, so a switch takes a few seconds.
+
+```mermaid
+flowchart LR
+    M["your message"] --> R["routing, search words, JSON:<br/>first model (qwen3)"]
+    R --> W{"answer in Telugu?<br/>(code)"}
+    W -->|no| Q["first model writes"]
+    W -->|yes| I{"Gemma 4 installed?"}
+    I -->|yes| G["Gemma 4 writes"]
+    I -->|no| N["first model writes,<br/>note: ollama pull ..."]
+    G --> C["the same checks (A32)"]
+    Q --> C
+    N --> C
+```
+
+| You write | Who writes the answer |
+|---|---|
+| "write a letter to Rahul in Telugu", "telugu lo rayi", a message in Telugu letters | Gemma 4 |
+| "make it shorter" after a Telugu answer | Gemma 4 |
+| "translate this Telugu letter to English" | the first model |
+| everything else | the first model |
+
+If Gemma 4 fails (for example too little memory), the first model answers. Code:
+`app/graph/telugu.py`; check: `python -m benchmarks.telugu_check`.
 
 # Part B: What was planned (Stages 6–9 now built; 🔮 Stage 10 ahead)
 

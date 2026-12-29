@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from app.agents.multi_step_agent import MultiStepAgent
     from app.agents.research_agent import ResearchAgent
     from app.graph.live_reply import ReplyStream
+    from app.graph.telugu import SecondModel
 
 
 def build_graph(
@@ -60,6 +61,7 @@ def build_graph(
     router_context_messages: int = 4,
     reply_stream: "ReplyStream | None" = None,
     chat_writing_max_tokens: int | None = None,
+    telugu: "SecondModel | None" = None,
 ) -> CompiledStateGraph:
     nodes = build_nodes(
         chat_model,
@@ -70,6 +72,7 @@ def build_graph(
         writing_max_tokens=chat_writing_max_tokens,  # an email or letter, e.g. in Hindi
         facts=memory_agent.store.prompt if memory_agent is not None else None,
         fill=memory_agent.store.fill if memory_agent is not None else None,
+        telugu=telugu,  # writes the answer when Telugu is wanted
     )  # the chat node reads the laptop clock itself (app.tools.clock.now_line)
 
     model_router = nodes["supervisor"]

@@ -15,12 +15,15 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 
+from app.graph.app_lines import NO_FILE_NOTE, NO_FILE_REPLY, claims_a_file, documents_note, without_app_lines
 from app.graph.live_reply import LiveReply, ReplyStream
+from app.graph.loops import CHECK_TELUGU, WentInCircles, mostly_telugu, stopped_note, stream_text
 from app.graph.routing import ROUTER_PROMPT, RouteDecision, is_writing_request
 from app.graph.search_need import is_rewording
 from app.memory.memory_requests import only_facts
 from app.memory.promises import NOT_SAVED_NOTE, promises_to_remember
 from app.tools.clock import Now, laptop_now, now_line
+from app.tools.weekdays import WeekdayFixer
 from app.graph.state import AssistantState
 from app.timing import was_cut_off
 
@@ -232,16 +235,23 @@ def build_nodes(
         writing = state.get("handoff") == "chat" or _wants_written_text(history)
         if writing_max_tokens and writing:
             model = with_output_cap(chat_model, writing_max_tokens)
-        promised = False
+        promised = claimed = False
+        right_day = WeekdayFixer(_last_text(history), now().date())  # "Friday, 30 December" on a Wednesday
 
         def edit(sentence: str) -> str:
             """Nothing is saved here (that is the memory agent's job), so a sentence that promises
-            it is left out; a poem or letter may promise what it likes."""
-            nonlocal promised
+            it is left out; a poem or letter may promise what it likes. The chat makes no files
+            either: a sentence that says so is made up."""
+            nonlocal promised, claimed
+            if claims_a_file(sentence):
+                log.info("Left out a made-up file")
+                claimed = True
+                return ""
             if facts is not None and not writing and promises_to_remember(sentence):
                 log.info("Left out a promise to remember")
                 promised = True
                 return ""
+            sentence = right_day(sentence)
             return fill(sentence) if fill is not None else sentence
 
         live = LiveReply(reply_stream.emit if reply_stream else None, edit)
@@ -249,18 +259,31 @@ def build_nodes(
             # the model's own idea of "now" is its training date (it said "after 2024"):
             # give it the laptop's date and time on every call
             cut_off = False
-            system = "\n".join(filter(None, [CHAT_SYSTEM_PROMPT, now_line(now), facts() if facts else ""]))
-            prompt = [SystemMessage(system), *history]
-            # closing() ends the HTTP stream as soon as this stops (Ctrl+C), so Ollama stops too
-            with closing(model.stream(prompt)) as chunks:
-                for chunk in chunks:
-                    live.feed(str(chunk.content))  # complete sentences are shown/spoken at once
-                    cut_off = cut_off or was_cut_off(chunk)
-            if cut_off:
-                log.info("Chat reply reached the length cap; it ends at its last full sentence")
-            live.finish(cut_off)
+            system = "\n".join(filter(None, [CHAT_SYSTEM_PROMPT, now_line(now), facts() if facts else "",
+                                             documents_note(history)]))
+            # the app's own "Saved ..." lines are not shown to the model: it copied them
+            for conversation in (without_app_lines(history), history[-1:]):
+                claimed = False
+                # closing() ends the HTTP stream as soon as this stops (Ctrl+C), so Ollama stops too
+                with closing(stream_text(model, [SystemMessage(system), *conversation])) as chunks:
+                    for chunk in chunks:
+                        live.feed(str(chunk.content))  # complete sentences are shown/spoken at once
+                        cut_off = cut_off or was_cut_off(chunk)
+                if cut_off:
+                    log.info("Chat reply reached the length cap; it ends at its last full sentence")
+                live.finish(cut_off)
+                if live.text or not claimed:
+                    break  # else: nothing but a made-up file; ask once more, without the conversation
+            if claimed:
+                live.add(NO_FILE_NOTE if live.text else NO_FILE_REPLY)
+            if writing and mostly_telugu(live.text):
+                live.add(f"---\n\n{CHECK_TELUGU}")
             if promised or (facts is not None and only_facts(_last_text(history))):
                 live.add(NOT_SAVED_NOTE)
+            reply = AIMessage(live.text)
+        except WentInCircles:
+            log.warning("The model repeated itself; the reply ends before that")
+            live.add(stopped_note(_last_text(history)))
             reply = AIMessage(live.text)
         except Exception as exc:
             log.error("Chat model failed: %s", exc)

@@ -24,7 +24,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
-from app.memory.conversations import (SearchResult, is_memory_reply, load_conversations, memory_reply,
+from app.memory.conversations import (Conversation, SearchResult, is_memory_reply, load_conversations, memory_reply,
                                       search_conversations)
 from app.memory.memory_requests import (ABOUT_THE_USER, Fact, MemoryRequest, as_a_name, clean_label,
                                         is_secret, only_facts, parse_facts, parse_memory_request,
@@ -278,7 +278,10 @@ class MemoryAgent:
         about = f' about "{req.text}"' if req.text else ""
         when = f" from {req.when}" if req.when else ""
         if not result.found:
-            here = search_conversations([c for c in chats if c.id == thread], req.text)
+            # this chat without the question itself, which names the topic too (the saved copy may
+            # or may not have it already: it is written while this runs)
+            now = datetime.now().astimezone()
+            here = search_conversations([Conversation(thread, list(messages[:-1]), now, now)], req.text)
             if req.text and here.found:
                 return f"We talked{about} only in this conversation."
             return f"I found no earlier chat{about}{when}."

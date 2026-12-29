@@ -55,6 +55,7 @@ what, where each message travels, what is stored where, and what happens when so
   - [A29. Writing in the chat and confident replies](#a29-writing-in-the-chat)
   - [A30. Hindi and Telugu in documents](#a30-hindi-and-telugu-in-documents)
   - [A31. Memory: saved facts, old chats, deleting a chat](#a31-memory)
+  - [A32. Checks on what the model writes](#a32-checks-on-what-the-model-writes)
 - **Part B: What is planned (🔮 Stages 6–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
   - [B2. File agent flow with approval (built in Stage 4, removed 16 Dec 2026)](#b2-file-agent-flow-with-approval)
@@ -659,6 +660,8 @@ Agentic_AI/
 │   │   ├── state.py           AssistantState, Intent, INTENTS
 │   │   ├── routing.py         ROUTER_PROMPT, RouteDecision, route_after_supervisor(), upgrade_route(),
 │   │   │                      is_file_management(), file_management_reply(), asks_to_search(), code_route()
+│   │   ├── app_lines.py       the app's own "Saved ..." lines: hidden from the model, never written by it
+│   │   ├── loops.py           stops a model that repeats itself
 │   │   ├── search_need.py     needs_no_web(), skip_needless_research(): sums and conversions need no web
 │   │   ├── nodes.py           make_llm_router(), build_nodes(): supervisor, chat, stubs
 │   │   ├── live_reply.py      LiveReply (sentence by sentence), ReplyStream (pieces + progress notes)
@@ -677,7 +680,7 @@ Agentic_AI/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         real router on 31 prompts + 22 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     912 unit tests, fake models, no Ollama needed
+├── tests/                     1018 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -732,6 +735,8 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_conversations.py` | Titles, dates and order; search by topic (also misspelt), by day; memory replies aren't found; **a deleted conversation's text is gone from the database files** while the app is still running |
 | `test_web.py` | The web page's security (token, host, origin, strict policy, no `innerHTML`), streamed turns, approvals, stop, deleting; only listed page files and only the assistant's own documents are served; a document with HTML in it is shown as text |
 | `test_web_format.py` | How the page reads a reply (runs in Node, skipped without it): letters and their blanks, sources, saved documents, approval previews, day groups; made from the app's real texts; every activity event has a plain sentence |
+| `test_app_lines.py`, `test_letters.py`, `test_loops.py` | The app's "Saved ..." lines never reach a writing model and never come from one; letters saved as files look like letters and keep their lines; a text that repeats itself is stopped and not saved |
+| `test_weekdays.py` | "Friday, 30 December 2026" becomes the coming Friday when you said Friday; a right date is never changed |
 | `test_config.py` | Defaults point only to localhost; environment variables override settings; settings from before Dec 2026 (`ASSISTANT_OPEN_APPS`, ...) are ignored |
 | `test_permissions.py` | `..` traversal, absolute paths outside roots, `/etc`, `~/.ssh`, hidden folders inside roots and **symlink escapes** are all blocked; home folder or `/` can't be a root; root names like "Downloads" map correctly |
 | `test_document_tools.py` | Markdown parsing; every format is written and read back; model text can't inject PDF markup; **never overwrites** (second file gets " (1)"); `../../.ssh/...` names stay in `generated_documents/texts/`; each type goes to its folder; old flat documents still count as the assistant's; Markdown sources of old and new documents don't collide; `find_document` (exact, one clear spelling match, "which one?"); spreadsheet `=` cells stay text, numbers become numbers, leading zeros stay; PDF page and character caps; paths outside the allowed folders, missing, unsupported and corrupt files are refused with clear messages; reads and writes are audited |
@@ -1418,6 +1423,37 @@ English; the files aren't encrypted.
 
 - Code: `app/agents/memory_agent.py`, `app/memory/`. Design:
   `docs/superpowers/specs/2026-12-29-memory-design.md`.
+
+## A32. Checks on what the model writes
+
+**Added 29 December 2026.** Seen on the laptop: right after a real "Saved letter_to_rahul.pdf" the small
+model answered the next request with a made-up "Saved ..." line, without any file. A Word file even
+contained such a line instead of the letter. Small models copy patterns they see. So the app hides its
+own lines from the model and checks what comes back.
+
+```mermaid
+flowchart LR
+    H["conversation"] --> C["without the app's own<br/>Saved ... lines"]
+    C --> M["model writes"]
+    M --> L{"repeats itself?"}
+    L -->|yes| S["stopped, said so,<br/>nothing saved"]
+    L -->|no| F{"says a file<br/>was made?"}
+    F -->|yes| D["sentence removed;<br/>nothing left: asked again"]
+    F -->|no| T["letter tidied:<br/>no form, no remarks"]
+    D --> T
+    T --> O["shown, or saved as a file<br/>by code"]
+```
+
+| Check | Code | What it prevents |
+|---|---|---|
+| The model doesn't see "Saved ..." lines | `app/graph/app_lines.py` | copying them |
+| A claim of a file in a chat answer is removed | `claims_a_file()` | "Saved ..." without a file |
+| A document that is only such a line isn't saved | `without_fake_lines()` | a file with the wrong content |
+| A letter is tidied | `app/tools/letters.py` | tables, titles above the greeting, "I'm unable to generate a PDF" |
+| A text that goes round in circles is stopped | `app/graph/loops.py` | long nonsense, mostly in Telugu |
+| A date must fit its weekday | `app/tools/weekdays.py` | "leave on Friday, 30 December" when Friday is 1 January |
+| A Telugu text comes with "please check it" | `CHECK_TELUGU` | trusting nonsense: the default model is weak in Telugu |
+| The page asks if the file exists | `render.js`, `/api/documents` | an Open button for a missing file |
 
 # Part B: What was planned (Stages 6–9 now built; 🔮 Stage 10 ahead)
 

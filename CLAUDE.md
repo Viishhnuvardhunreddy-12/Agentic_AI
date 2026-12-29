@@ -814,15 +814,67 @@ the whole rest as the name, and "mera naam X yaad rakho" saved the message befor
   intended ones; the laptop conversation replayed in the real page with a fake model that makes the
   promise and ignores the saved names.
 
+## Made-up "Saved ..." lines, letters as files, loops (29 Dec 2026, 1018 tests)
+
+Laptop run (web page): (1) "write a letter to my friend in telugu ..." right after a real "Saved
+letter_to_rahul.pdf (PDF, 60.6 KB)." got the reply "Saved .../letter_to_friend_dinner.pdf (PDF, 58.2
+KB)." in 1.7 s: made up by the chat model; the page drew a file card, Open said the file isn't there.
+(2) The Hindi letter as a Word file contained only a made-up "Saved .../word/letter_to_rahul.docx" line.
+(3) The Telugu letter was a table (Title, To, Date, Body). All reproduced in the cloud session with the
+SAME model (next section). Cause of 1 and 2: the app's own lines were in the history as if the model
+had written them, and a 4B model copies patterns.
+
+- `app/graph/app_lines.py`: `without_app_lines` takes the app's lines (and a request answered only by
+  one) out of what a WRITING model sees; `documents_note` names the documents in the system prompt.
+  The router and the request parser still see them ("change it" needs them). `claims_a_file`: the chat
+  makes no files, so a sentence that says so is dropped before it is shown; nothing left -> asked once
+  more without the conversation; else an honest line. `without_fake_lines` does it for documents: no
+  file is better than a file with a made-up line. Never put a new status line into the history of a
+  writing model.
+- Web page: a file card asks `/api/documents` whether the file is there; if not: "This file isn't in the
+  documents folder.", no buttons.
+- `app/tools/letters.py`: the writer isn't told about the file (`without_file_words`; it wrote "I'm unable to
+  generate a PDF file" into the PDF); `without_notes` drops remarks about itself; `tidy_letter`: a form
+  becomes a letter, no title above the greeting; `keep_lines`: "Yours," / name and address lines stay on
+  their own lines (Markdown's two spaces; `parse_markdown` keeps them in PDF, Word and text);
+  `letter_part`: "put that in a PDF" saves only the letter, not "Sure! Here is ..." and the advice after "---".
+  format.js does the same on the page.
+- `app/graph/loops.py`: `stream_text` stops a model that goes round in circles (the same 1-6 words six times,
+  or mostly repeated sentences); the chat says so, a document isn't saved. A Telugu text that is
+  finished gets "Please check the Telugu before you use it ..." (`CHECK_TELUGU`; not in the file).
+- The app's notes below an answer ("I haven't made a file ...", "I stopped here ...", ...) are taken off
+  again (`without_app_notes`) before the answer is saved, added to a document or shown to the model:
+  "put that in a PDF" had saved one. Add a new note to `_NOTES`.
+- `app/tools/weekdays.py` (`WeekdayFixer`): on Tuesday 29 December the real model wrote "leave on Friday, 30
+  December 2026"; with the coming dates in its prompt still "Friday, 31 December". So code checks each
+  weekday + date in chat answers and new documents: the weekday the USER named wins (the coming one,
+  "next week" counts); a date the user gave wins over the weekday; a date more than 31 days off is left.
+- **Telugu is beyond qwen3:4b-instruct-2507**: directly or as a translation it loops or writes nonsense.
+  Hindi is usable, English good. Compared in the cloud (CPU, same request, temperature 0.2): `gemma3:4b`
+  and `gemma4:e2b` (Apache-2.0) both wrote a natural Telugu letter in 106-128 tokens; qwen hit its cap of
+  500-600. Offered to the user as a second model for Telugu (not built; one model at a time, so a switch
+  costs a reload; run the benchmark and check the 4 GB VRAM first).
+- Found by the way: "did we ever discuss X?" could find the question itself (the checkpoint is written
+  while the node runs); the current chat is now searched from the state, without the question.
+
+## Testing with the real model in a cloud session
+
+Fake models missed all of the above. The laptop's exact model is on Docker Hub (allowed there):
+`ai/qwen3:4b-instruct-2507-q4_K_M`, one 2.5 GB GGUF layer; Ollama is in the image `ollama/ollama` (keep
+`/usr/bin/ollama` and `/usr/lib/ollama` without the cuda folders). `ollama create
+qwen3:4b-instruct-2507-q4_K_M -f Modelfile` with `FROM <the gguf>`, then run `build_assistant()` against it:
+6-12 tokens/s on 4 CPU cores, about a minute per letter. Do this before saying that a change in a
+prompt or in what the model sees works. (registry.ollama.ai and huggingface.co are blocked there.)
+
 ## Directory layout (grows stage by stage)
 
 ```
 app/
   config.py            settings via pydantic-settings (.env)
   main.py              entry point (CLI first, API later)
-  graph/               state.py, nodes.py, routing.py, search_need.py, workflow.py
+  graph/               state.py, nodes.py, routing.py, search_need.py, app_lines.py, loops.py, workflow.py
   agents/              supervisor and specialist subgraphs
-  tools/               document, pdf_fonts, sheet_edits, web, clock, fuzzy (pure Python, validated)
+  tools/               document, letters, pdf_fonts, sheet_edits, web, clock, fuzzy (pure Python, validated)
   security/            permissions.py, approvals.py, audit.py
   memory/              checkpointer.py, memory_requests.py, memory_store.py, promises.py,
                        conversations.py
@@ -856,11 +908,12 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | 9 | Docker Compose: app and SearXNG; Ollama stays on the host | built (image built and run in the cloud session); laptop check next |
 | + | Additions: time+weather, progress notes, Excel edits, open tool, spelling tolerance | built (Dec 2026, 403 tests); laptop run 16 Dec found 6 faults, fixed (open tool later removed) |
 | + | Documents-only: no file/folder management, type folders, fixed reply, sort command | built 16 Dec 2026 (383 tests); laptop 17 Dec: router eval 28/31 + code 16/16; `app.sort_documents` next |
-| + | Web search only when needed: router prompt + code (search requests, conversions, sums) | built 17 Dec 2026 (463 tests); laptop 17 Dec: code checks 16/16; the Tirumala conversation next |
+| + | Web search only when needed: router prompt + code (search requests, conversions, sums) | built 17 Dec 2026 (463 tests); laptop 17 Dec: code checks 16/16; Tirumala follow-up right with the real model in the cloud (23.33 C, no search) |
 | + | Writing in the chat: confident chat prompt, emails in chat not files, last-turn answers, "clear" | built 17 Dec 2026 (520 tests); laptop 17 Dec: an email written in the chat, router eval 28/31 |
-| + | Hindi and Telugu in PDFs (Noto fonts, HarfBuzz shaping) and Word files | built 17 Dec 2026 (548 tests with the chat-writing work); laptop 17 Dec: 548 passed, Hindi PDF readable; Telugu PDF and Hindi Word file next |
+| + | Hindi and Telugu in PDFs (Noto fonts, HarfBuzz shaping) and Word files | built 17 Dec 2026 (548 tests with the chat-writing work); laptop: Hindi PDF (17 Dec) and Telugu PDF (29 Dec) readable: letters drawn right; Hindi Word file: recheck |
 | + | Memory: saved facts, search in old chats, delete a chat (SQLite) | built 29 Dec 2026 (775 tests); laptop 29 Dec: "keep my name as ..." was missed, fixed (912 tests); recheck: name saved and used |
 | + | Web page redesign: letters with blanks, documents view, steps, light and dark | built 29 Dec 2026 (811 tests); laptop 29 Dec: the page and the email letter work with the real model |
+| + | No made-up "Saved ..." lines, letters as files, loop guard | built 29 Dec 2026 (1018 tests), checked with the real model in the cloud; laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

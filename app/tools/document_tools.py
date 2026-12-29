@@ -120,13 +120,14 @@ def parse_markdown(md: str) -> list[Block]:
 
     def flush() -> None:
         if para:
-            blocks.append(Block("para", " ".join(s.strip() for s in para)))
+            # two spaces at the end of a line: a line break that is meant (the name under "Yours,")
+            text = "".join(s.strip() + ("\n" if s.endswith("  ") else " ") for s in para)
+            blocks.append(Block("para", text.strip()))
             para.clear()
 
     i = 0
     while i < len(lines):
-        line = lines[i].rstrip()
-        s = line.strip()
+        s = lines[i].strip()
         if not s or s.startswith("```") or re.fullmatch(r"[-*_]{3,}", s):
             flush()
         elif m := re.match(r"^(#{1,6})\s+(.*)$", s):
@@ -152,7 +153,7 @@ def parse_markdown(md: str) -> list[Block]:
             # "1. a. 2. b. 3. c." on ONE line (chat answers do this) becomes three items
             blocks.extend(Block("number", item) for item in _split_inline_numbers(s))
         else:
-            para.append(s)
+            para.append(lines[i])
         i += 1
     flush()
     return blocks
@@ -349,8 +350,9 @@ class DocumentTools:
         raise DocumentError("Couldn't find a free file name.")
 
     def write_markdown_doc(self, fmt: str, markdown: str, *, title: str = "", filename: str = "",
-                           thread_id: str = "") -> Path:
-        """Render model-written Markdown to md, txt, docx or pdf as a NEW file."""
+                           thread_id: str = "", add_title: bool = True) -> Path:
+        """Render model-written Markdown to md, txt, docx or pdf as a NEW file. `add_title`: put the
+        title above a text that has no heading (not above the greeting of a letter)."""
         if fmt == "xlsx":
             rows = first_table(markdown)
             if not rows:
@@ -360,7 +362,7 @@ class DocumentTools:
         if not markdown:
             raise DocumentError("There was no content to write.")
         blocks = parse_markdown(markdown)
-        if title and not (blocks and blocks[0].kind == "heading"):
+        if title and add_title and not (blocks and blocks[0].kind == "heading"):
             blocks.insert(0, Block("heading", title, 1))
             markdown = f"# {title}\n\n{markdown}"
         path = self._reserve(self._new_path(filename, title or _first_heading(blocks), fmt))
@@ -803,7 +805,7 @@ def _pdf_inline(text: str, *, bold_style: bool = False) -> str:
     for t, bold in _bold_spans(text):
         e = fonts.markup(t, bold=bold or bold_style)
         out.append(f"<b>{e}</b>" if bold else e)
-    return "".join(out)
+    return "".join(out).replace("\n", "<br/>")  # a line break that is meant (parse_markdown)
 
 
 def render_pdf(blocks: list[Block], path: Path, *, title: str = "") -> None:

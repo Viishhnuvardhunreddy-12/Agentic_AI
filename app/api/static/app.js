@@ -61,7 +61,16 @@ function addUserMessage(text) {
   return append(h("article", { class: "msg user" }, h("span", { class: "visually-hidden" }, "You: "), h("p", {}, text)));
 }
 
-const context = (live = false) => ({ live, onOpenChat: openFound, onChange: askForChange });
+const context = (live = false) => ({ live, onOpenChat: openFound, onChange: askForChange, exists: documentExists });
+
+let library;  // the documents list, shared by all cards drawn at the same moment
+async function documentExists(path) {
+  const listed = async (list) => (await list).some((d) => d.path === path);
+  if (library && await listed(library)) return true;
+  const fresh = (library = getJson("/api/documents"));  // it may have been made just now
+  setTimeout(() => { if (library === fresh) library = undefined; }, 2000);
+  return listed(fresh);
+}
 
 function addReply(text, { live = false } = {}) {
   const body = h("div", { class: "text" });

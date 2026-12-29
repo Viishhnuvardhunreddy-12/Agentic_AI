@@ -42,6 +42,8 @@ const LIST = { ul: /^\s*[-*•]\s+(\S.*)$/, ol: /^\s*(\d{1,3})[.)]\s+(\S.*)$/ };
 const cells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
 const isRule = (line) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line ?? "") && line.includes("|");
 
+const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;  // a line across the page: it only separates
+
 function foundChat(lines) {
   // a search result: 1. "title" (15 December 2026) / My answer: ... / /open chat-1a2b3c4d
   const open = /^\/open ([A-Za-z0-9_-]{1,64})$/.exec(lines.at(-1));
@@ -57,7 +59,7 @@ function parseBlocks(text) {
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    if (!line.trim()) { i += 1; continue; }
+    if (!line.trim() || RULE.test(line)) { i += 1; continue; }
     if (/^\s*```/.test(line)) {
       const code = [];
       for (i += 1; i < lines.length && !/^\s*```/.test(lines[i]); i += 1) code.push(lines[i]);
@@ -102,20 +104,23 @@ const BLANK = /\[(?!\d+\])([^\[\]\n]{2,60})\](?!\()/g;
 function parseLetter(text) {
   const subject = SUBJECT.exec(text);
   const greeting = GREETING.exec(text);
-  const blanks = [...new Set([...text.matchAll(BLANK)].map((m) => m[1]))];
-  if (!subject && !(greeting && blanks.length)) return null;
+  const blanksIn = (part) => [...new Set([...part.matchAll(BLANK)].map((m) => m[1]))];
+  if (!subject && !(greeting && blanksIn(text).length)) return null;
   const start = Math.min(subject?.index ?? Infinity, greeting?.index ?? Infinity);
-  const letter = text.slice(start).trim();
+  // "--- letter --- You can replace [Name] with ...": the advice is not part of the letter
+  const [letter, ...after] = text.slice(start).split(/\n\s*(?:-{3,}|\*{3,})\s*(?:\n|$)/).map((part) => part.trim());
   const first = subject?.index === start;  // "To, ... Subject: ..." keeps its own order
   const body = first ? letter.slice(subject[0].length) : letter;
   if (!body.trim()) return null;
   return [...parseBlocks(text.slice(0, start)),
-    { type: "letter", subject: first ? subject[1] : "", body: parseBlocks(body), blanks, text: letter }];
+    { type: "letter", subject: first ? subject[1] : "", body: parseBlocks(body), blanks: blanksIn(letter), text: letter },
+    ...parseBlocks(after.join("\n\n"))];
 }
 
-/** The letter for copying: blanks the user filled in are replaced, the others stay as [they were]. */
+/** The letter for copying, without Markdown stars: blanks the user filled in are replaced, the
+ *  others stay as [they were]. */
 export function fillBlanks(text, values) {
-  return text.replace(BLANK, (whole, label) => values[label]?.trim() || whole);
+  return text.replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(BLANK, (whole, label) => values[label]?.trim() || whole);
 }
 
 // ---------------------------------------------------------------- the assistant's fixed texts

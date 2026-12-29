@@ -116,12 +116,20 @@ export function openDocument(kind, path, name) {
 
 function savedDocument({ verb, name, kind, size, shown, path }, ctx) {
   const folder = shown.split("/").at(-2);
-  return h("div", { class: "doc-card", role: "group", "aria-label": `${verb} ${name}` }, documentIcon(kind),
-    h("div", { class: "doc-words" }, h("strong", {}, name),
-      h("small", { title: shown }, `${verb} in ${folder}, ${KIND_WORDS[kind] ?? kind}, ${size}`)),
-    h("div", { class: "row" }, openDocument(kind, path, name),
-      ctx.onChange && h("button", { type: "button", class: "quiet", "aria-label": `Change it: ${name}`, onclick: () => ctx.onChange(name) },
-        icon("pen"), "Change it")));
+  const words = h("small", { title: shown }, `${verb} in ${folder}, ${KIND_WORDS[kind] ?? kind}, ${size}`);
+  const actions = h("div", { class: "row" }, openDocument(kind, path, name),
+    ctx.onChange && h("button", { type: "button", class: "quiet", "aria-label": `Change it: ${name}`, onclick: () => ctx.onChange(name) },
+      icon("pen"), "Change it"));
+  const card = h("div", { class: "doc-card", role: "group", "aria-label": `${verb} ${name}` }, documentIcon(kind),
+    h("div", { class: "doc-words" }, h("strong", {}, name), words), actions);
+  // the text alone is no proof: a file can be gone, and a model once made up a "Saved ..." line
+  ctx.exists?.(path).then((there) => {
+    if (there) return;
+    card.classList.add("missing");
+    words.textContent = "This file isn't in the documents folder.";
+    actions.remove();
+  }, () => {});
+  return card;
 }
 
 function foundChat({ title, date, answer, id }, ctx) {

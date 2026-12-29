@@ -105,7 +105,7 @@ Type these at the `you>` prompt.
 | `Write a one-page trip plan as a Word document` | Creates a new DOCX in `generated_documents/docs/`. |
 | `Make an Excel sheet with 50 rows of dummy names and cities` | Creates an XLSX in `generated_documents/spreadsheets/` (made-up data only when you ask for dummy data). |
 | `Put that into a PDF` | Saves the assistant's previous answer as a new PDF in `generated_documents/pdfs/`. |
-| `Write a letter in Hindi to Rahul as a PDF` | A Hindi PDF in `generated_documents/pdfs/`, letters joined correctly (Noto fonts). Telugu and Word files work too. |
+| `Write a letter in Hindi to Rahul as a PDF` | A Hindi PDF in `generated_documents/pdfs/`, letters joined correctly (Noto fonts). Word files work too. Hindi is usable but worth checking before you send it; the default model can't write longer Telugu texts reliably (it stops and says so instead of saving nonsense). |
 | `Move report.pdf to Downloads` / `Open my Downloads folder` / `Organize Downloads` | One short fixed reply: "I don't manage files or folders...", with where the documents are. Nothing is touched. |
 | `Convert 74 Fahrenheit to Celsius` / `Give me the above temperature in Celsius` / `What is 15% of 240?` | Answered by the local model without a web search (since 17 Dec 2026; code decides, so it starts at once). Sums, unit conversions and questions about an earlier answer never search; "the above temperature" uses the number from the earlier answer. Say "search" or "look up" if you want the web. Money conversions still search, because exchange rates change. |
 | `What is the time right now?` / `What's the date today?` | Answered instantly from the laptop clock (also in Hindi and Telugu). |
@@ -219,6 +219,7 @@ Unit tests use fake models: no Ollama or internet needed. Evaluations use the re
 | `pytest tests/test_web.py tests/test_web_format.py` | Checks the web page: security, documents, and how replies are shown. An `s` (skipped) in the second file means Node isn't installed; the app doesn't need it. |
 | `pytest tests/test_pdf_indic.py` | Checks Hindi and Telugu documents: the right fonts, joined letters, every word reads back. An `s` (skipped) means the Noto fonts are missing. |
 | `pytest tests/test_memory_requests.py tests/test_memory_store.py tests/test_memory_agent.py tests/test_conversations.py` | Checks the memory: what counts as "remember ...", that facts never reach a web search, and that a deleted conversation is really gone from the file. |
+| `pytest tests/test_app_lines.py tests/test_letters.py tests/test_loops.py` | Checks that the model can't make up a "Saved ..." line, that letters saved as files look like letters, and that a text that repeats itself is stopped. |
 | `python -m benchmarks.router_eval` | Checks that the router sends 31 sample messages to the right agent (chat, research, document, multi_step; conversions and simple questions must NOT be searched, an email without a file is chat), and 22 messages that code decides (file requests get the fixed reply, "look up ..." is searched, conversions and "email likho" go to chat, "remember ..." goes to the memory). |
 | `python -m benchmarks.document_agent_eval` | Checks document reading and writing, incl. hidden-instruction files. |
 | `python -m benchmarks.doc_parse_probe` | Shows the raw JSON the model writes for document requests (diagnosis). |

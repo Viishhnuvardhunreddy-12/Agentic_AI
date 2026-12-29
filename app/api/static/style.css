@@ -300,6 +300,9 @@ a.cite:hover { background: var(--solid); color: var(--solid-text); }
 .doc-icon[data-kind="docx"] { --kind: #2563b8; }
 .doc-icon[data-kind="xlsx"], .doc-icon[data-kind="csv"] { --kind: #1a7a4c; }
 
+.doc-card.missing { background: none; border-style: dashed; }
+.doc-card.missing .doc-icon { opacity: 0.45; }
+
 .found { display: grid; gap: 0.375rem; justify-items: start; padding: 0.875rem 1rem; }
 .found-title { display: flex; flex-wrap: wrap; gap: 0 0.75rem; align-items: baseline; }
 .found button { margin-top: 0.25rem; }

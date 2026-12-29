@@ -239,3 +239,39 @@ def test_a_list_in_another_approval_is_not_a_change():
     text = "Forget everything you asked me to remember:\n- Your name: Vishnu\nYour conversations are kept."
     assert [p["type"] for p in js("parseSummary", text)] == ["text", "text", "text"]
     assert js("parseSummary", text)[1]["text"] == "- Your name: Vishnu"
+
+
+# ---------------------------------------------------------------- written by the real qwen3:4b (29 Dec 2026)
+REAL = """Sure! Here's a friendly and polite letter you can send to your friend:
+
+---
+
+**Subject:** Let’s Have Dinner – Family Meet-Up!
+
+Hi [Friend's Name],
+
+I hope you're doing well! How about [suggest a date, e.g., Saturday, 3rd January 2027]?
+
+Warm regards,
+Viishhnu
+
+---
+
+You can replace [Friend's Name] and [suggest a date] with actual details. Let me know if you'd like a different tone!"""
+
+
+def test_the_letter_ends_where_the_advice_begins():
+    intro, letter, advice = js("parseReply", REAL)
+    assert intro["type"] == advice["type"] == "p" and advice["text"].startswith("You can replace")
+    assert letter["subject"] == "Let’s Have Dinner – Family Meet-Up!"
+    assert letter["blanks"] == ["Friend's Name", "suggest a date, e.g., Saturday, 3rd January 2027"]
+    assert letter["text"].startswith("**Subject:**") and letter["text"].endswith("Viishhnu")
+    assert "---" not in json.dumps([intro, letter, advice])
+
+
+def test_copying_leaves_the_stars_out():
+    assert js("fillBlanks", "**Subject:** Dinner\n\nHi [Name],", {"Name": "Ravi"}) == "Subject: Dinner\n\nHi Ravi,"
+
+
+def test_a_rule_between_paragraphs_is_not_text():
+    assert js("parseReply", "One.\n\n---\n\nTwo.") == [{"type": "p", "text": "One."}, {"type": "p", "text": "Two."}]

@@ -288,3 +288,49 @@ def test_hindi_pdf_reply_says_when_its_font_is_missing(home, monkeypatch):
         pdf_fonts.get_fonts.cache_clear()
     assert reply.startswith("Saved ") and (out / "pdfs" / "letter.pdf").exists()
     assert "sudo apt install fonts-noto-core" in reply
+
+
+# ---------------------------------------------------------------- letters as files (laptop, 29 Dec 2026)
+TABLE_LETTER = ("| Title | Short Letter to Rahul |\n|---|---|\n| To | Rahul |\n| Date | 29 December 2026 |\n"
+                "| Body | Dear Rahul, see you on Sunday. |")
+
+
+def test_a_letter_is_a_letter_not_a_table_with_a_title(home):
+    text = Recorder(TABLE_LETTER)
+    graph, out = make(home, Recorder(DocRequest(action="write", format="md", source="new", path="",
+                                                title="Short Letter to Rahul", filename="letter")), text=text)
+    ask(graph, "write a short letter to Rahul as a markdown file")
+    saved = (out / "mds" / "letter.md").read_text()
+    assert saved.strip() == "29 December 2026\n\nDear Rahul, see you on Sunday."
+    request = text.seen[0][-1].content
+    assert "markdown" not in request.lower() and "Title" not in request  # it only writes the text
+
+
+def test_a_letter_pdf_has_no_heading(home):
+    from pypdf import PdfReader
+
+    graph, out = make(home, Recorder(DocRequest(action="write", format="pdf", source="new", path="",
+                                                title="Letter to Rahul", filename="letter")),
+                      text=Recorder("Dear Rahul,\n\nSee you on Sunday.\n\nYours,\nVishnu"))
+    ask(graph, "write a letter to Rahul as a PDF")
+    pdf = PdfReader(out / "pdfs" / "letter.pdf")
+    text = pdf.pages[0].extract_text()
+    assert "Letter to Rahul" not in text and "Yours,\nVishnu" in text and pdf.metadata.title == "Letter to Rahul"
+
+
+def test_a_report_keeps_its_title(home):
+    text = Recorder("Solar panels make power.")
+    graph, out = make(home, Recorder(DocRequest(action="write", format="md", source="new", path="",
+                                                title="Solar panels", filename="solar")), text=text)
+    ask(graph, "write a short report on solar panels")
+    assert (out / "mds" / "solar.md").read_text().startswith("# Solar panels")
+    assert "Title: Solar panels" in text.seen[0][-1].content
+
+
+def test_put_that_letter_in_a_pdf_saves_only_the_letter(home):
+    graph, out = make(home, Recorder(DocRequest(action="write", format="md", source="previous_reply", path="",
+                                                title="Dinner", filename="dinner")))
+    graph.update_state(CFG, {"messages": [HumanMessage("write a letter to Ravi"), AIMessage(
+        "Sure! Here it is:\n\n---\n\nDear Ravi,\n\nCome on Sunday.\n\nYours,\nVishnu\n\n---\n\nYou can change the day.")]})
+    ask(graph, "put that in a markdown file")
+    assert (out / "mds" / "dinner.md").read_text().strip() == "Dear Ravi,\n\nCome on Sunday.\n\nYours,  \nVishnu"

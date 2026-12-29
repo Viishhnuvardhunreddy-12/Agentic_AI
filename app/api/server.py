@@ -9,7 +9,8 @@ Security (the page can change the assistant's documents, so it is treated like t
 - the Host header must be 127.0.0.1/localhost (blocks DNS-rebinding pages) and a POST must
   come from this page's own origin (blocks other websites, together with SameSite);
 - Content-Security-Policy allows only this page's own script and style: no inline script, no
-  outside fonts or scripts (nothing is loaded from the internet). Replies are inserted as text,
+  outside fonts or scripts (nothing is loaded from the internet; "blob:" is a picture the user has
+  just chosen, shown before it is sent). Replies are inserted as text,
   never as HTML, so a web page quoted in an answer can't run code here;
 - approvals are explicit button presses; the graph's own checks and approval rules apply as in
   the terminal (nothing here bypasses them).
@@ -17,6 +18,8 @@ Security (the page can change the assistant's documents, so it is treated like t
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hmac
 import logging
 from collections import deque
@@ -31,9 +34,10 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
 from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
 
-from app.api.turns import Busy, TurnRunner, sse
+from app.api.turns import Busy, TurnRunner, picture_fields, sse
 from app.memory.conversations import delete_conversation, load_conversations
 from app.tools.document_tools import DocumentTools, human_size
+from app.tools.pictures import MAX_BYTES, PictureError, PictureStore
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +46,7 @@ COOKIE = "assistant_token"
 MAX_MESSAGE_CHARS = 4000
 SECURITY_HEADERS = {
     "Content-Security-Policy": ("default-src 'none'; script-src 'self'; style-src 'self'; "
-                                "font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; "
+                                "font-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; "
                                 "form-action 'none'; frame-ancestors 'none'"),
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
@@ -62,6 +66,7 @@ LOCKED_PAGE = """<!doctype html><meta charset="utf-8"><title>Local assistant</ti
 
 class Message(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
+    picture: str = Field("", max_length=MAX_BYTES * 4 // 3 + 1000)  # a file in base64; checked by PictureStore
 
 
 class Approval(BaseModel):
@@ -70,7 +75,8 @@ class Approval(BaseModel):
 
 def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpoint_db: Path,
                audit: Any, info: dict[str, Any], log_file: Path,
-               new_thread_id: Callable[[], str], documents: DocumentTools | None = None) -> FastAPI:
+               new_thread_id: Callable[[], str], documents: DocumentTools | None = None,
+               pictures: PictureStore | None = None) -> FastAPI:
     app = FastAPI(title="Local assistant", docs_url=None, redoc_url=None, openapi_url=None)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     origins = {f"http://{h}" for h in hosts}
@@ -119,8 +125,14 @@ def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpo
     def messages_of(thread_id: str) -> list[dict[str, str]]:
         snapshot = graph.get_state({"configurable": {"thread_id": thread_id}})
         msgs = snapshot.values.get("messages", []) if snapshot else []
-        return [{"role": "user" if isinstance(m, HumanMessage) else "assistant", "text": str(m.content)}
-                for m in msgs if isinstance(m, (HumanMessage, AIMessage))]
+        out = []
+        for m in msgs:
+            if isinstance(m, HumanMessage):  # the text of a picture is shown with the answer
+                shown = {k: v for k, v in picture_fields(m).items() if k == "picture"}
+                out.append({"role": "user", "text": str(m.content), **shown})
+            elif isinstance(m, AIMessage):
+                out.append({"role": "assistant", "text": str(m.content), **picture_fields(m)})
+        return out
 
     def pending_of(thread_id: str) -> str | None:
         snapshot = graph.get_state({"configurable": {"thread_id": thread_id}})
@@ -157,7 +169,7 @@ def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpo
         check_id(thread_id)
         try:
             with runner.idle():
-                deleted = delete_conversation(graph.checkpointer, thread_id)
+                deleted = delete_conversation(graph.checkpointer, thread_id, pictures)
         except Busy as exc:
             raise HTTPException(409, str(exc)) from exc
         if not deleted:
@@ -178,7 +190,21 @@ def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpo
         check_id(thread_id)
         if pending_of(thread_id) is not None:
             raise HTTPException(409, "A plan is waiting for your approval first.")
-        return stream(lambda: runner.send(thread_id, body.text.strip()))
+        if not body.picture:
+            return stream(lambda: runner.send(thread_id, body.text.strip()))
+        if pictures is None:
+            raise HTTPException(400, "Pictures are not available.")
+        try:
+            name = pictures.add(base64.b64decode(body.picture, validate=True))
+        except binascii.Error as exc:
+            raise HTTPException(400, "That picture didn't arrive complete. Please attach it again.") from exc
+        except PictureError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        try:
+            return stream(lambda: runner.send(thread_id, body.text.strip(), name))
+        except HTTPException:  # busy: the page keeps the picture and can send it again
+            pictures.remove([name])
+            raise
 
     @app.post("/api/threads/{thread_id}/approval")
     def approve(thread_id: str, body: Approval):
@@ -223,6 +249,13 @@ def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpo
         policy = {"Content-Security-Policy": "frame-ancestors 'none'"} if shown == "application/pdf" else None
         return FileResponse(path, media_type=shown, filename=path.name, headers=policy,
                             content_disposition_type="inline" if shown else "attachment")
+
+    @app.get("/api/pictures/{name}")
+    def show_picture(name: str):
+        path = pictures.path(name) if pictures is not None else None
+        if path is None:
+            raise HTTPException(404)
+        return FileResponse(path, media_type="image/png" if path.suffix == ".png" else "image/jpeg")
 
     # ------------------------------------------------------------------ activity
     @app.get("/api/audit")

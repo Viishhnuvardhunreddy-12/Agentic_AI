@@ -6,6 +6,8 @@
                         │            └─ chat (not a document task, no file asked for)
                         ├─ research  (search, read pages, answer with sources) ┤
                         ├─ multi_step  (research, then document; may update) ──┤
+                        ├─ picture (code) ─┬─ (look, read, answer) ────────────┤
+                        │                  └─ document or chat (make a file or a letter from its text)
                         ├─ memory (code: "remember ...", "forget ...", old chats) ──┤
                         ├─ clock (code) ─┬─ (time/date) ───────────────────────┤
                         │                └─ research ("...and the weather") ───┤
@@ -42,6 +44,7 @@ if TYPE_CHECKING:
     from app.agents.document_agent import DocumentAgent
     from app.agents.memory_agent import MemoryAgent
     from app.agents.multi_step_agent import MultiStepAgent
+    from app.agents.picture_agent import PictureAgent
     from app.agents.research_agent import ResearchAgent
     from app.graph.live_reply import ReplyStream
     from app.graph.telugu import SecondModel
@@ -57,6 +60,7 @@ def build_graph(
     multi_step_agent: "MultiStepAgent | None" = None,
     clock_agent: "ClockAgent | None" = None,
     memory_agent: "MemoryAgent | None" = None,
+    picture_agent: "PictureAgent | None" = None,
     max_history_messages: int = 20,
     router_context_messages: int = 4,
     reply_stream: "ReplyStream | None" = None,
@@ -82,13 +86,17 @@ def build_graph(
     def supervisor(state: AssistantState) -> dict:
         text, earlier = _last_user_text(state), _has_earlier_answer(state)
         after_doc = previous_turn_saved_a_document(state.get("messages", []))
-        # code decides first where it can: "remember ..." and time/date questions never reach
-        # the router model
-        decided = memory_agent.route(state) if memory_agent is not None else None
+        # code decides first where it can: a picture, "remember ..." and time/date questions never
+        # reach the router model
+        decided = picture_agent.route(state) if picture_agent is not None else None
+        if decided is None and memory_agent is not None:
+            decided = memory_agent.route(state)
         if decided is None and clock_agent is not None:
             decided = clock_agent.route(state)
         if decided is None:  # file management, "search ...", conversions and sums
             decided = code_route(text, earlier, after_doc)
+        if decided is None and picture_agent is not None:  # "and how much was the milk?"
+            decided = picture_agent.follow_up(state)
         if decided is None:
             decided = model_router(state)
             if multi_step_agent is not None:
@@ -127,6 +135,12 @@ def build_graph(
         graph.add_edge("memory", END)
         destinations["memory"] = "memory"
 
+    if picture_agent is not None:
+        add_node("picture", picture_agent.node)
+        # "make an Excel sheet from this bill": the document agent gets the text of the picture
+        graph.add_conditional_edges("picture", picture_agent.after, {"document": "document", "chat": "chat", "end": END})
+        destinations["picture"] = "picture"
+
     def unsupported(state: AssistantState) -> dict:
         """File and folder management: a fixed reply from code (no model, nothing touched)."""
         return {"messages": [AIMessage(file_management_reply(documents))]}
@@ -152,7 +166,7 @@ def build_graph(
 
     graph.add_edge(START, "supervisor")
     def route(state: AssistantState) -> str:
-        if state.get("intent") in ("memory", "clock", "unsupported") and state["intent"] in destinations:
+        if state.get("intent") in ("memory", "clock", "picture", "unsupported") and state["intent"] in destinations:
             return state["intent"]
         return route_after_supervisor(state)
 

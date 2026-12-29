@@ -17,9 +17,11 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/opt/venv/bin:$PATH
 
 # Fonts for PDFs, the same as on the laptop: DejaVu (English, accents) and Noto (Noto Sans
-# Devanagari for Hindi, Noto Sans Telugu; fonts-noto-core, about 42 MB)
+# Devanagari for Hindi, Noto Sans Telugu; fonts-noto-core, about 42 MB). Tesseract reads the text in
+# pictures (English, Hindi, Telugu)
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-venv fonts-dejavu-core fonts-noto-core ca-certificates \
+    tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin tesseract-ocr-tel \
  && rm -rf /var/lib/apt/lists/* \
  && python3 -m venv /opt/venv
 

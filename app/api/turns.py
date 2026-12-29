@@ -6,7 +6,8 @@ in a worker thread; its events go to the browser as Server-Sent Events:
     {"type": "route", "intent": ..., "reason": ...}    which agent handles it
     {"type": "part", "text": ...}                       a sentence of a live chat answer
     {"type": "progress", "text": ...}                   what a slow step is doing ("Searching ...")
-    {"type": "reply", "text": ...}                      a whole reply (research, documents...)
+    {"type": "reply", "text": ...}                      a whole reply (research, documents...); about a
+                                                        picture also "picture" and "picture_text"
     {"type": "approval", "summary": ...}                a plan waits for Approve / Decline
     {"type": "stopped"} / {"type": "error", "text": ...}
     {"type": "done", "seconds": ..., "steps": ...}
@@ -28,16 +29,23 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AnyMessage, HumanMessage
 from langgraph.types import Command
 
 from app.graph.live_reply import ReplyStream
-from app.main import new_replies, run_graph
+from app.main import new_replies, new_reply_messages, run_graph
 from app.timing import describe_steps, take_steps
+from app.tools.pictures import picture_message, picture_of, text_of
 
 log = logging.getLogger(__name__)
 
 Event = dict[str, Any]
+
+
+def picture_fields(message: AnyMessage) -> dict[str, str]:
+    """What the page shows with an answer about a picture: its name and the text read in it."""
+    return ({"picture": picture_of(message)} if picture_of(message) else {}) | (
+        {"picture_text": text_of(message)} if text_of(message) else {})
 
 
 class AnswerStopped(BaseException):
@@ -74,8 +82,9 @@ class TurnRunner:
         finally:
             self._lock.release()
 
-    def send(self, thread_id: str, text: str) -> Iterator[Event]:
-        return self._start(thread_id, {"messages": [HumanMessage(text)]})
+    def send(self, thread_id: str, text: str, picture: str = "") -> Iterator[Event]:
+        """`picture`: the name of a picture kept in the PictureStore."""
+        return self._start(thread_id, {"messages": [picture_message(text, picture) if picture else HumanMessage(text)]})
 
     def answer_approval(self, thread_id: str, approved: bool) -> Iterator[Event]:
         return self._start(thread_id, Command(resume={"approved": approved}))
@@ -110,14 +119,15 @@ class TurnRunner:
         def send_new(state: dict) -> None:
             nonlocal sent
             streamed = "".join(parts).strip()
-            for reply in new_replies(state)[already + sent:]:
+            for message in new_reply_messages(state)[already + sent:]:
+                reply = str(message.content)
                 sent += 1
                 if streamed and reply == streamed:
                     streamed = ""  # the browser already has it, piece by piece
                     parts.clear()
                     emit({"type": "reply_end"})
                     continue
-                emit({"type": "reply", "text": reply})
+                emit({"type": "reply", "text": reply, **picture_fields(message)})
 
         take_steps()
         started = time.monotonic()

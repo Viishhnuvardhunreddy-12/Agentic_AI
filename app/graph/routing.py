@@ -178,6 +178,21 @@ def asks_for_file(text: str) -> bool:
     return bool(_FILE_WORDS.search(text))
 
 
+# "make an Excel sheet from this bill", "extract this table to Excel": a file made from a picture.
+# "what does this document say" and "how do I make this chart in Excel" are questions about it.
+_FORMAT = r"(?:pdf|docx|word|excel|xlsx|spreadsheet|markdown|text\s+file)"
+_WANTS_A_FILE = re.compile(
+    r"^(?!\s*(?:how|what|why|which|who|when|where|is|are|does|do|did)\b).*?(?:"
+    r"\b(?:make|create|generate|prepare|write|save|put|turn|convert|export|add)\b.*"
+    r"(?:" + _DOCUMENT_WORDS.pattern + r"|\b(?:in|as|into|to)\s+(?:a\s+)?word\b|\ban?\s+(?:new\s+)?(?:document|file)\b)|"
+    r"\b(?:extract|copy|type|get|give\s+me)\b.*\b(?:in|as|into|to)\s+(?:an?\s+)?" + _FORMAT + r"\b)", re.I | re.S)
+
+
+def wants_a_file(text: str) -> bool:
+    """True when the user asks for a new or changed document file, not about one."""
+    return bool(_WANTS_A_FILE.search(text))
+
+
 # Things to write (English, Hindi and Telugu words typed in English letters).
 _WRITING_NOUN = (r"(?:e-?mails?|mail|letters?|application|messages?|msg|reply|replies|response|"
                  r"post|caption|tweet|poem|story|essay|speech|wish(?:es)?|greetings?|invitation|"

@@ -47,7 +47,8 @@ folder with the virtual environment active (section 1).
 | `ollama pull qwen3:4b-instruct-2507-q4_K_M` | Downloads the assistant's default model (only needed once). |
 | `ollama stop qwen3:4b-instruct-2507-q4_K_M` | Unloads the model from memory now (it otherwise stays loaded for 30 minutes after the last question, `ASSISTANT_KEEP_ALIVE`), e.g. to free the GPU for something else. |
 | `curl -s http://127.0.0.1:11434/api/tags` | Asks Ollama directly which models it has; a quick "is it alive?" check. |
-| `ollama pull gemma4:e2b-it-qat` | One-time, optional: downloads the second model, used only for Telugu (4.3 GB). Not `gemma4:e2b`: that is 7.2 GB. |
+| `ollama pull gemma4:e2b-it-qat` | One-time, optional: downloads the second model, used for Telugu and for pictures (4.3 GB). Not `gemma4:e2b`: that is 7.2 GB. |
+| `sudo apt install tesseract-ocr tesseract-ocr-hin tesseract-ocr-tel` | One-time: the small program that reads the text in pictures (English, Hindi, Telugu; about 5 MB). |
 | `ollama rm gemma4:e2b-it-qat` | Removes it again and frees the disk space. |
 | `journalctl -u ollama -n 50 --no-pager` | Shows Ollama's last 50 log lines, useful when a model fails to load. |
 
@@ -109,6 +110,10 @@ Type these at the `you>` prompt.
 | `Put that into a PDF` | Saves the assistant's previous answer as a new PDF in `generated_documents/pdfs/`. |
 | `Write a letter in Hindi to Rahul as a PDF` | A Hindi PDF in `generated_documents/pdfs/`, letters joined correctly (Noto fonts). Word files work too. Hindi is usable but worth checking before you send it. |
 | `Write a letter to my friend in Telugu` / `translate it to Telugu` | Written by the second model, Gemma 4 (it takes a few seconds to load; the page says so). Without that model the default one tries, and the reply says how to install it. |
+| `How much did the milk cost?` with a picture (web page: **Picture** button, paste or drop) | Reads the text in the picture, looks at it and answers. Open "Text I read in the picture" below the answer to compare. More questions about it work without attaching it again. |
+| `What is the total in Downloads/bill.jpg?` | The same for a picture in Downloads or Documents, also in the terminal. |
+| `Make an Excel sheet from this bill` / `Save this as a Word document` (with a picture) | Makes the file from the text in the picture. Please check the numbers. |
+| `Extract the text from this picture` | Shows the text exactly as it was read, without a model. |
 | `Move report.pdf to Downloads` / `Open my Downloads folder` / `Organize Downloads` | One short fixed reply: "I don't manage files or folders...", with where the documents are. Nothing is touched. |
 | `Convert 74 Fahrenheit to Celsius` / `Give me the above temperature in Celsius` / `What is 15% of 240?` | Answered by the local model without a web search (since 17 Dec 2026; code decides, so it starts at once). Sums, unit conversions and questions about an earlier answer never search; "the above temperature" uses the number from the earlier answer. Say "search" or "look up" if you want the web. Money conversions still search, because exchange rates change. |
 | `What is the time right now?` / `What's the date today?` | Answered instantly from the laptop clock (also in Hindi and Telugu). |
@@ -228,6 +233,7 @@ Unit tests use fake models: no Ollama or internet needed. Evaluations use the re
 | `python -m benchmarks.doc_parse_probe` | Shows the raw JSON the model writes for document requests (diagnosis). |
 | `python -m benchmarks.research_eval` | Checks research on fixed pages (with planted attacks) and live questions. |
 | `python -m benchmarks.telugu_check` | Checks the Telugu model: three sample texts to read, its speed, how much of it fits on the graphics card and what switching models costs. |
+| `python -m benchmarks.picture_check` | Checks questions about pictures: what the text reader finds, four answers with their times, how much of the model fits on the graphics card. With your own: `python -m benchmarks.picture_check ~/Downloads/bill.jpg "what is the total?"` |
 | `python -m benchmarks.voice_check` | Checks the microphone, recognition speed and voices. |
 | `python3 benchmarks/model_benchmark.py qwen3:4b-instruct-2507-q4_K_M` | Compares models for tool use and speed; run before switching models. |
 
@@ -275,6 +281,8 @@ Settings live in `~/Agentic_AI/.env` (private, never committed). `.env.example` 
 | "Model isn't downloaded yet" (voice) | `ls data/voice_models/` | `python -m app.voice.download` |
 | "I didn't hear anything" | `python -m benchmarks.voice_check` | Check the peak level; raise the mic volume in Settings, Sound. |
 | An older version of a document | `ls -lt ~/assistant_workspace/.trash/` | Move it back with `mv`. |
+| The reply says the text reader isn't installed, or numbers in a picture can't be checked | `tesseract --list-langs` (should list `eng`, `hin`, `tel`) | `sudo apt install tesseract-ocr tesseract-ocr-hin tesseract-ocr-tel` |
+| Answers about a picture are wrong or parts are left out | Open "Text I read in the picture" below the answer | Take the photo again: straight from above, sharp, good light, the text filling the picture. Handwriting isn't read well. |
 | Hindi or Telugu in a PDF shows as empty boxes (the reply also says so) | `fc-list \| grep -i -E "devanagari\|telugu"` | `sudo apt install fonts-noto-core`, then ask for the PDF again. |
 | Hindi letters in a PDF don't join (broken conjuncts, ि after the letter) | `pip show uharfbuzz` | `pip install -r requirements.txt`, then ask for the PDF again. |
 | "I can't find report.pdf" | `ls ~/assistant_workspace/generated_documents/*/` | Check the name, or give the folder: `Downloads/report.pdf`. |

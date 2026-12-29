@@ -57,6 +57,7 @@ what, where each message travels, what is stored where, and what happens when so
   - [A31. Memory: saved facts, old chats, deleting a chat](#a31-memory)
   - [A32. Checks on what the model writes](#a32-checks-on-what-the-model-writes)
   - [A33. Telugu by a second model](#a33-telugu-by-a-second-model)
+  - [A34. Questions about pictures](#a34-questions-about-pictures)
 - **Part B: What is planned (🔮 Stages 6–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
   - [B2. File agent flow with approval (built in Stage 4, removed 16 Dec 2026)](#b2-file-agent-flow-with-approval)
@@ -270,6 +271,7 @@ stateDiagram-v2
 |---|---|---|---|---|
 | `supervisor` | `workflow.py` (code checks) + `nodes.py → build_nodes()` | `messages` (last 4 Human/AI) | `intent`, `route_reason`, `followup` | only when code didn't decide |
 | `memory` | `agents/memory_agent.py` | last user message (and the one before for "remember that") | `messages` (+1 reply, marked so web research skips it) | no |
+| `picture` | `agents/picture_agent.py` | the message with the picture (or the last picture) | the question with the text that was read, the answer; or hands over to `document` / `chat` | yes, 1 call |
 | `clock` | `agents/clock_agent.py` | last user message | `messages` (+1 answer from the laptop clock) | no |
 | `unsupported` | `workflow.py` | nothing | `messages` (+1 fixed "I don't manage files or folders" reply) | no |
 | `chat` | `nodes.py` | `messages` (last 20) | `messages` (+1 AIMessage) | yes (chat model) |
@@ -611,6 +613,7 @@ can never change a file: replacing a document always waits for your approval.
 | Setting (`.env` name) | Default | Used by | Effect |
 |---|---|---|---|
 | `ASSISTANT_MODEL` | `qwen3:4b-instruct-2507-q4_K_M` | `llm.py` | Which Ollama model to use |
+| `ASSISTANT_PICTURE_MODEL` | `gemma4:e2b-it-qat` | `agents/picture_agent.py` | Looks at pictures; empty = only their text is used |
 | `ASSISTANT_TELUGU_MODEL` | `gemma4:e2b-it-qat` | `graph/telugu.py` | Second model, only when Telugu is wanted; empty = off |
 | `ASSISTANT_OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | `llm.py` | Where Ollama runs |
 | `ASSISTANT_NUM_CTX` | 8192 | `llm.py` | Context window per request |
@@ -645,11 +648,15 @@ Agentic_AI/
 │   │   ├── document_agent.py  DocRequest/TableContent/SheetEdits, prompts, DocumentAgent (+ approval/execute)
 │   │   ├── research_agent.py  ResearchAgent: query, search, fetch, answer, date/number checks, sources
 │   │   ├── multi_step_agent.py research, then document (code picks the steps)
+│   │   ├── picture_agent.py   questions about pictures: read, look, check the numbers
 │   │   └── clock_agent.py     time/date by code; "time and weather" split
 │   ├── tools/
 │   │   ├── document_tools.py  DocumentTools: capped readers, Markdown parser, PDF/DOCX/MD/TXT/XLSX
 │   │   │                      writers, type folders, find_document()
 │   │   ├── pdf_fonts.py       fonts per script (DejaVu, Noto Devanagari/Telugu), HarfBuzz shaping
+│   │   ├── pictures.py        PictureStore: checks and keeps pictures; finds one by name
+│   │   ├── ocr.py             TextReader: the text in a picture (Tesseract)
+│   │   ├── text_table.py      the table in that text, for Excel, Word and PDF
 │   │   ├── sheet_edits.py     spreadsheet edit operations: read numbered rows, check, apply (openpyxl)
 │   │   ├── web_tools.py       SearxClient, SafeFetcher (public sites only, robots.txt, limits)
 │   │   ├── clock.py           time zones, clock questions, "time and weather" splitter
@@ -683,7 +690,7 @@ Agentic_AI/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         real router on 31 prompts + 22 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     1053 unit tests, fake models, no Ollama needed
+├── tests/                     1193 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -740,6 +747,8 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_web_format.py` | How the page reads a reply (runs in Node, skipped without it): letters and their blanks, sources, saved documents, approval previews, day groups; made from the app's real texts; every activity event has a plain sentence |
 | `test_app_lines.py`, `test_letters.py`, `test_loops.py` | The app's "Saved ..." lines never reach a writing model and never come from one; letters saved as files look like letters and keep their lines; a text that repeats itself is stopped and not saved |
 | `test_weekdays.py` | "Friday, 30 December 2026" becomes the coming Friday when you said Friday; a right date is never changed |
+| `test_ocr.py`, `test_pictures.py`, `test_text_table.py` | The text of a picture row by row (tilted and dark ones too, with the real Tesseract when installed); only pixels are kept; other files refused; found by name only in the allowed folders |
+| `test_picture_agent.py`, `test_web_pictures.py` | Numbers that aren't in the text are left out; follow-up questions; files and letters from a picture; what happens without Gemma or Tesseract; sending, showing and deleting pictures on the web page |
 | `test_telugu.py` | When Telugu is wanted and when not; the second model is used only then, only when installed, and the first one steps in when it fails |
 | `test_config.py` | Defaults point only to localhost; environment variables override settings; settings from before Dec 2026 (`ASSISTANT_OPEN_APPS`, ...) are ignored |
 | `test_permissions.py` | `..` traversal, absolute paths outside roots, `/etc`, `~/.ssh`, hidden folders inside roots and **symlink escapes** are all blocked; home folder or `/` can't be a root; root names like "Downloads" map correctly |
@@ -1486,6 +1495,41 @@ flowchart LR
 
 If Gemma 4 fails (for example too little memory), the first model answers. Code:
 `app/graph/telugu.py`; check: `python -m benchmarks.telugu_check`.
+
+## A34. Questions about pictures
+
+**Added 29 December 2026.** Attach a photo or screenshot on the web page (button, paste or drop), or name one in
+Downloads or Documents, and ask about it. Two local programs share the work, because Gemma 4 alone was wrong
+about details: it said 580 for a price of 296.00.
+
+```mermaid
+flowchart TD
+    P["picture + question"] --> K["checked and written again:<br/>only the pixels are kept"]
+    K --> T["Tesseract reads<br/>letters and numbers"]
+    T --> W{"a file or a letter<br/>wanted? (code)"}
+    W -->|"Excel, PDF, Word"| D["document agent"]
+    W -->|"email, letter"| C["chat model"]
+    W -->|no| G["Gemma 4 gets the picture<br/>and the text"]
+    G --> N{"every number in the text,<br/>or worked out from it? (code)"}
+    N -->|no| X["that sentence is left out"]
+    N -->|yes| A["answer + the text, to compare"]
+    X --> A
+```
+
+| Part | Done by | Notes |
+|---|---|---|
+| Accepting a picture | code (`tools/pictures.py`) | PNG, JPG, WebP; 15 MB, 50 megapixels; place, date and comments are not kept |
+| Reading the text | Tesseract (`tools/ocr.py`) | dark pictures inverted, tilted ones straightened, English first, then Telugu or Hindi when that reads better; two layouts, the one that finds more text is used |
+| The answer | Gemma 4 | without it the first model answers from the text; without Tesseract the reply says that numbers can't be checked |
+| A table for Excel | code (`tools/text_table.py`) | from the places of the words; the model only names columns without a heading |
+| Checking numbers | code (`made_up_number`) | from 10 up, and all with decimals; sums and products of the numbers in the sentence are allowed |
+| Later questions | code (`is_about_picture`) | "and the milk?" right after it, or any time with "the picture" |
+| "Extract the text" | code | shown as it was read, no model |
+
+The picture and its text are untrusted, like a web page: text aimed at an AI is taken out, and this agent has no
+tools. Pictures are in `data/pictures/` with random names, readable only by you, and are deleted with their
+conversation. Web research doesn't get the text of a picture, only what was said about it in the chat. Not possible: handwriting, several
+pictures at once, saying who a person is.
 
 # Part B: What was planned (Stages 6–9 now built; 🔮 Stage 10 ahead)
 

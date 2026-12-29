@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     # Writes Telugu, which the model above can't (app/graph/telugu.py). Optional: until it is pulled
     # the first model answers. "" switches it off. Not the plain "gemma4:e2b": that is 7.2 GB.
     telugu_model: str = "gemma4:e2b-it-qat"
+    # Looks at pictures the user attaches (app/agents/picture_agent.py). Must be a model with "vision";
+    # the same one as above, so there is nothing more to download. "" = answer from the text only.
+    picture_model: str = "gemma4:e2b-it-qat"
     ollama_base_url: str = "http://127.0.0.1:11434"
     num_ctx: int = Field(8192, ge=1024, le=32768)
     temperature: float = Field(0.2, ge=0.0, le=2.0)
@@ -71,6 +74,7 @@ class Settings(BaseSettings):
     # an email, letter or application the user asked for, or one rewritten in Hindi/Telugu
     # (Qwen needs several times more tokens per word in those scripts)
     chat_writing_max_tokens: int = Field(1200, ge=64, description="length cap for a written text in chat")
+    picture_max_tokens: int = Field(500, ge=64, description="length cap for an answer about a picture")
     router_max_tokens: int = Field(120, ge=32, description="length cap for the route decision")
 
     # --- Web research (Stage 6) ---
@@ -119,6 +123,10 @@ class Settings(BaseSettings):
     @property
     def memory_db(self) -> Path:
         return self.data_dir / "memory.sqlite"
+
+    @property
+    def pictures_dir(self) -> Path:
+        return self.data_dir / "pictures"  # deleted together with their conversation
 
     @property
     def audit_log(self) -> Path:

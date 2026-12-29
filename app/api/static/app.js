@@ -2,11 +2,12 @@
 // Replies are inserted as text, never as HTML (render.js): they can quote web pages and
 // documents, which must not run code here.
 import { dateWords, dayGroup, describeEvent } from "./format.js";
-import { announce, copyButton, documentIcon, h, icon, KIND_WORDS, openDocument, renderReply, renderSummary } from "./render.js";
+import { announce, copyButton, documentIcon, h, icon, KIND_WORDS, openDocument, picture, pictureText, renderReply,
+  renderSummary } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
 const state = { thread: localStorage.getItem("thread") || "", threads: [], busy: false, turn: null,
-  view: "chat", kind: "", deleting: "" };
+  view: "chat", kind: "", deleting: "", picture: null };
 const VIEWS = ["chat", "documents", "activity"];
 
 class Unreachable extends Error {}
@@ -57,8 +58,12 @@ function append(el) {
   return el;
 }
 
-function addUserMessage(text) {
-  return append(h("article", { class: "msg user" }, h("span", { class: "visually-hidden" }, "You: "), h("p", {}, text)));
+const pictureUrl = (name) => `/api/pictures/${encodeURIComponent(name)}`;
+
+/** `url`: the attached picture, one just chosen or one kept by the assistant. */
+function addUserMessage(text, url = "") {
+  return append(h("article", { class: "msg user" }, h("span", { class: "visually-hidden" }, "You: "),
+    url && picture(url, follow), h("p", {}, text)));
 }
 
 const context = (live = false) => ({ live, onOpenChat: openFound, onChange: askForChange, exists: documentExists });
@@ -72,11 +77,12 @@ async function documentExists(path) {
   return listed(fresh);
 }
 
-function addReply(text, { live = false } = {}) {
+function addReply(text, { live = false, read = "" } = {}) {
   const body = h("div", { class: "text" });
   const article = h("article", { class: "msg reply" }, h("span", { class: "visually-hidden" }, "Assistant: "), body);
   const reply = { article, body, text: "" };
   fillReply(reply, text, live);
+  if (read) body.after(pictureText(read));
   append(article);
   return reply;
 }
@@ -102,6 +108,8 @@ const STARTERS = [
   { icon: "web", title: "Research and save", text: "Research [topic] and save it as a PDF" },
   { icon: "table", title: "Make a spreadsheet", text: "Make an Excel sheet with [what it should list]" },
   { icon: "file", title: "Read a document", text: "Summarise [file name] from Downloads" },
+  { icon: "image", title: "Ask about a picture", text: "Attach a photo or a screenshot, for example a bill or a table",
+    action: () => $("file").click() },
 ];
 
 function greeting() {
@@ -112,7 +120,7 @@ function greeting() {
 function showWelcome() {
   $("messages").replaceChildren(h("section", { class: "welcome" },
     h("h2", {}, greeting(), h("br"), "What do you need?"),
-    h("div", { class: "starters" }, STARTERS.map((s) => h("button", { type: "button", onclick: () => fillInput(s.text) },
+    h("div", { class: "starters" }, STARTERS.map((s) => h("button", { type: "button", onclick: s.action ?? (() => fillInput(s.text)) },
       icon(s.icon), h("strong", {}, s.title), h("span", {}, ...withMarks(s.text))))),
     h("p", { class: "muted" }, "Everything runs on this laptop. Only web searches go online.")));
 }
@@ -139,7 +147,7 @@ function selectBlank() {
 }
 
 const askForChange = (name) => fillInput(`In ${name}, change [what to change]`);
-const STARTER_BLANKS = [...STARTERS.map((s) => /\[[^\]]+\]/.exec(s.text)[0]), "[what to change]"];
+const STARTER_BLANKS = [...STARTERS.flatMap((s) => /\[[^\]]+\]/.exec(s.text) ?? []), "[what to change]"];
 
 let hintTimer;
 function hint(text) {
@@ -202,7 +210,10 @@ async function openThread(id) {
   showView("chat", () => {
     $("messages").replaceChildren();
     if (!data.messages.length) showWelcome();
-    for (const m of data.messages) (m.role === "user" ? addUserMessage : addReply)(m.text);
+    for (const m of data.messages) {
+      if (m.role === "user") addUserMessage(m.text, m.picture && pictureUrl(m.picture));
+      else addReply(m.text, { read: m.picture_text });
+    }
     showApproval(data.pending);
     following = true;
     follow();
@@ -274,7 +285,7 @@ async function onDeleteDialogClosed() {
 }
 
 // ---------------------------------------------------------------- the trail: what it is doing now
-const ROUTE_WORDS = { chat: "Writing", research: "Looking it up on the web", document: "Working on the document",
+const ROUTE_WORDS = { chat: "Writing", picture: "Looking at the picture", research: "Looking it up on the web", document: "Working on the document",
   multi_step: "Researching, then writing the document", clock: "Checking the clock", memory: "Checking my memory" };
 
 const seconds = (ms) => (ms < 10_000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000));
@@ -368,7 +379,8 @@ function handleEvent(ev) {
     case "reply":
       finishLive();
       settleTrail();
-      turn.last = addReply(ev.text);
+      turn.last = addReply(ev.text, { read: ev.picture_text });
+      showNamedPicture(ev.picture);
       // a second step may follow (the time, then the weather): show that it is still working
       setTimeout(() => {
         if (state.turn === turn && !turn.over && !turn.trail && !turn.live) turn.trail = startTrail("Working on the next part");
@@ -404,6 +416,14 @@ function handleEvent(ev) {
   }
 }
 
+/** "What is in Downloads/bill.jpg?": the picture the assistant found belongs to the question. */
+function showNamedPicture(name) {
+  const asked = [...$("messages").querySelectorAll(".msg.user")].at(-1);
+  if (state.turn.names && name && asked && !asked.querySelector(".picture")) {
+    asked.querySelector("p").before(picture(pictureUrl(name), follow));
+  }
+}
+
 function setBusy(busy) {
   state.busy = busy;
   $("send").hidden = busy;
@@ -416,11 +436,11 @@ function setBusy(busy) {
 }
 
 /** True when the message reached the assistant. */
-async function runTurn(path, body) {
+async function runTurn(path, body, { names = false } = {}) {
   let sent = false;
   following = true;
   setBusy(true);
-  state.turn = { trail: startTrail(), folded: null, live: null, last: null, over: false };
+  state.turn = { trail: startTrail(), folded: null, live: null, last: null, over: false, names };
   announce("Working on it.");
   try {
     const res = await api(path, { method: "POST", body: JSON.stringify(body) });
@@ -471,7 +491,7 @@ function deleteThisConversation() {
 async function send(event) {
   event.preventDefault();
   const input = $("input");
-  const text = input.value.trim();
+  const text = input.value.trim() || (state.picture ? "What is in this picture?" : "");
   if (!text || state.busy) return;
   const blank = STARTER_BLANKS.find((b) => text.includes(b));
   if (blank) {
@@ -482,24 +502,118 @@ async function send(event) {
   const command = text.toLowerCase().replace(/[.!]+$/, "");
   const open = /^\/open ([A-Za-z0-9_-]{1,64})$/.exec(text);
   input.value = "";
-  if (NEW_CONVERSATION_WORDS.includes(command)) await newThread();  // the old one stays in the list
+  if (state.picture) await sendText(text, state.picture);
+  else if (NEW_CONVERSATION_WORDS.includes(command)) await newThread();  // the old one stays in the list
   else if (DELETE_CHAT_WORDS.includes(command)) deleteThisConversation();
   else if (open) await openFound(open[1]);
   else await sendText(text);
 }
 
-async function sendText(text) {
+async function sendText(text, attached = null) {
+  const body = { text };
+  if (attached) {
+    try {
+      body.picture = await inBase64(attached.file);
+    } catch {  // moved or deleted since it was chosen
+      detach();
+      hint("I can't open that picture any more. Please attach it again");
+      $("input").value ||= text;
+      return;
+    }
+    detach({ keep: true });
+  }
   if (!state.thread) await newThread();
   if (!state.threads.some((t) => t.id === state.thread)) {  // in the list from the first message on
     state.threads.unshift({ id: state.thread, title: text, messages: 1, updated: new Date().toISOString() });
   }
-  const mine = addUserMessage(text);
-  if (await runTurn(chatUrl(state.thread, "/messages"), { text })) return;
+  const mine = addUserMessage(text, attached?.url);
+  if (await runTurn(chatUrl(state.thread, "/messages"), body, { names: !attached && /\.(png|jpe?g|webp)\b/i.test(text) })) return;
   // it never arrived: give the words back
   mine.remove();
   if (!$("messages").querySelector(".msg")) state.threads = state.threads.filter((t) => t.id !== state.thread);
   drawThreads();
   $("input").value ||= text;
+  if (attached && !state.picture) attach(attached.file);
+}
+
+// ---------------------------------------------------------------- a picture to ask about
+const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const PICTURE_LIMIT_MB = 15;  // MAX_BYTES in app/tools/pictures.py (a test keeps them equal)
+const QUESTION = $("input").placeholder;
+
+function inBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(",") + 1));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+function attach(file) {
+  if (!file) return;
+  if (!PICTURE_TYPES.includes(file.type)) {
+    hint("I can read PNG, JPG and WebP pictures");
+    return;
+  }
+  if (file.size > PICTURE_LIMIT_MB * 2 ** 20) {
+    hint(`That picture is larger than ${PICTURE_LIMIT_MB} MB`);
+    return;
+  }
+  detach();
+  state.picture = { file, url: URL.createObjectURL(file) };
+  $("attached-image").src = state.picture.url;
+  $("attached-name").textContent = file.name;
+  $("attached").hidden = false;
+  $("input").placeholder = "What do you want to know about it?";
+  clearHint();
+  announce(`Picture attached: ${file.name}`);
+  showView("chat");
+  $("input").focus();
+}
+
+/** `keep`: its address is still used, in the message that was just sent. */
+function detach({ keep = false } = {}) {
+  if (state.picture && !keep) URL.revokeObjectURL(state.picture.url);
+  state.picture = null;
+  $("attached").hidden = true;
+  $("attached-image").removeAttribute("src");
+  $("input").placeholder = QUESTION;
+  $("file").value = "";  // so the same file can be chosen again
+}
+
+const pictureIn = (data) => [...(data?.files ?? [])].find((f) => f.type.startsWith("image/"));
+
+let dropTimer;
+function listenForPictures() {
+  $("attach").addEventListener("click", () => $("file").click());
+  $("file").addEventListener("change", () => attach($("file").files[0]));
+  $("detach").addEventListener("click", () => {
+    detach();
+    announce("Picture removed.");
+    $("attach").focus();
+  });
+  $("input").addEventListener("paste", (e) => {
+    const file = pictureIn(e.clipboardData);
+    if (!file || e.clipboardData.types.includes("text/plain")) return;  // cells copied from Excel are text
+    e.preventDefault();
+    attach(file);
+  });
+  // a file dropped anywhere must not open in place of this page
+  window.addEventListener("dragover", (e) => {
+    if (!e.dataTransfer?.types.includes("Files")) return;
+    e.preventDefault();
+    $("composer").classList.add("dropping");
+    clearTimeout(dropTimer);
+    dropTimer = setTimeout(() => $("composer").classList.remove("dropping"), 200);
+  });
+  window.addEventListener("drop", (e) => {
+    if (!e.dataTransfer?.types.includes("Files")) return;
+    e.preventDefault();
+    if ($("composer").hidden) return;  // an approval is waiting
+    showView("chat");
+    attach(pictureIn(e.dataTransfer) ?? e.dataTransfer.files[0]);
+  });
 }
 
 // ---------------------------------------------------------------- approvals
@@ -554,7 +668,7 @@ async function loadDocuments() {
 }
 
 // ---------------------------------------------------------------- activity
-const EVENT_ICONS = { document: "file", web: "web", memory: "bookmark", approval: "check", safety: "shield", other: "clock" };
+const EVENT_ICONS = { document: "file", picture: "image", web: "web", memory: "bookmark", approval: "check", safety: "shield", other: "clock" };
 
 async function loadActivity() {
   const [events, log] = await Promise.all([getJson("/api/audit?limit=100"), getJson("/api/log?lines=150")]);
@@ -605,6 +719,7 @@ function listen() {
     $("composer").requestSubmit();
   });
   $("input").addEventListener("input", clearHint);
+  listenForPictures();
   $("stop").addEventListener("click", () => {
     // research can only stop at its next step, so say that the press was noticed
     $("stop").disabled = true;

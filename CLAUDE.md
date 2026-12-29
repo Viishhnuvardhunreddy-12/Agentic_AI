@@ -12,6 +12,7 @@ natural-language instructions, plans multi-step tasks and uses tools to:
 - make PDF, Word (DOCX), Excel (XLSX), Markdown and text documents, also from research,
   each saved in its type folder (`generated_documents/{pdfs,docs,spreadsheets,mds,texts}/`)
 - read documents, and change the documents it made (after approval)
+- answer questions about pictures (photos, screenshots, bills), also into a document
 - talk by voice (speech in, speech out)
 
 **Scope (since 16 Dec 2026): documents-only.** It does NOT manage files or folders (no move,
@@ -69,13 +70,15 @@ Consequences:
   `think: false` (about 400 tokens and 11.6 s per call).
 - Re-run `benchmarks/model_benchmark.py` before switching models.
 - Keep the model name in config (`.env`), never hard-coded.
-- **Second model, only for Telugu: `gemma4:e2b-it-qat`** (`ASSISTANT_TELUGU_MODEL`, "" = off). See
-  "Telugu by a second model".
+- **Second model, for Telugu and pictures: `gemma4:e2b-it-qat`** (`ASSISTANT_TELUGU_MODEL`,
+  `ASSISTANT_PICTURE_MODEL`, "" = off). See "Telugu by a second model" and "Questions about pictures".
 
 ## Architecture
 
 ```
 START → supervisor (structured-JSON router, no tools)
+          ├─ picture     → a picture is attached or named (chosen by code, asked first): read, look,
+          │                check the numbers; "make an Excel sheet from it" → document, a letter → chat
           ├─ memory      → "remember that ...", "forget ...", "what did we discuss about X?"
           │                (chosen by code, asked first; no model; "forget everything" → APPROVAL)
           ├─ chat        → direct answer (also conversions, sums and texts to write: emails,
@@ -879,6 +882,42 @@ The user: "yes add gemma 4 as second model for telugu". `app/graph/telugu.py`:
 - One model at a time (`OLLAMA_MAX_LOADED_MODELS=1`): each switch is a reload. Laptop check:
   `python -m benchmarks.telugu_check` (three texts, speed, share on the graphics card, cost of a switch).
 - Known: technical words can be wrong in web answers ("fruit bats" became "fruit foxes"); the sources are listed.
+- Laptop (29 Dec 2026): `telugu_check` 3/3, 39-42 tokens/s, 95% on the graphics card, first load 31 s, back to
+  qwen 5.5 s. The user wants Gemma for Telugu only; English and Hindi stay with qwen.
+
+## Questions about pictures (29 Dec 2026, 1193 tests)
+
+The user: "can we use the 986mb model for images and ask about them in our chat bot", "yes build the picture
+feature". Design: `docs/superpowers/specs/2026-12-29-pictures-design.md`. No new Python package (Pillow came with
+reportlab); new Ubuntu packages `tesseract-ocr tesseract-ocr-hin tesseract-ocr-tel` (Apache-2.0, about 5 MB, local).
+
+- **Gemma alone is wrong about details**: 580 for a price of 296.00, a made-up download speed, all in a sure tone.
+  So Tesseract reads the text (`app/tools/ocr.py`), Gemma gets picture + text, and `made_up_number` drops every sentence
+  with a number that isn't in the text (or worked out from numbers in the same sentence). The page and the
+  terminal show the text ("Text I read in the picture"). Don't remove any of the three.
+- `ocr.py`: dark pictures inverted, small ones enlarged, tilted ones straightened; English first, then tel+eng and hin+eng
+  when the confidence is below 88. Two layouts (`--psm 3` and `6`), the one that finds clearly more text wins:
+  psm 3 silently lost a bill's whole price column. A wide gap becomes a TAB, so cells stay apart.
+  **`OMP_THREAD_LIMIT=1`**: with more threads Tesseract waits in a busy loop and needed over 20 s instead of 0.4 s
+  while the model was using the CPU.
+- `pictures.py`: `PictureStore` in `data/pictures/` (random names, 0600). The file is never kept, only its pixels are written
+  again: no GPS, no comments, nothing hidden behind it. PNG/JPEG/WebP, 15 MB, 50 megapixels.
+  `delete_conversation(..., pictures)` deletes them. The picture's name and text are in the message's
+  `additional_kwargs` ("picture", "picture_text"); the content stays what the user wrote.
+- `with_picture_text` puts the text before the question for the models that can't see (chat, documents). The research
+  agent doesn't get it, because queries leave the laptop.
+- `PictureAgent.route` is asked before memory and clock; `follow_up` after `code_route`: right after an answer about the
+  picture a pronoun or one shared word is enough ("and the milk?"), later the word "picture" or two shared words.
+- Files: "make an Excel sheet from this bill" → `text_table.find_table` builds the rows by code (the 4B model put the
+  whole bill into one cell), the model only names missing columns; "only ...", "without ..." → the model. "Save this as
+  Word" saves the text word for word; "write/translate/summarise ..." → the model writes.
+- Without Gemma the first model answers from the text; without Tesseract Gemma answers and the reply says that numbers
+  can't be checked. A new note below an answer goes into `NOTE_STARTS` (and `PICTURE_NOTE` in format.js; a test checks it).
+- Web: `picture` in the message JSON is the file in base64 (no multipart package needed). CSP: `img-src 'self' blob:`
+  only for the preview.
+- Laptop check: `python -m benchmarks.picture_check` (also with a file and a question of your own).
+- Known: handwriting is not read; Gemma can misread what a number belongs to ("for 1 kg" when the bill says 2 packets);
+  one picture per message; the voice chat can only use a picture named in Downloads or Documents.
 
 ## Testing with the real model in a cloud session
 
@@ -886,7 +925,7 @@ Fake models missed all of the above. The laptop's exact model is on Docker Hub (
 `ai/qwen3:4b-instruct-2507-q4_K_M`, one 2.5 GB GGUF layer; Ollama is in the image `ollama/ollama` (keep
 `/usr/bin/ollama` and `/usr/lib/ollama` without the cuda folders). `ollama create
 qwen3:4b-instruct-2507-q4_K_M -f Modelfile` with `FROM <the gguf>`, then run `build_assistant()` against it:
-6-12 tokens/s on 4 CPU cores, about a minute per letter. Do this before saying that a change in a
+6-12 tokens/s on 4 CPU cores, about a minute per letter. For pictures the model needs its second, 986 MB layer too: a Modelfile with two `FROM` lines. Do this before saying that a change in a
 prompt or in what the model sees works. (registry.ollama.ai and huggingface.co are blocked there.)
 
 ## Directory layout (grows stage by stage)
@@ -898,7 +937,8 @@ app/
   graph/               state.py, nodes.py, routing.py, search_need.py, app_lines.py, loops.py, telugu.py,
                        workflow.py
   agents/              supervisor and specialist subgraphs
-  tools/               document, letters, pdf_fonts, sheet_edits, web, clock, fuzzy (pure Python, validated)
+  tools/               document, letters, pdf_fonts, sheet_edits, web, clock, fuzzy, pictures, ocr, text_table
+                       (pure Python, validated; ocr calls the program tesseract with fixed arguments)
   security/            permissions.py, approvals.py, audit.py
   memory/              checkpointer.py, memory_requests.py, memory_store.py, promises.py,
                        conversations.py
@@ -938,7 +978,8 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Memory: saved facts, search in old chats, delete a chat (SQLite) | built 29 Dec 2026 (775 tests); laptop 29 Dec: "keep my name as ..." was missed, fixed (912 tests); recheck: name saved and used |
 | + | Web page redesign: letters with blanks, documents view, steps, light and dark | built 29 Dec 2026 (811 tests); laptop 29 Dec: the page and the email letter work with the real model |
 | + | No made-up "Saved ..." lines, letters as files, loop guard | built 29 Dec 2026 (1018 tests), checked with the real model in the cloud; laptop check next |
-| + | Telugu by a second model (Gemma 4 E2B) | built 29 Dec 2026 (1053 tests), checked with both real models in the cloud; laptop: `benchmarks.telugu_check` next |
+| + | Telugu by a second model (Gemma 4 E2B) | done: laptop 29 Dec 3/3, 40 tokens/s, 95% on the graphics card |
+| + | Questions about pictures (Tesseract + Gemma 4) | built 29 Dec 2026 (1193 tests), checked with the real models in the cloud; laptop: `benchmarks.picture_check` next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

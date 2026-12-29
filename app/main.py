@@ -32,6 +32,7 @@ from app.agents.document_agent import (
 )
 from app.agents.memory_agent import MemoryAgent
 from app.agents.multi_step_agent import MultiStepAgent
+from app.agents.picture_agent import PictureAgent
 from app.agents.research_agent import ResearchAgent, make_llm_answerer, make_llm_query_maker
 from app.config import Settings, get_settings
 from app.graph.live_reply import ReplyStream
@@ -45,6 +46,8 @@ from app.memory.memory_store import MemoryStore
 from app.security.audit import AuditLog
 from app.security.permissions import PathGuard, PermissionDenied
 from app.tools.document_tools import TYPE_FOLDERS, DocumentTools
+from app.tools.ocr import TextReader
+from app.tools.pictures import PictureStore, text_of
 from app.timing import describe_steps, take_steps
 from app.tools.web_tools import SafeFetcher, SearxClient
 
@@ -90,6 +93,8 @@ HELP = """Commands:
   /memory    what you asked me to remember. Say "remember that my manager is Ravi" to add a
              fact, "forget my manager" to remove it, "what did we discuss about X?" to search
              old conversations
+  Pictures   ask about one in Downloads or Documents by its name: "what is the total in
+             Downloads/bill.jpg?" (on the web page you can also attach or paste one)
   /folders   show where new documents go and which folders it may read
   /audit     show the last 10 document and research events
   /voice     talk instead of typing: press Enter on an empty line to speak (/voice off to stop);
@@ -209,6 +214,18 @@ def build_research_agent(settings: Settings, audit: AuditLog, memory: MemoryStor
     )
 
 
+def build_picture_agent(settings: Settings, guard: PathGuard, audit: AuditLog, store: PictureStore) -> PictureAgent:
+    eyes = SecondModel(settings.picture_model, lambda: installed_models(settings),
+                       lambda **kw: make_chat_model(settings, temperature=0.1, **kw))
+    limit = settings.picture_max_tokens
+
+    def look(messages):  # made when needed: most sessions never use it
+        return make_llm_text_writer(eyes.model(max_tokens=limit))(messages)
+
+    return PictureAgent(store, audit, guard, TextReader(), eyes, look=look, from_text=make_llm_text_writer(
+        make_chat_model(settings, temperature=0.1, max_tokens=limit)))
+
+
 @dataclass
 class Assistant:
     """Everything a front end (the terminal chat, the web UI) needs to build the graph."""
@@ -222,12 +239,18 @@ class Assistant:
     router: Any
     memory: MemoryStore
     telugu: SecondModel
+    picture_agent: PictureAgent
+
+    @property
+    def pictures(self) -> PictureStore:
+        return self.picture_agent.store
 
     def graph(self, checkpointer, reply_stream: ReplyStream | None = None):
         s = self.settings
         progress = reply_stream.progress if reply_stream is not None else None
         self.research_agent.progress = progress  # "Searching the web for ...", "Reading 4 pages"
         self.document_agent.progress = progress  # "Writing the PDF document"
+        self.picture_agent.progress = progress  # "Reading the text in the picture"
         return build_graph(
             self.chat_model,
             self.router,
@@ -237,6 +260,7 @@ class Assistant:
             multi_step_agent=MultiStepAgent(self.research_agent, self.document_agent, self.audit),
             clock_agent=ClockAgent(self.audit),
             memory_agent=MemoryAgent(self.memory, self.audit, s.checkpoint_db),
+            picture_agent=self.picture_agent,
             max_history_messages=s.max_history_messages,
             router_context_messages=s.router_context_messages,
             reply_stream=reply_stream,
@@ -256,7 +280,9 @@ def build_assistant(settings: Settings) -> Assistant:
     telugu = make_telugu_model(settings)
     document_agent = build_document_agent(settings, guard, audit, memory, telugu)
     research_agent = build_research_agent(settings, audit, memory, telugu)
-    return Assistant(settings, audit, guard, document_agent, research_agent, chat_model, router, memory, telugu)
+    picture_agent = build_picture_agent(settings, guard, audit, PictureStore(settings.pictures_dir))
+    return Assistant(settings, audit, guard, document_agent, research_agent, chat_model, router, memory, telugu,
+                     picture_agent)
 
 
 def pending_interrupts(graph, config: dict) -> list:
@@ -322,12 +348,16 @@ def run_graph(graph, payload, config: dict,
     return {**latest, "__interrupt__": interrupts} if interrupts else latest
 
 
-def new_replies(result: dict) -> list[str]:
+def new_reply_messages(result: dict) -> list[AIMessage]:
     """The assistant messages after the user's last message (a multi-step turn adds several:
     the research answer, then "Saved ...")."""
     msgs = result.get("messages", [])
     last_user = max((i for i, m in enumerate(msgs) if isinstance(m, HumanMessage)), default=-1)
-    return [str(m.content) for m in msgs[last_user + 1:] if isinstance(m, AIMessage)]
+    return [m for m in msgs[last_user + 1:] if isinstance(m, AIMessage)]
+
+
+def new_replies(result: dict) -> list[str]:
+    return [str(m.content) for m in new_reply_messages(result)]
 
 
 def print_route(intent: str, reason: str) -> None:
@@ -374,9 +404,9 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
                 print()  # end the live line (also when Ctrl+C stopped it)
 
     def show(result: dict) -> None:
-        replies = new_replies(result)
         streamed = "".join(parts).strip()
-        for reply in replies[len(shown):]:
+        for message in new_reply_messages(result)[len(shown):]:
+            reply = str(message.content)
             shown.append(reply)
             if streamed and reply == streamed:
                 streamed = ""  # already on the screen and spoken, piece by piece
@@ -384,6 +414,9 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
                 parts.clear()
                 continue
             print(f"assistant> {reply}")
+            if text_of(message):  # to compare the answer with
+                print("  text in the picture:")
+                print("\n".join(f"    {line}" for line in text_of(message).splitlines()))
             if on_reply:
                 on_reply(reply)
 
@@ -405,13 +438,13 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
     return shown
 
 
-def confirm_and_delete(chat: Conversation, checkpointer, audit: AuditLog) -> bool:
+def confirm_and_delete(chat: Conversation, checkpointer, audit: AuditLog, pictures: PictureStore | None = None) -> bool:
     print(f"Delete the conversation \"{chat.title}\" ({len(chat.messages)} messages)?")
     print("  This can't be undone. Documents made in it are kept.")
     if not ask_yes_no("Type y or n: "):
         print("Kept.")
         return False
-    delete_conversation(checkpointer, chat.id)
+    delete_conversation(checkpointer, chat.id, pictures)
     audit.record("chat_deleted", thread_id=chat.id)
     print("Deleted.")
     return True
@@ -593,7 +626,7 @@ def main(argv: list[str] | None = None) -> int:
                     print("I can't find that conversation. Type /threads to see them." if which
                           else "This conversation is empty: there is nothing to delete.")
                     continue
-                if confirm_and_delete(chat, checkpointer, audit):
+                if confirm_and_delete(chat, checkpointer, audit, assistant.pictures):
                     listed = []  # the numbers have changed
                     if chat.id == thread_id:
                         thread_id = new_thread_id()

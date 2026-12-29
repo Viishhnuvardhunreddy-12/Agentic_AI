@@ -21,6 +21,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
 from app.tools.fuzzy import best_match, corrected_note
+from app.tools.pictures import PictureStore, pictures_in
 
 log = logging.getLogger(__name__)
 
@@ -103,12 +104,15 @@ def load_conversations(db_path: Path, limit: int | None = None) -> list[Conversa
     return chats
 
 
-def delete_conversation(checkpointer: Any, thread_id: str) -> bool:
-    """Delete one conversation for good. False when there is none with that name. SQLite
+def delete_conversation(checkpointer: Any, thread_id: str, pictures: PictureStore | None = None) -> bool:
+    """Delete one conversation for good, with its pictures. False when there is none with that name. SQLite
     overwrites deleted rows (`secure_delete`); the checkpoint then also removes them from its
     write-ahead file, so no text is left behind while the app keeps running."""
-    if not thread_id or checkpointer.get_tuple({"configurable": {"thread_id": thread_id}}) is None:
+    saved = checkpointer.get_tuple({"configurable": {"thread_id": thread_id}}) if thread_id else None
+    if saved is None:
         return False
+    if pictures is not None:
+        pictures.remove(pictures_in(saved.checkpoint["channel_values"].get("messages", [])))
     conn = getattr(checkpointer, "conn", None)  # the in-memory checkpointer in tests has none
     if conn is not None:
         conn.execute("PRAGMA secure_delete=ON")

@@ -186,6 +186,11 @@ main { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax
 .user { align-self: flex-end; max-width: 85%; padding: 0.5rem 1rem; white-space: pre-wrap; background: var(--said);
   border-radius: 16px 16px 4px 16px; }
 
+.user:has(.picture) { padding: 0.5rem; }
+.user:has(.picture) p { padding: 0.375rem 0.5rem 0.125rem; }
+.picture { display: block; width: fit-content; border-radius: 10px; }
+.picture img { display: block; max-width: 100%; max-height: min(18rem, 45dvh); border-radius: 10px; }
+
 /* a reply is plain text on the page, no box */
 .text { display: grid; gap: 0.75rem; }
 .text > * { min-width: 0; }
@@ -206,6 +211,17 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th, td { padding: 0.45rem 0.875rem; text-align: start; vertical-align: top; }
 th { font-weight: 600; }
 tr + tr td, tbody tr:first-child td { border-top: 1px solid var(--line); }
+
+/* the text of a picture, folded below the answer */
+.read { margin-top: 0.75rem; }
+.read summary { display: flex; align-items: center; gap: 0.375rem; width: fit-content; color: var(--muted); cursor: pointer; border-radius: 6px; list-style: none; }
+.read summary:hover { color: var(--text); }
+.read summary::-webkit-details-marker { display: none; }
+.read summary svg { width: 1rem; height: 1rem; transition: rotate var(--normal) var(--enter); }
+.read[open] summary svg { rotate: 90deg; }
+.read > div { margin-top: 0.5rem; padding: 0.875rem 1rem 0.375rem; background: var(--sheet); border: 1px solid var(--line); border-radius: var(--round); }
+.read pre { max-height: 20rem; overflow: auto; font: inherit; line-height: 1.5; white-space: pre-wrap; font-variant-numeric: tabular-nums; }
+.read .copy { margin: 0.375rem 0 0 -0.625rem; font-size: 0.9375rem; }
 
 .foot-row { display: flex; align-items: center; gap: 0.5rem; margin: 0.25rem 0 -0.5rem -0.625rem; min-height: 2.25rem; }
 .foot-row:not(:has(button)) { margin-inline-start: 0; }
@@ -313,6 +329,7 @@ a.cite:hover { background: var(--solid); color: var(--solid-text); }
 .starters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 0.75rem; margin-block: 2rem 1.25rem; }
 .starters button { display: grid; grid-template-columns: auto 1fr; justify-items: start; align-items: center; gap: 0.25rem 0.625rem; padding: 0.875rem 1rem;
   text-align: start; line-height: 1.45; }
+.starters button:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .starters button:hover { border-color: var(--muted); background: var(--sheet); }
 .starters svg { width: 1.375rem; height: 1.375rem; color: var(--muted); }
 .starters button:hover svg { color: var(--text); }
@@ -330,7 +347,11 @@ a.cite:hover { background: var(--solid); color: var(--solid-text); }
   font: inherit; color: inherit; background: none; border: 0; outline: none; resize: none; }
 .composer textarea::placeholder { color: var(--muted); opacity: 1; }
 @supports not (field-sizing: content) { .composer textarea { height: 5.5rem; } }
-.composer .row { padding: 0 0.5rem 0.5rem 1.125rem; }
+.composer .row { padding: 0 0.5rem 0.5rem; }
+.composer.dropping { border-color: var(--mark); box-shadow: 0 0 0 3px color-mix(in oklab, var(--mark) 45%, transparent); }
+.attached { display: flex; align-items: center; gap: 0.75rem; margin: 0.625rem 0.625rem 0; padding: 0.375rem; background: var(--hover); border-radius: 11px; }
+.attached img { width: 3.25rem; height: 3.25rem; object-fit: cover; background: var(--sheet); border-radius: 7px; }
+.attached span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hint { flex: 1; font-size: 0.9375rem; color: var(--muted); }
 .hint mark { color: var(--text); }
 .composer button { border-radius: 11px; }

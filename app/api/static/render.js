@@ -139,6 +139,21 @@ function foundChat({ title, date, answer, id }, ctx) {
     h("button", { type: "button", onclick: () => ctx.onOpenChat(id) }, icon("chevron"), "Open this conversation"));
 }
 
+// ---------------------------------------------------------------- pictures
+/** A picture in a message; it opens in a new tab. `shown` is called when its size is known. */
+export function picture(url, shown = () => {}) {
+  const image = h("img", { alt: "The picture you attached" });
+  image.addEventListener("load", shown);
+  image.src = url;
+  return newTabLink(url, { class: "picture", title: "Open the picture" }, image);
+}
+
+/** The text that was read in a picture, folded: to compare the answer with. */
+export function pictureText(text) {
+  return h("details", { class: "read" }, h("summary", {}, icon("chevron"), "Text I read in the picture"),
+    h("div", {}, h("pre", { tabindex: "0", "aria-label": "Text in the picture" }, text), copyButton(() => text, { label: "Copy text" })));
+}
+
 // ---------------------------------------------------------------- letters
 const filled = new Map();  // what the user typed into a letter's blanks, while this page is open
 

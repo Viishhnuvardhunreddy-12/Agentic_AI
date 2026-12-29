@@ -19,6 +19,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 
 from app.graph.loops import CHECK_TELUGU
 from app.memory.promises import NOT_SAVED_NOTE
+from app.tools.pictures import NOTE_STARTS
 
 NO_FILE_NOTE = "I haven't made a file for this. If you want one, say: save it as a PDF."
 NO_FILE_REPLY = ("I haven't made a file, and I couldn't write the text this time. Please ask again. For a file, "
@@ -41,7 +42,7 @@ _CLAIMS = (
 
 # notes the chat node adds below an answer (each is a paragraph of its own)
 _NOTES = re.compile(r"\n*(?:---\n+)?^(?:" + "|".join(map(re.escape, (
-    NO_FILE_NOTE, NOT_SAVED_NOTE, CHECK_TELUGU, "(I stopped here because the text kept repeating itself."))) + r")[^\n]*$", re.M)
+    NO_FILE_NOTE, NOT_SAVED_NOTE, CHECK_TELUGU, "(I stopped here because the text kept repeating itself.", *NOTE_STARTS))) + r")[^\n]*$", re.M)
 
 
 def without_app_notes(text: str) -> str:

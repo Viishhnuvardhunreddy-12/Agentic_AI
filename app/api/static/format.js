@@ -152,13 +152,21 @@ function parseSources(text) {
   return [...(items.length ? [{ type: "sources", items }] : []), ...notes];
 }
 
+// The app's notes below an answer about a picture (NOTE_STARTS in app/tools/pictures.py)
+const PICTURE_NOTE = /^\((?:I left out a part|The text in this picture is|I can't check names|I used only the text|This picture contains|To make a file of this)[\s\S]*\)$/;
+
 /** The blocks of one reply, in order. */
 export function parseReply(text) {
   text = text.trim();
   const saved = parseSaved(text);
   if (saved) return saved;
+  const notes = [];
+  for (let parts = text.split("\n\n"); parts.length > 1 && PICTURE_NOTE.test(parts.at(-1)); parts = text.split("\n\n")) {
+    notes.unshift({ type: "note", caution: true, text: parts.at(-1).slice(1, -1) });
+    text = parts.slice(0, -1).join("\n\n").trim();
+  }
   const [, main, sources] = /^([\s\S]*?)(?:^|\n)Sources:\n([\s\S]+)$/.exec(text) ?? [null, text, ""];
-  return [...(parseLetter(main) ?? parseBlocks(main)), ...parseSources(sources)];
+  return [...(parseLetter(main) ?? parseBlocks(main)), ...parseSources(sources), ...notes];
 }
 
 /** What an approval asks: the lines that go and come (describe_update in document_agent.py), the
@@ -222,6 +230,7 @@ const EVENTS = {
   doc_request: ["Understood a document request", (e) => [e.action, e.format].filter(Boolean).join(", "), "document"],
   doc_update_planned: ["Prepared a change for your approval", fileName, "document"],
   doc_handoff: ["Answered in the chat instead of a file", () => "", "document"],
+  picture_read: ["Looked at a picture", (e) => (e.words ? `${count(e.words, "word")} of text in it` : "No text found in it"), "picture"],
   research_search: ["Searched the web", (e) => `“${e.query}”, ${count(e.results ?? 0, "result")}`, "web"],
   research_fetch: ["Read a web page", (e) => siteOf(e.url) + (e.ok === false ? `: ${e.error}` : ""), "web"],
   research_answer: ["Answered from the web", (e) => count(e.sources ?? 0, "source"), "web"],

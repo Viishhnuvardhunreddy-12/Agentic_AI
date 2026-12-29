@@ -38,7 +38,8 @@ says so in one sentence instead.
 | + | Hindi and Telugu in PDFs and Word files (Noto fonts, letters joined correctly) | ✅ built (17 Dec 2026); laptop: Hindi PDF readable |
 | + | Memory: facts you ask it to remember, search in old chats, delete a chat | 🧪 built (29 Dec 2026); laptop check next |
 | + | Web page redesign: emails with fill-in blanks, a documents view, live steps, light and dark | 🧪 built (29 Dec 2026); laptop check next |
-| + | Telugu by a second local model (Gemma 4 E2B) | 🧪 built (29 Dec 2026); laptop check next |
+| + | Telugu by a second local model (Gemma 4 E2B) | ✅ done: laptop 3/3, about 40 tokens/s, 95% on the graphics card |
+| + | Questions about pictures (Tesseract reads the text, Gemma 4 looks) | 🧪 built (29 Dec 2026); laptop check next |
 | 10 | OpenShell / NemoClaw sandboxing | ⏳ |
 
 ## Documentation
@@ -53,6 +54,7 @@ says so in one sentence instead.
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 sudo apt install fonts-noto-core   # Hindi/Telugu in PDFs (Ubuntu Desktop usually has it)
+sudo apt install tesseract-ocr tesseract-ocr-hin tesseract-ocr-tel   # reads the text in pictures
 cp .env.example .env            # optional: change model, context size...
 pytest                          # unit tests (no Ollama needed)
 python -m app.main --debug      # chat in the terminal; --debug shows routing
@@ -110,6 +112,15 @@ python -m benchmarks.telugu_check        # three sample texts, speed, memory
 ```
 
 Without it everything else works as before. `ASSISTANT_TELUGU_MODEL=` in `.env` switches it off.
+
+## Pictures
+
+Attach, paste or drop a photo or a screenshot on the web page and ask about it, or name one in Downloads or
+Documents ("what is the total in Downloads/bill.jpg?"). Tesseract, a small program from Ubuntu's packages, reads
+the letters and numbers; Gemma 4 (the model above) looks at the picture and answers. Code leaves out every
+sentence with a number that isn't in the text, and the page shows the text so you can compare. "Make an
+Excel sheet from this bill" works too. Everything stays on the laptop: pictures are kept in `data/pictures/` without the
+place and date a photo carries, and are deleted with their conversation. Handwriting is not read well.
 
 ## Web search (SearXNG, Stage 6)
 

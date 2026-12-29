@@ -24,6 +24,7 @@ from app.graph.telugu import SecondModel, in_telugu, wants_telugu
 from app.memory.memory_requests import only_facts
 from app.memory.promises import NOT_SAVED_NOTE, promises_to_remember
 from app.tools.clock import Now, laptop_now, now_line
+from app.tools.pictures import with_picture_text
 from app.tools.weekdays import WeekdayFixer
 from app.graph.state import AssistantState
 from app.timing import was_cut_off
@@ -39,7 +40,8 @@ CHAT_SYSTEM_PROMPT = (
     "anywhere; search the web and answer with sources; make new PDF, Word, Excel, Markdown and "
     "text documents (saved in the generated_documents folder, sorted into pdfs, docs, "
     "spreadsheets, mds and texts), also from web research; read and summarise documents; change "
-    "documents you made (only after the user approves); talk by voice in English, Hindi and "
+    "documents you made (only after the user approves); answer questions about a picture the user attaches on "
+    "the web page or names in Downloads or Documents; talk by voice in English, Hindi and "
     "Telugu; remember a fact when the user says 'remember that ...', and find earlier chats when "
     "asked 'what did we discuss about ...'. Never say you saved or will remember something: the app "
     "says that itself. You can't set reminders or alarms. You do NOT move, rename, copy, delete, open or organize files and folders: if asked, "
@@ -270,7 +272,7 @@ def build_nodes(
             for conversation in (without_app_lines(history), history[-1:]):
                 claimed = False
                 # closing() ends the HTTP stream as soon as this stops (Ctrl+C), so Ollama stops too
-                with closing(stream_text(writer, prepare([SystemMessage(system), *conversation]))) as chunks:
+                with closing(stream_text(writer, prepare([SystemMessage(system), *with_picture_text(conversation)]))) as chunks:
                     for chunk in chunks:
                         live.feed(str(chunk.content))  # complete sentences are shown/spoken at once
                         cut_off = cut_off or was_cut_off(chunk)

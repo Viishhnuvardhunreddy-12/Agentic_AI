@@ -228,7 +228,7 @@ def _split_sentences(paragraph: str) -> list[str]:
     return re.split(r"(?<=[.!?\u0964])\s+(?=[^\s\d])|(?<=\]\.)\s+(?=\d)|(?<=\d\.)\s+(?=\d)", paragraph)
 
 
-def _drop_sentences(answer: str, bad: Callable[[str], bool]) -> tuple[str, list[str]]:
+def drop_sentences(answer: str, bad: Callable[[str], bool]) -> tuple[str, list[str]]:
     kept, dropped = [], []
     for paragraph in answer.split("\n"):
         good = []
@@ -251,7 +251,7 @@ def drop_unsupported_dates(answer: str, known: set[tuple[int, ...]],
         if claimed_dates(sent) - known:
             return True
         return known_numbers is not None and bool(claimed_numbers(sent) - known_numbers)
-    return _drop_sentences(answer, bad)
+    return drop_sentences(answer, bad)
 
 
 # "create a folder /reports, research Nipah virus, put it in a PDF and save it in /reports":
@@ -304,7 +304,7 @@ def split_long_paragraphs(text: str, per_paragraph: int = 4) -> str:
 
 def drop_task_talk(answer: str) -> tuple[str, list[str]]:
     """Sentences where the model talks about not being able to make files or folders."""
-    return _drop_sentences(answer, lambda s: bool(_ABOUT_TASK.search(s) and _CANT.search(s)))
+    return drop_sentences(answer, lambda s: bool(_ABOUT_TASK.search(s) and _CANT.search(s)))
 
 
 def page_date(r: SearchResult, page: Page) -> str:

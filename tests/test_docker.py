@@ -69,3 +69,10 @@ def test_the_image_can_write_hindi_and_telugu_pdfs():
     assert "fonts-dejavu-core" in dockerfile and "fonts-noto-core" in dockerfile
     requirements = (ROOT / "requirements.txt").read_text().splitlines()
     assert any(line.startswith("uharfbuzz~=") for line in requirements)  # not left out of the image
+
+
+def test_the_image_can_read_text_in_pictures():
+    from app.tools.ocr import INSTALL
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    packages = INSTALL.removeprefix("sudo apt install ").split()
+    assert len(packages) == 3 and all(p in dockerfile for p in packages)

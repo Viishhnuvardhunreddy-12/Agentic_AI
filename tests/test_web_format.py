@@ -275,3 +275,22 @@ def test_copying_leaves_the_stars_out():
 
 def test_a_rule_between_paragraphs_is_not_text():
     assert js("parseReply", "One.\n\n---\n\nTwo.") == [{"type": "p", "text": "One."}, {"type": "p", "text": "Two."}]
+
+
+# ---------------------------------------------------------------- answers about a picture
+def test_the_notes_below_an_answer_about_a_picture():
+    from app.agents.picture_agent import NO_READER
+    from app.tools.pictures import HARD_TO_READ, LEFT_OUT, NOTE_STARTS
+
+    blocks = js("parseReply", f"The total is 957.\n\n{LEFT_OUT}\n\n{HARD_TO_READ}\n\n{NO_READER}")
+    assert [b["type"] for b in blocks] == ["p", "note", "note", "note"]
+    assert blocks[1]["text"] == LEFT_OUT[1:-1] and blocks[1]["caution"]
+    for start in NOTE_STARTS:  # each one the agent can write
+        full = start if start.endswith(")") else f"{start} and so on)"
+        assert js("parseReply", f"It is a bill.\n\n{full}")[-1]["type"] == "note", start
+    assert js("parseReply", "It is a bill.\n\n(It is from a shop.)")[-1]["type"] == "p"
+
+
+def test_a_picture_in_the_activity_list():
+    assert js("describeEvent", {"event": "picture_read", "words": 12})["detail"] == "12 words of text in it"
+    assert js("describeEvent", {"event": "picture_read", "words": 0})["detail"] == "No text found in it"

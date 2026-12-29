@@ -677,7 +677,7 @@ Agentic_AI/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         real router on 31 prompts + 22 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     890 unit tests, fake models, no Ollama needed
+├── tests/                     912 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -1384,6 +1384,7 @@ flowchart TB
 | "remember that my manager is Ravi", "my name is Vishnu, remember that" | saved as *manager = Ravi*; a new value replaces the old one, and the reply says what it was |
 | "keep my name as Vishnu and my manager name as Ravi" | the same: every part must be a fact, otherwise it is a normal message |
 | "change my manager to Kumar" | changes an entry that is already saved |
+| "what is my name", "who is my manager" | "Your name is Vishnu.", at once, by code (the model once answered "My name is ...") |
 | "what is my name" (nothing saved) | asks you for it, and keeps your answer |
 | "remember that" (alone) | takes your previous message, never the assistant's answer |
 | "remember to call Ravi at 5" | not saved: the assistant can't set reminders, and says so |

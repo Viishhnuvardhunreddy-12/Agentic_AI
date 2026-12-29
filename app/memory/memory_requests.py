@@ -24,7 +24,7 @@ from typing import Literal
 
 from app.graph.routing import _MAKES_SOMETHING, _POLITE, asks_for_file
 
-Action = Literal["save", "save_previous", "update", "not_saved", "reminder", "list", "forget", "forget_all", "search",
+Action = Literal["save", "save_previous", "update", "fact", "not_saved", "reminder", "list", "forget", "forget_all", "search",
                  "delete_chat"]
 
 
@@ -76,7 +76,10 @@ _NOT_A_NAME = _rx(r"^(?:the|an?|it|is|are|as|this|that|in|on|at|to|for|of|out|of
                   r"confidential|safe|anonymous|short|planned|please)\b|\b(?:in|on|to|at|of)\s+(?:the|this|that|it)\b")
 # "my manager is on leave": that isn't who the manager is, so it stays a sentence
 _NOT_A_VALUE = _rx(r"^(?:on|in|at|not|very|going|coming|leaving|always|never|from|also|now|so|too|away|"
-                   r"back|here|there|because|about|the\s+one)\b")
+                   r"back|here|there|because|about|the\s+one|"
+                   # "mera naam kya hai" asks for the name, it doesn't tell it
+                   r"what|who|which|where|when|kya|kaun|kahan|kab|kaise|enti|emiti|evaru)\b|"
+                   r"^(?:क्या|कौन|कहाँ|कब|कैसे|ఏమిటి|ఏంటి|ఎవరు)")
 _I = _rx(r"^(?:i|i'm|i’m|im|i've|i’ve|we|we're|my|our|main|mai|mujhe|मैं|मुझे|nenu|నేను)\s+\S")
 _VERB = _rx(r"\b(?:is|are|was|were|am|has|have|had|likes?|loves?|hates?|prefers?|wants?|needs?|lives?|"
             r"works?|uses?|speaks?|should|must|will|can|always|never|hai|hain|hoon)\b|['’](?:s|m|re)\s|है")

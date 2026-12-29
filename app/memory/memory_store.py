@@ -26,7 +26,8 @@ _TABLE = """CREATE TABLE IF NOT EXISTS facts (
 
 PROMPT_INTRO = (
     "Facts the user asked you to remember. Use them when they fit the request, for example the "
-    "user's name in an email instead of a [placeholder]. Don't mention them when they don't matter."
+    "user's name in an email instead of a [placeholder]. They are about the user, not about you: say "
+    "'your name is ...', never 'my name is ...'. Don't mention them when they don't matter."
 )
 
 

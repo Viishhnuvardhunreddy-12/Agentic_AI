@@ -408,8 +408,8 @@ def test_a_one_word_answer_to_that_question(make):
 def test_a_name_said_in_this_chat_is_still_known_here(make):
     w = make()
     w.ask("my name is viishhnu")
-    w.ask("what is my name")
-    assert len(w.model.seen) == 2  # the chat model answers from the conversation
+    assert w.ask("what is my name") == "Your name is Viishhnu."
+    assert facts(w) == [] and len(w.model.seen) == 1  # known in this chat, not saved
 
 
 def test_other_questions_about_me_stay_in_the_chat(make):
@@ -450,3 +450,67 @@ def test_a_problem_gets_help_not_a_memory_note(make):
     w = make()
     w.model.responses = ["Which error do you see?"]
     assert w.ask("my code is broken") == "Which error do you see?"
+
+
+# the 4B model answered "My name is Viishhnu." and three rambling sentences (laptop, 29 Dec 2026)
+@pytest.mark.parametrize("question,answer", [
+    ("what is my name", "Your name is Viishhnu."),
+    ("What's my name?", "Your name is Viishhnu."),
+    ("do you know my name", "Your name is Viishhnu."),
+    ("who am i?", "Your name is Viishhnu."),
+    ("who is my manager", "Your manager is Sujeeth."),
+    ("what is my manager's name?", "Your manager is Sujeeth."),
+    ("who is my vice president", "Your vice president is Sujeeth."),
+    ("mera naam kya hai", "Aapka naam Viishhnu hai."),
+    ("mera manager kaun hai", "Aapka manager Sujeeth hai."),
+])
+def test_a_question_about_a_saved_fact_is_answered_by_code(make, question, answer):
+    w = make()
+    w.ask("please keep my name as viishhnu and my manager/vice president name is sujeeth", "old")
+    assert w.ask(question, "new") == answer
+    assert w.model.seen == [] and w.routed == []
+
+
+def test_what_was_said_last_in_this_chat_wins(make):
+    w = make()
+    w.store.save(Fact("manager", "Ravi"))
+    w.ask("my manager is Sujeeth")
+    assert w.ask("who is my manager") == "Your manager is Sujeeth."
+    assert facts(w) == [("manager", "Ravi")]
+
+
+def test_a_longer_question_still_goes_to_the_model(make):
+    w = make()
+    w.store.save(Fact("name", "Viishhnu"))
+    w.ask("what is my name in Telugu script")
+    w.ask("write a poem about my name")
+    assert len(w.model.seen) == 2 and "your name is" in w.system.lower()  # told whose name it is
+
+
+def test_what_was_saved_or_forgotten_later_in_the_chat_counts(make):
+    w = make()
+    w.ask("my manager is Ravi")
+    w.ask("remember that my manager is Kumar")
+    assert w.ask("who is my manager") == "Your manager is Kumar."
+    w.ask("my name is viishhnu")
+    w.ask("remember that")
+    w.ask("forget my name")
+    assert "don't have your name saved" in w.ask("what is my name")
+
+
+def test_the_words_alone_are_not_a_question(make):
+    w = make()
+    w.store.save(Fact("name", "Viishhnu"))
+    w.ask("my name")  # e.g. the answer to "Which name should I put in the letter?"
+    assert len(w.model.seen) == 1
+    assert w.ask("my name?") == "Your name is Viishhnu."
+
+
+def test_asking_in_hindi_first_changes_nothing(make):
+    w = make()
+    w.store.save(Fact("name", "Viishhnu"))
+    w.ask("mera naam kya hai")
+    assert w.ask("who am i") == "Your name is Viishhnu."
+    w.ask("mera naam kya hai")
+    w.ask("remember that")
+    assert facts(w)[0] == ("name", "Viishhnu") and "kya" not in str(facts(w)).lower()

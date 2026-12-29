@@ -278,3 +278,14 @@ def test_facts_the_user_only_mentions():
                  "call me tomorrow", "hello", "my code is broken", "my internet is slow", "my head is hurting"):
         assert not only_facts(text), text
     assert only_facts("my wife name is priya")
+
+
+@pytest.mark.parametrize("text", [
+    "mera naam kya hai", "mera manager kaun hai", "मेरा नाम क्या है", "meri company kya hai", "na peru enti",
+    "నా పేరు ఏమిటి", "my name is what", "my manager is who",
+])
+def test_a_question_is_never_a_fact(text):
+    """"mera naam kya hai" (what is my name) was read as: my name is Kya."""
+    from app.memory.memory_requests import only_facts, stated_facts
+
+    assert not [f for f in stated_facts(text) if f.label] and not only_facts(text)

@@ -56,7 +56,7 @@ and a deleted chat is really gone.
 
 The model promised to keep a name that wasn't saved. Promises are now removed by code
 (`app/memory/promises.py`), more wordings are known, a missing fact is asked for, and code fills
-"[Your Name]" in letters. Details: CLAUDE.md, "Laptop run (29 Dec 2026, 890 tests)".
+"[Your Name]" in letters. Details: CLAUDE.md, "Laptop run (29 Dec 2026, 912 tests)".
 
 ## Parts
 

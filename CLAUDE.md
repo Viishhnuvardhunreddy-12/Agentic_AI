@@ -781,7 +781,7 @@ Design: `docs/superpowers/specs/2026-12-29-memory-design.md`. No new package, no
   query model leaked the saved name on purpose: the search went out without it. Laptop next: does
   the real 4B model use the facts in an email, and leave them out when they don't fit?
 
-### Laptop run (29 Dec 2026, 890 tests)
+### Laptop run (29 Dec 2026, 912 tests)
 
 "please keep my name as viishhnu and my manager/vice president name is sujeeth" -> the chat model
 said "Got it! I'll keep your name ... in any future communications"; nothing was saved. In a new
@@ -798,6 +798,12 @@ the whole rest as the name, and "mera naam X yaad rakho" saved the message befor
   it is shown or spoken (`LiveReply(edit=...)`; not in a poem or letter the user asked for) and adds
   "I haven't saved this for new chats. To keep it, say: remember that." Also after a message that only
   tells who the user is (`only_facts`: name, manager, email, ...; not "my code is broken").
+- Second run, same day: "what is my name" -> the model said "My name is Viishhnu." and rambled for
+  5.6 s. Questions about a saved fact (or one told in this chat: the last one counts) are now answered
+  by code (`tell_fact`): "Your name is Viishhnu.", "Aapka naam Viishhnu hai." Longer questions
+  ("... in Telugu script") still go to the model; its prompt says the facts are about the user.
+  Found while checking: "mera naam kya hai" was parsed as the fact name = "Kya"; question words are
+  never a value now.
 - "what is my name" with nothing saved or said: a fixed reply that asks for it (no model); the fact
   given right after that is saved, also as one word ("sujeeth").
 - `MemoryStore.fill`: code puts saved facts into "[Your Name]", "[Manager's Name]", "[Your Job Title]",
@@ -853,7 +859,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Web search only when needed: router prompt + code (search requests, conversions, sums) | built 17 Dec 2026 (463 tests); laptop 17 Dec: code checks 16/16; the Tirumala conversation next |
 | + | Writing in the chat: confident chat prompt, emails in chat not files, last-turn answers, "clear" | built 17 Dec 2026 (520 tests); laptop 17 Dec: an email written in the chat, router eval 28/31 |
 | + | Hindi and Telugu in PDFs (Noto fonts, HarfBuzz shaping) and Word files | built 17 Dec 2026 (548 tests with the chat-writing work); laptop 17 Dec: 548 passed, Hindi PDF readable; Telugu PDF and Hindi Word file next |
-| + | Memory: saved facts, search in old chats, delete a chat (SQLite) | built 29 Dec 2026 (775 tests); laptop 29 Dec: "keep my name as ..." was missed, fixed (890 tests); recheck next |
+| + | Memory: saved facts, search in old chats, delete a chat (SQLite) | built 29 Dec 2026 (775 tests); laptop 29 Dec: "keep my name as ..." was missed, fixed (912 tests); recheck: name saved and used |
 | + | Web page redesign: letters with blanks, documents view, steps, light and dark | built 29 Dec 2026 (811 tests); laptop 29 Dec: the page and the email letter work with the real model |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 

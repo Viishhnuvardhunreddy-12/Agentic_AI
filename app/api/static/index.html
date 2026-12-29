@@ -3,68 +3,139 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Local assistant</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/fonts/anek-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/app.js" defer></script>
+  <script type="module" src="/static/app.js"></script>
 </head>
 <body>
-  <aside class="sidebar">
-    <div class="brand">
-      <h1>Local assistant</h1>
-      <p id="model" class="muted"></p>
-    </div>
-    <button id="new-thread" type="button" class="primary wide">New conversation</button>
-    <nav aria-label="Views" class="tabs">
-      <button type="button" class="tab" data-view="chat" aria-pressed="true">Chat</button>
-      <button type="button" class="tab" data-view="activity" aria-pressed="false">Activity</button>
+  <!-- icons: drawn here once, used as <use href="#i-name"> -->
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3.5h8l4.5 4.5v12.5H6zM14 3.5V8h4.5M9 12.5h6M9 16h6"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12.5h4l2.5-7 4.5 13 2.5-6H21"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 6.5h15M9.5 6.5v-2h5v2M6.5 6.5l1 13h9l1-13M10.5 10.5v5M13.5 10.5v5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M8.5 8.5h11v11h-11zM15.5 8.5v-4h-11v11h4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5.5M6 11.5l6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v13.5M6 12.5l6 6 6-6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><path d="M7 7h10v10H7z" fill="currentColor"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></symbol>
+    <symbol id="i-open" viewBox="0 0 24 24"><path d="M10 5H5v14h14v-5M14 4.5h5.5V10M19 5l-8.5 8.5"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="m5 19 1-4L16 5l3 3L9 18zM14 7l3 3"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><path d="M3.5 6h17v12h-17zM4 6.5l8 6.5 8-6.5"/></symbol>
+    <symbol id="i-web" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17"/></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 4h10v16l-5-4-5 4z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.5l3.5 2"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16v.5"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  </svg>
+
+  <a class="skip" href="#input">Skip to the message box</a>
+
+  <!-- always visible on a wide window; opens over the page on a narrow one -->
+  <aside id="sidebar" class="sidebar" popover aria-label="Conversations and views">
+    <p class="brand"><img src="/static/icon.svg" alt="" width="28" height="28"> Local assistant</p>
+
+    <button id="new-thread" type="button" class="new"><svg><use href="#i-plus"/></svg> New conversation</button>
+
+    <nav aria-label="Views" class="views">
+      <button type="button" data-view="documents"><svg><use href="#i-file"/></svg> Documents</button>
+      <button type="button" data-view="activity"><svg><use href="#i-pulse"/></svg> Activity</button>
     </nav>
-    <h2 class="label">Conversations</h2>
-    <ul id="threads" class="threads"></ul>
+
+    <div class="find">
+      <svg><use href="#i-search"/></svg>
+      <label for="find" class="visually-hidden">Find a conversation</label>
+      <input id="find" type="search" placeholder="Find a conversation" autocomplete="off" aria-keyshortcuts="Control+K">
+      <kbd>Ctrl K</kbd>
+    </div>
+
+    <div id="threads" class="threads"></div>
+
+    <p id="place" class="place"><span class="dot"></span><span><b>On this laptop</b><span id="model"></span></span></p>
   </aside>
 
-  <main>
-    <section id="chat-view" class="view" aria-label="Chat">
-      <div id="messages" class="messages" aria-live="polite"></div>
-      <div id="approval" class="approval" hidden>
-        <h2>Approval needed</h2>
-        <pre id="approval-summary"></pre>
-        <div class="row">
-          <button id="approve" type="button" class="primary">Approve</button>
-          <button id="decline" type="button">Decline</button>
-        </div>
+  <main id="main">
+    <section id="chat-view" class="view chat" aria-labelledby="chat-title">
+      <header class="bar">
+        <button type="button" class="icon-button menu" popovertarget="sidebar" aria-label="Conversations"><svg><use href="#i-menu"/></svg></button>
+        <h1 id="chat-title" tabindex="-1">New conversation</h1>
+        <button id="delete-this" type="button" class="icon-button" aria-label="Delete this conversation" hidden><svg><use href="#i-trash"/></svg></button>
+      </header>
+
+      <div id="scroller" class="scroller" tabindex="0" role="region" aria-label="Messages">
+        <div id="messages" class="messages"></div>
+        <div id="end" class="end"></div>
       </div>
-      <form id="composer" class="composer">
-        <label for="input" class="visually-hidden">Message</label>
-        <textarea id="input" rows="2" maxlength="4000"
-                  placeholder="Ask, search the web, write an email or make a document... (Enter sends, Shift+Enter for a new line, clear starts a new conversation)"></textarea>
-        <div class="row">
-          <button id="send" type="submit" class="primary">Send</button>
-          <button id="stop" type="button" hidden>Stop</button>
-        </div>
-      </form>
-      <p id="status" class="status muted" role="status"></p>
+
+      <div class="dock">
+        <button id="latest" type="button" class="latest" hidden><svg><use href="#i-down"/></svg> Latest message</button>
+
+        <section id="approval" class="approval" aria-labelledby="approval-title" tabindex="-1" hidden>
+          <h2 id="approval-title"><mark>Needs your approval</mark></h2>
+          <div id="approval-summary" class="approval-summary"></div>
+          <div class="row">
+            <button id="approve" type="button" class="solid"><svg><use href="#i-check"/></svg> Approve</button>
+            <button id="decline" type="button">Decline</button>
+            <p class="muted">Nothing changes until you choose.</p>
+          </div>
+        </section>
+
+        <form id="composer" class="composer">
+          <label for="input" class="visually-hidden">Message</label>
+          <textarea id="input" rows="1" maxlength="4000" aria-describedby="hint"
+                    placeholder="Ask, search the web, write an email or make a document"></textarea>
+          <div class="row">
+            <p id="hint" class="hint"><kbd>Enter</kbd> sends, <kbd>Shift</kbd> <kbd>Enter</kbd> starts a new line</p>
+            <button id="stop" type="button" hidden><svg><use href="#i-stop"/></svg> <span>Stop</span></button>
+            <button id="send" type="submit" class="solid"><svg><use href="#i-up"/></svg> Send</button>
+          </div>
+        </form>
+      </div>
     </section>
 
-    <section id="activity-view" class="view" aria-label="Activity" hidden>
-      <div class="row space">
-        <h2>File and document activity</h2>
+    <section id="documents-view" class="view page" aria-labelledby="documents-title" hidden>
+      <header class="page-head">
+        <button type="button" class="icon-button menu" popovertarget="sidebar" aria-label="Conversations"><svg><use href="#i-menu"/></svg></button>
+        <div>
+          <h1 id="documents-title" tabindex="-1">Documents</h1>
+          <p id="documents-place" class="muted"></p>
+        </div>
+      </header>
+      <div id="kinds" class="kinds" role="group" aria-label="Show"></div>
+      <ul id="documents" class="documents"></ul>
+      <p id="reads" class="muted foot"></p>
+    </section>
+
+    <section id="activity-view" class="view page" aria-labelledby="activity-title" hidden>
+      <header class="page-head">
+        <button type="button" class="icon-button menu" popovertarget="sidebar" aria-label="Conversations"><svg><use href="#i-menu"/></svg></button>
+        <div>
+          <h1 id="activity-title" tabindex="-1">Activity</h1>
+          <p class="muted">Everything the assistant did, newest first. Kept on this laptop.</p>
+        </div>
         <button id="refresh" type="button">Refresh</button>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Time</th><th>Event</th><th>Details</th></tr></thead>
-          <tbody id="audit"></tbody>
-        </table>
-      </div>
-      <h2>App log (last 150 lines)</h2>
-      <pre id="log" class="log"></pre>
-      <h2>Documents folders</h2>
-      <ul id="folders" class="plain"></ul>
+      </header>
+      <div id="audit" class="audit"></div>
+      <details class="log">
+        <summary><svg><use href="#i-chevron"/></svg> App log, last 150 lines</summary>
+        <pre id="log" tabindex="0" aria-label="App log"></pre>
+      </details>
     </section>
   </main>
 
+  <!-- the one place that speaks to screen readers -->
+  <p id="status" class="visually-hidden" role="status"></p>
+
   <dialog id="delete-dialog" aria-labelledby="delete-title">
-    <h1 id="delete-title">Delete this conversation?</h1>
+    <h2 id="delete-title">Delete this conversation?</h2>
     <p id="delete-name"></p>
     <p class="muted">This can't be undone. Documents made in it are kept.</p>
     <form method="dialog" class="row">

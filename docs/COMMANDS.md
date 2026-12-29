@@ -60,7 +60,7 @@ folder with the virtual environment active (section 1).
 | `python -m app.main --voice` | Starts with voice on: press Enter on an empty line to speak. |
 | `python -m app.main --thread work --debug --voice` | Options can be combined. |
 | `Ctrl+C` (at the `you>` prompt) | Leaves the chat. The conversation is saved. |
-| `python -m app.web` | Starts the web page instead of the terminal chat (Stage 8). It prints a link like `http://127.0.0.1:8765/?token=...`; open it in your browser on this laptop. The page has chat, Approve/Decline buttons for document changes, your earlier conversations and an Activity tab (recent actions, the app log, the documents folders). While research or a document is worked on, grey lines show each step, and Stop also ends it between steps. `Ctrl+C` in the terminal stops the server. |
+| `python -m app.web` | Starts the web page instead of the terminal chat (Stage 8). It prints a link like `http://127.0.0.1:8765/?token=...`; open it in your browser on this laptop. The page has chat, Approve/Decline buttons for document changes, your earlier conversations by day, a **Documents** view (open or download what it made) and an **Activity** view (what it did, in plain words, and the app log). While it works you see each step, and Stop also ends it between steps. An email or letter shows its open details highlighted: type them in, then press Copy. `Ctrl+K` finds a conversation. Light or dark follows your laptop's setting. `Ctrl+C` in the terminal stops the server. |
 | `python -m app.web --open` | Same, and opens the link in your browser for you. |
 | `python -m app.web --port 8800` | Uses another port if 8765 is taken. |
 
@@ -214,6 +214,7 @@ Unit tests use fake models: no Ollama or internet needed. Evaluations use the re
 |---|---|
 | `pytest` | Runs all unit tests; the last line shows how many passed (one dot per passed test above it). Don't add `-q`: the project already sets it, and a second `-q` hides that last line. |
 | `pytest tests/test_voice.py` | Runs one test file only. |
+| `pytest tests/test_web.py tests/test_web_format.py` | Checks the web page: security, documents, and how replies are shown. An `s` (skipped) in the second file means Node isn't installed; the app doesn't need it. |
 | `pytest tests/test_pdf_indic.py` | Checks Hindi and Telugu documents: the right fonts, joined letters, every word reads back. An `s` (skipped) means the Noto fonts are missing. |
 | `pytest tests/test_memory_requests.py tests/test_memory_store.py tests/test_memory_agent.py tests/test_conversations.py` | Checks the memory: what counts as "remember ...", that facts never reach a web search, and that a deleted conversation is really gone from the file. |
 | `python -m benchmarks.router_eval` | Checks that the router sends 31 sample messages to the right agent (chat, research, document, multi_step; conversions and simple questions must NOT be searched, an email without a file is chat), and 21 messages that code decides (file requests get the fixed reply, "look up ..." is searched, conversions and "email likho" go to chat, "remember ..." goes to the memory). |

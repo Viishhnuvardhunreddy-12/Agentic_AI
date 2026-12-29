@@ -664,7 +664,7 @@ Agentic_AI/
 │   │   ├── live_reply.py      LiveReply (sentence by sentence), ReplyStream (pieces + progress notes)
 │   │   └── workflow.py        build_graph(): wires nodes + edges, compiles with checkpointer
 │   ├── api/                   web UI: server.py (FastAPI, security checks), turns.py (TurnRunner, SSE),
-│   │                          static/ (index.html, app.js, style.css)
+│   │                          static/ (index.html, app.js, render.js, format.js, style.css, fonts/)
 │   ├── voice/                 speech_to_text.py, text_to_speech.py, audio_io.py, vad.py,
 │   │                          voice_interface.py, download.py
 │   └── memory/
@@ -676,7 +676,7 @@ Agentic_AI/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         real router on 31 prompts + 21 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     775 unit tests, fake models, no Ollama needed
+├── tests/                     811 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -728,6 +728,8 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_memory_store.py` | Facts survive a restart; a new value replaces the old; forgotten text is gone from the file; the total length is limited; saved values are taken out of a search query unless you wrote them |
 | `test_memory_agent.py` | Inside the real graph: a fact saved in one chat is used in another; **a web page or document can't add a fact**; the research model never sees the facts or memory replies; "forget everything" waits for approval; the audit log has no content |
 | `test_conversations.py` | Titles, dates and order; search by topic (also misspelt), by day; memory replies aren't found; **a deleted conversation's text is gone from the database files** while the app is still running |
+| `test_web.py` | The web page's security (token, host, origin, strict policy, no `innerHTML`), streamed turns, approvals, stop, deleting; only listed page files and only the assistant's own documents are served; a document with HTML in it is shown as text |
+| `test_web_format.py` | How the page reads a reply (runs in Node, skipped without it): letters and their blanks, sources, saved documents, approval previews, day groups; made from the app's real texts; every activity event has a plain sentence |
 | `test_config.py` | Defaults point only to localhost; environment variables override settings; settings from before Dec 2026 (`ASSISTANT_OPEN_APPS`, ...) are ignored |
 | `test_permissions.py` | `..` traversal, absolute paths outside roots, `/etc`, `~/.ssh`, hidden folders inside roots and **symlink escapes** are all blocked; home folder or `/` can't be a root; root names like "Downloads" map correctly |
 | `test_document_tools.py` | Markdown parsing; every format is written and read back; model text can't inject PDF markup; **never overwrites** (second file gets " (1)"); `../../.ssh/...` names stay in `generated_documents/texts/`; each type goes to its folder; old flat documents still count as the assistant's; Markdown sources of old and new documents don't collide; `find_document` (exact, one clear spelling match, "which one?"); spreadsheet `=` cells stay text, numbers become numbers, leading zeros stay; PDF page and character caps; paths outside the allowed folders, missing, unsupported and corrupt files are refused with clear messages; reads and writes are audited |
@@ -1036,7 +1038,31 @@ cookie), Host and Origin checks (DNS rebinding, other websites), a strict Conten
 (no inline script, nothing from the internet), and the page inserts text only with
 `textContent`. Each conversation in the list has a Delete button (shown when you point at it or
 reach it with the keyboard) with a confirmation. A delete is refused (409) while a turn runs,
-because that turn would write the conversation back. Stop ends a live chat answer at its next sentence, and a research or document turn
+because that turn would write the conversation back.
+
+**How a reply becomes the page (redesigned 29 December 2026):**
+
+```mermaid
+flowchart LR
+    T["reply text"] --> F["format.js<br/>text to blocks<br/>(no page access)"]
+    F --> R["render.js<br/>blocks to elements<br/>(as text, never HTML)"]
+    R --> P["paragraphs, lists, tables"]
+    R --> L["letter with blanks<br/>fill in, then Copy"]
+    R --> D["file card<br/>Open or Download"]
+    R --> S["numbered sources"]
+    D -->|"GET /api/documents/pdfs/x.pdf"| O["server looks the name up in<br/>the assistant's own documents"]
+```
+
+| Part of the page | What it does |
+|---|---|
+| Steps | while it works, each step appears with the time; afterwards they fold into one line |
+| Letter | [placeholders] are fields; the same one fills in everywhere; nothing typed there is saved |
+| Documents | everything the assistant made, by type; "Change it" starts a request for you |
+| Approval | takes the place of the message box; shows old and new lines; no button is pre-selected |
+| Activity | the audit log in plain sentences, and the app log |
+
+The font (Anek, for English, Hindi and Telugu) comes from the project folder, so the page loads
+nothing from the internet. Stop ends a live chat answer at its next sentence, and a research or document turn
 at its next step.
 
 ## A21. Docker

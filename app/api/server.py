@@ -21,17 +21,19 @@ import hmac
 import logging
 from collections import deque
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse,
+                               RedirectResponse, StreamingResponse)
 from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
 
 from app.api.turns import Busy, TurnRunner, sse
-from app.memory.checkpointer import list_threads
-from app.memory.conversations import delete_conversation
+from app.memory.conversations import delete_conversation, load_conversations
+from app.tools.document_tools import DocumentTools, human_size
 
 log = logging.getLogger(__name__)
 
@@ -40,13 +42,19 @@ COOKIE = "assistant_token"
 MAX_MESSAGE_CHARS = 4000
 SECURITY_HEADERS = {
     "Content-Security-Policy": ("default-src 'none'; script-src 'self'; style-src 'self'; "
-                                "img-src 'self'; connect-src 'self'; base-uri 'none'; "
+                                "font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; "
                                 "form-action 'none'; frame-ancestors 'none'"),
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
 }
+# The files the page may ask for, found once at start: a name from the browser is only looked up.
+PAGE_FILES = {p.relative_to(STATIC).as_posix(): p for p in STATIC.rglob("*")
+              if p.suffix in (".js", ".css", ".svg", ".woff2")}
+# How a document opens in the browser. Text is never served as a page (nosniff + text/plain), so
+# a document that quotes HTML can't run it; Word and Excel files are downloaded.
+SHOWN_IN_BROWSER = {".pdf": "application/pdf", ".md": "text/plain", ".txt": "text/plain"}
 LOCKED_PAGE = """<!doctype html><meta charset="utf-8"><title>Local assistant</title>
 <p style="font-family:sans-serif">Open the link the assistant printed in the terminal
 (it ends with <code>?token=...</code>).</p>"""
@@ -62,7 +70,7 @@ class Approval(BaseModel):
 
 def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpoint_db: Path,
                audit: Any, info: dict[str, Any], log_file: Path,
-               new_thread_id: Callable[[], str]) -> FastAPI:
+               new_thread_id: Callable[[], str], documents: DocumentTools | None = None) -> FastAPI:
     app = FastAPI(title="Local assistant", docs_url=None, redoc_url=None, openapi_url=None)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     origins = {f"http://{h}" for h in hosts}
@@ -99,11 +107,13 @@ def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpo
             return HTMLResponse(LOCKED_PAGE, status_code=401)
         return FileResponse(STATIC / "index.html")
 
-    @app.get("/static/{name}")
+    @app.get("/static/{name:path}")
     def static(name: str):
-        if name not in ("app.js", "style.css"):
+        file = PAGE_FILES.get(name)
+        if file is None:
             raise HTTPException(404)
-        return FileResponse(STATIC / name)
+        keep = {"Cache-Control": "private, max-age=31536000, immutable"} if file.suffix == ".woff2" else None
+        return FileResponse(file, headers=keep)
 
     # ------------------------------------------------------------------ conversations
     def messages_of(thread_id: str) -> list[dict[str, str]]:
@@ -125,12 +135,8 @@ def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpo
 
     @app.get("/api/threads")
     def threads():
-        out = []
-        for tid in list_threads(checkpoint_db)[:100]:
-            msgs = messages_of(tid)
-            first = next((m["text"] for m in msgs if m["role"] == "user"), "")
-            out.append({"id": tid, "title": first[:60] or "(empty)", "messages": len(msgs)})
-        return out
+        return [{"id": c.id, "title": c.title, "messages": len(c.messages), "updated": c.updated.isoformat()}
+                for c in load_conversations(checkpoint_db, limit=100)]
 
     @app.post("/api/threads")
     def new_thread():
@@ -185,6 +191,38 @@ def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpo
     def stop():
         runner.stop()
         return {"ok": True}
+
+    # ------------------------------------------------------------------ documents
+    def own_documents() -> dict[str, Path]:
+        """The assistant's documents by their place in its folder: "pdfs/report.pdf". A request
+        is looked up here; no path from the browser is ever joined to a folder."""
+        if documents is None:
+            return {}
+        root = documents.output_dir
+        return {p.relative_to(root).as_posix(): p for p in documents.own_documents()
+                if p.resolve().is_relative_to(root)}
+
+    @app.get("/api/documents")
+    def list_documents():
+        out = []
+        for name, path in own_documents().items():
+            stat = path.stat()
+            out.append({"path": name, "name": path.name, "type": path.suffix.lower().lstrip("."),
+                        "size": human_size(stat.st_size),
+                        "modified": datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat()})
+        return out
+
+    @app.get("/api/documents/{name:path}")
+    def open_document(name: str):
+        path = own_documents().get(name)
+        if path is None:
+            return PlainTextResponse("That document is no longer in the assistant's folder.", status_code=404)
+        audit.record("doc_opened", path=name)
+        shown = SHOWN_IN_BROWSER.get(path.suffix.lower())
+        # the page's own policy would also bind the browser's PDF viewer
+        policy = {"Content-Security-Policy": "frame-ancestors 'none'"} if shown == "application/pdf" else None
+        return FileResponse(path, media_type=shown, filename=path.name, headers=policy,
+                            content_disposition_type="inline" if shown else "attachment")
 
     # ------------------------------------------------------------------ activity
     @app.get("/api/audit")

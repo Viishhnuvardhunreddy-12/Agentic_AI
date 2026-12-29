@@ -1,140 +1,238 @@
-"use strict";
-// Local assistant web UI. Everything is inserted as text (textContent), never as HTML: replies
-// can quote web pages and documents, which must not run code here.
+// Local assistant web UI: conversations, turns, approvals, documents and activity.
+// Replies are inserted as text, never as HTML (render.js): they can quote web pages and
+// documents, which must not run code here.
+import { dateWords, dayGroup, describeEvent } from "./format.js";
+import { announce, copyButton, documentIcon, h, icon, KIND_WORDS, openDocument, renderReply, renderSummary } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
-const state = { thread: localStorage.getItem("thread") || "", busy: false, live: null, progress: null, deleting: "" };
+const state = { thread: localStorage.getItem("thread") || "", threads: [], busy: false, turn: null,
+  view: "chat", kind: "", deleting: "" };
+const VIEWS = ["chat", "documents", "activity"];
+
+class Unreachable extends Error {}
 
 async function api(path, options = {}) {
-  const res = await fetch(path, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-  });
+  let res;
+  try {
+    res = await fetch(path, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
+  } catch {
+    connected(false);
+    throw new Unreachable("The assistant isn't running. Start it again in the terminal and open the new link it prints.");
+  }
+  connected(res.status !== 401);
+  if (res.status === 401) throw new Error("This page's link has expired. Open the new link printed in the terminal.");
   if (!res.ok) {
     const body = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(body.detail || res.statusText);
+    throw new Error(typeof body.detail === "string" ? body.detail : "The assistant couldn't read that message.");
   }
   return res;
 }
 
-// ---------------------------------------------------------------- rendering
-// links, and "/open chat-1a2b3c4d" on its own line (search results from old conversations)
-const LINK_RE = /(https?:\/\/[^\s)\]]+|^\/open [A-Za-z0-9_-]{1,64}$)/gm;
+const getJson = async (path) => (await api(path)).json();
+const chatUrl = (id, rest = "") => `/api/threads/${encodeURIComponent(id)}${rest}`;
 
-function fillText(el, text) {
-  // plain text with clickable http(s) links; nothing is parsed as HTML
-  el.textContent = "";
-  for (const part of text.split(LINK_RE)) {
-    if (part.startsWith("/open ")) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "open-chat";
-      b.textContent = "Open this conversation";
-      b.addEventListener("click", () => openFound(part.slice(6)));
-      el.appendChild(b);
-    } else if (/^https?:\/\//.test(part)) {
-      const a = document.createElement("a");
-      a.href = part;
-      a.textContent = part;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      el.appendChild(a);
-    } else if (part) {
-      el.appendChild(document.createTextNode(part));
-    }
-  }
+function connected(yes) {
+  $("place").dataset.off = String(!yes);
+  $("place").querySelector("b").textContent = yes ? "On this laptop" : "Not connected";
 }
 
-function addMessage(role, text) {
-  const box = $("messages");
-  box.querySelector(".empty")?.remove();
-  const msg = document.createElement("div");
-  msg.className = `msg ${role}`;
-  if (role !== "note" && role !== "progress") {
-    const who = document.createElement("span");
-    who.className = "who";
-    who.textContent = role === "user" ? "You" : "Assistant";
-    msg.appendChild(who);
-  }
-  const body = document.createElement("div");
-  fillText(body, text);
-  msg.appendChild(body);
-  box.appendChild(msg);
-  box.scrollTop = box.scrollHeight;
-  return body;
+// ---------------------------------------------------------------- the message list
+const scroller = $("scroller");
+let following = true;  // stay at the newest message until the user scrolls up
+
+function follow() {
+  if (following) scroller.scrollTop = scroller.scrollHeight;
 }
 
-function showEmpty() {
-  const p = document.createElement("p");
-  p.className = "empty";
-  p.textContent = "Ask a question, search the web, or make a PDF, Word, Excel or Markdown document. " +
-    "Changes to a document I made always wait for your approval.";
-  $("messages").appendChild(p);
+new IntersectionObserver(([end]) => {
+  if (state.view !== "chat") return;  // hidden: an answer may arrive meanwhile
+  following = end.isIntersecting;
+  $("latest").hidden = following;
+}, { root: scroller, rootMargin: "0px 0px 96px 0px" }).observe($("end"));
+
+function append(el) {
+  $("messages").querySelector(".welcome")?.remove();
+  $("messages").append(el);
+  follow();
+  return el;
 }
 
-function setBusy(busy, text = "") {
-  state.busy = busy;
-  $("send").disabled = busy || !$("approval").hidden;
-  $("stop").hidden = !busy;
-  $("new-thread").disabled = busy;
-  $("status").textContent = text;
+function addUserMessage(text) {
+  return append(h("article", { class: "msg user" }, h("span", { class: "visually-hidden" }, "You: "), h("p", {}, text)));
 }
 
-function showApproval(summary) {
-  $("approval").hidden = summary === null || summary === undefined;
-  $("approval-summary").textContent = summary || "";
-  $("input").disabled = !$("approval").hidden;  // answer the plan first
-  $("send").disabled = state.busy || !$("approval").hidden;
-  if (!$("approval").hidden) $("approve").focus();
+const context = (live = false) => ({ live, onOpenChat: openFound, onChange: askForChange });
+
+function addReply(text, { live = false } = {}) {
+  const body = h("div", { class: "text" });
+  const article = h("article", { class: "msg reply" }, h("span", { class: "visually-hidden" }, "Assistant: "), body);
+  const reply = { article, body, text: "" };
+  fillReply(reply, text, live);
+  append(article);
+  return reply;
+}
+
+function fillReply(reply, text, live) {
+  reply.text = text;
+  const blocks = renderReply(reply.body, text, context(live));
+  reply.article.classList.toggle("live", live);
+  reply.article.querySelector(".foot-row")?.remove();
+  // letters have their own Copy button, and a file card or a found chat isn't text to copy
+  const own = blocks.some((b) => ["letter", "document", "chat"].includes(b.type));
+  if (!live) reply.article.append(h("div", { class: "foot-row" }, !own && copyButton(() => reply.text)));
+}
+
+function addNotice(text, kind = "") {
+  announce(text);
+  return append(h("p", { class: "notice", "data-kind": kind }, kind === "error" && icon("alert"), h("span", {}, text)));
+}
+
+// ---------------------------------------------------------------- an empty conversation
+const STARTERS = [
+  { icon: "mail", title: "Write an email", text: "Write a leave email to my manager for [3 days]" },
+  { icon: "web", title: "Research and save", text: "Research [topic] and save it as a PDF" },
+  { icon: "table", title: "Make a spreadsheet", text: "Make an Excel sheet with [what it should list]" },
+  { icon: "file", title: "Read a document", text: "Summarise [file name] from Downloads" },
+];
+
+function greeting() {
+  const hour = new Date().getHours();
+  return hour >= 5 && hour < 12 ? "Good morning." : hour >= 12 && hour < 17 ? "Good afternoon." : "Good evening.";
+}
+
+function showWelcome() {
+  $("messages").replaceChildren(h("section", { class: "welcome" },
+    h("h2", {}, greeting(), h("br"), "What do you need?"),
+    h("div", { class: "starters" }, STARTERS.map((s) => h("button", { type: "button", onclick: () => fillInput(s.text) },
+      icon(s.icon), h("strong", {}, s.title), h("span", {}, ...withMarks(s.text))))),
+    h("p", { class: "muted" }, "Everything runs on this laptop. Only web searches go online.")));
+}
+
+function withMarks(text) {
+  return text.split(/(\[[^\]]+\])/).map((part) => (part.startsWith("[") ? h("mark", {}, part.slice(1, -1)) : part));
+}
+
+/** Put a text into the message box and select its [blank], so typing replaces it. */
+function fillInput(text) {
+  showView("chat");
+  const input = $("input");
+  input.value = text;
+  input.focus();
+  selectBlank();
+}
+
+function selectBlank() {
+  const input = $("input");
+  const m = /\[[^\]]+\]/.exec(input.value);
+  if (m) input.setSelectionRange(m.index, m.index + m[0].length);
+  else input.setSelectionRange(input.value.length, input.value.length);
+  return m;
+}
+
+const askForChange = (name) => fillInput(`In ${name}, change [what to change]`);
+const STARTER_BLANKS = [...STARTERS.map((s) => /\[[^\]]+\]/.exec(s.text)[0]), "[what to change]"];
+
+let hintTimer;
+function hint(text) {
+  const el = $("hint");
+  clearTimeout(hintTimer);
+  if (!el.normal) el.normal = [...el.childNodes];
+  el.replaceChildren(h("mark", {}, text));
+  announce(text);
+  hintTimer = setTimeout(clearHint, 4000);
+}
+
+function clearHint() {
+  if ($("hint").normal) $("hint").replaceChildren(...$("hint").normal);
 }
 
 // ---------------------------------------------------------------- conversations
 async function loadThreads() {
-  const threads = await (await api("/api/threads")).json();
-  const list = $("threads");
-  list.textContent = "";
-  for (const t of threads) {
-    const li = document.createElement("li");
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "open";
-    b.textContent = t.title;
-    b.title = `${t.title} (${t.messages} messages)`;
-    if (t.id === state.thread) b.setAttribute("aria-current", "true");
-    b.addEventListener("click", () => openThread(t.id));
-    li.appendChild(b);
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "delete";
-    del.textContent = "Delete";
-    del.setAttribute("aria-label", `Delete "${t.title}"`);
-    del.addEventListener("click", () => askDelete(t.id, t.title));
-    li.appendChild(del);
-    list.appendChild(li);
+  state.threads = await getJson("/api/threads");
+  drawThreads();
+  return state.threads;
+}
+
+function drawThreads() {
+  const wanted = $("find").value.trim().toLowerCase();
+  const shown = state.threads.filter((t) => t.title.toLowerCase().includes(wanted));
+  const groups = new Map();
+  for (const t of shown) {
+    const day = dayGroup(t.updated);
+    groups.set(day, [...(groups.get(day) ?? []), t]);
   }
-  return threads;
+  const parts = [...groups].map(([day, chats]) => h("section", {}, h("h2", {}, day), h("ul", {}, chats.map(threadRow))));
+  if (wanted) {
+    parts.push(h("button", { type: "button", class: "inside", disabled: state.busy, onclick: searchInside },
+      icon("search"), h("span", {}, "Look inside old chats for ", h("strong", {}, $("find").value.trim()))));
+  } else if (!shown.length) {
+    parts.push(h("p", { class: "none" }, "Your conversations will be listed here."));
+  }
+  $("threads").replaceChildren(...parts);
+  const current = state.threads.find((t) => t.id === state.thread);
+  $("chat-title").textContent = current?.title ?? "New conversation";
+  $("delete-this").hidden = !current;
+  $("delete-this").disabled = state.busy;
+}
+
+function threadRow(t) {
+  const current = t.id === state.thread && state.view === "chat";
+  return h("li", {},
+    h("button", { type: "button", class: "open", "aria-current": current && "true", disabled: state.busy && !(t.id === state.thread),
+      title: `${t.title}\n${dateWords(t.updated)}, ${t.messages} messages`,
+      onclick: () => (t.id === state.thread ? showView("chat") : openThread(t.id)) }, h("span", {}, t.title)),
+    h("button", { type: "button", class: "delete", "aria-label": `Delete “${t.title}”`, disabled: state.busy,
+      onclick: () => askDelete(t.id, t.title) }, icon("trash")));
 }
 
 async function openThread(id) {
   if (state.busy) return;
+  const data = await getJson(chatUrl(id));
   state.thread = id;
   localStorage.setItem("thread", id);
-  const data = await (await api(`/api/threads/${encodeURIComponent(id)}`)).json();
-  $("messages").textContent = "";
-  if (!data.messages.length) showEmpty();
-  for (const m of data.messages) addMessage(m.role, m.text);
-  showApproval(data.pending);
+  showView("chat", () => {
+    $("messages").replaceChildren();
+    if (!data.messages.length) showWelcome();
+    for (const m of data.messages) (m.role === "user" ? addUserMessage : addReply)(m.text);
+    showApproval(data.pending);
+    following = true;
+    follow();
+  });
   await loadThreads();
-  showView("chat");
-  $("input").focus();
+  if (data.pending === null) $("input").focus();
 }
 
 async function openFound(id) {
   // from a search result or a typed "/open ...": it may have been deleted since
   if (state.busy) return;
-  const { messages } = await (await api(`/api/threads/${encodeURIComponent(id)}`)).json();
-  if (messages.length) await openThread(id);
-  else addMessage("note", "That conversation no longer exists.");
+  try {
+    const { messages } = await getJson(chatUrl(id));
+    if (messages.length) await openThread(id);
+    else addNotice("That conversation no longer exists.");
+  } catch (err) {
+    addNotice(err.message, "error");
+  }
+}
+
+async function newThread() {
+  if (state.busy) return;
+  const { id } = await (await api("/api/threads", { method: "POST" })).json();
+  state.thread = id;
+  localStorage.setItem("thread", id);
+  showView("chat", () => {
+    showWelcome();
+    showApproval(null);
+  });
+  drawThreads();
+  $("input").focus();
+}
+
+async function searchInside() {
+  const words = $("find").value.trim();
+  if (!words || state.busy) return;
+  $("find").value = "";
+  await newThread();
+  await sendText(`What did we discuss about ${words}?`);
 }
 
 function askDelete(id, title) {
@@ -152,29 +250,65 @@ async function onDeleteDialogClosed() {
   state.deleting = "";
   if (choice !== "delete" || !id) return;
   try {
-    await api(`/api/threads/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await api(chatUrl(id), { method: "DELETE" });
   } catch (err) {
-    addMessage("note", `Couldn't delete: ${err.message}`);
+    addNotice(`Couldn't delete it. ${err.message}`, "error");
     return;
   }
+  announce("Deleted.");
   const threads = await loadThreads();
   if (id === state.thread) {
     if (threads.length) await openThread(threads[0].id);
     else await newThread();
   }
-  $("input").focus();
+  $("input").focus();  // the Delete button that had the focus is gone
 }
 
-async function newThread() {
-  if (state.busy) return;
-  const { id } = await (await api("/api/threads", { method: "POST" })).json();
-  state.thread = id;
-  localStorage.setItem("thread", id);
-  $("messages").textContent = "";
-  showEmpty();
-  showApproval(null);
-  await loadThreads();
-  $("input").focus();
+// ---------------------------------------------------------------- the trail: what it is doing now
+const ROUTE_WORDS = { chat: "Writing", research: "Looking it up on the web", document: "Working on the document",
+  multi_step: "Researching, then writing the document", clock: "Checking the clock", memory: "Checking my memory" };
+
+const seconds = (ms) => (ms < 10_000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000));
+
+function startTrail(words = "Thinking") {
+  const now = h("span", { class: "now" }, h("mark", {}, words));
+  const time = h("time", {});
+  const list = h("ol");
+  const el = append(h("details", { class: "trail working", open: true }, h("summary", {}, icon("chevron"), now, time), list));
+  // the summary can't be folded while the steps are still coming in
+  el.querySelector("summary").addEventListener("click", (e) => el.classList.contains("working") && e.preventDefault());
+  const started = performance.now();
+  const tick = () => {
+    const ms = performance.now() - started;
+    if (ms > 1500) time.textContent = `${Math.round(ms / 1000)} s`;
+  };
+  return { el, now, time, list, started, steps: 0, timer: setInterval(tick, 500) };
+}
+
+function addStep(text) {
+  const trail = (state.turn.trail ??= startTrail());
+  trail.list.lastElementChild?.classList.remove("current");
+  trail.list.append(h("li", { class: "current" }, h("span", {}, text)));
+  trail.steps += 1;
+  follow();
+}
+
+/** The answer is here: fold the steps into one line, or remove a trail that had none. */
+function settleTrail() {
+  const trail = state.turn?.trail;
+  if (!trail) return;
+  state.turn.trail = null;
+  clearInterval(trail.timer);
+  if (!trail.steps) {
+    trail.el.remove();
+    return;
+  }
+  trail.list.lastElementChild.classList.remove("current");
+  trail.el.classList.remove("working");
+  trail.el.open = false;
+  state.turn.folded = trail.now;
+  trail.time.textContent = "";
+  trail.now.textContent = `${trail.steps} ${trail.steps === 1 ? "step" : "steps"} in ${seconds(performance.now() - trail.started)} s`;
 }
 
 // ---------------------------------------------------------------- a turn (streamed)
@@ -195,65 +329,113 @@ async function readEvents(res, onEvent) {
   }
 }
 
+function finishLive() {
+  const { live } = state.turn;
+  if (!live) return;
+  fillReply(live, live.text, false);  // now with its blanks, Copy button and cards
+  state.turn.live = null;
+  state.turn.last = live;
+  follow();
+}
+
 function handleEvent(ev) {
+  const { turn } = state;
   switch (ev.type) {
     case "route":
-      $("status").textContent = `Working (${ev.intent})...`;
+      if (turn.trail && !turn.trail.steps) turn.trail.now.replaceChildren(h("mark", {}, ROUTE_WORDS[ev.intent] ?? "Working on it"));
       break;
     case "progress":
-      // research and document steps: "Searching the web for ...", "Reading 4 pages: ..."
-      if (!state.progress) state.progress = { el: addMessage("progress", ""), text: "" };
-      state.progress.text += (state.progress.text ? "\n" : "") + ev.text;
-      state.progress.el.textContent = state.progress.text;
-      $("status").textContent = `${ev.text}...`;
-      $("messages").scrollTop = $("messages").scrollHeight;
+      addStep(ev.text);
       break;
     case "part":
-      state.progress = null;
-      if (!state.live) state.live = { el: addMessage("assistant", ""), text: "" };
-      state.live.text += ev.text;
-      fillText(state.live.el, state.live.text);
-      $("messages").scrollTop = $("messages").scrollHeight;
+      settleTrail();
+      if (turn.live) fillReply(turn.live, turn.live.text + ev.text, true);
+      else turn.live = addReply(ev.text, { live: true });
+      follow();
       break;
     case "reply_end":
-      state.live = null;
+      finishLive();
       break;
     case "reply":
-      state.live = null;
-      state.progress = null;  // later notes (the weather search after the time) start a new block
-      addMessage("assistant", ev.text);
+      finishLive();
+      settleTrail();
+      turn.last = addReply(ev.text);
+      // a second step may follow (the time, then the weather): show that it is still working
+      setTimeout(() => {
+        if (state.turn === turn && !turn.over && !turn.trail && !turn.live) turn.trail = startTrail("Working on the next part");
+      }, 400);
       break;
     case "approval":
+      turn.over = true;
+      settleTrail();
       showApproval(ev.summary);
       break;
     case "stopped":
-      state.live = null;
-      addMessage("note", "(stopped)");
+      turn.over = true;
+      finishLive();
+      settleTrail();
+      addNotice("Stopped.");
       break;
     case "error":
-      addMessage("note", ev.text);
+      turn.over = true;
+      settleTrail();
+      addNotice(ev.text, "error");
       break;
     case "done":
-      state.live = null;
-      state.progress = null;
-      setBusy(false, ev.steps ? `Took ${ev.seconds} s (${ev.steps})` : `Took ${ev.seconds} s`);
+      turn.over = true;
+      finishLive();
+      settleTrail();
+      if (turn.last) {
+        if (turn.folded) turn.folded.title = ev.steps;  // its line already says how long it took
+        else turn.last.article.querySelector(".foot-row")?.append(h("small", { title: ev.steps }, `${ev.seconds} s`));
+        announce("The answer is ready.");
+        follow();
+      }
       break;
   }
 }
 
+function setBusy(busy) {
+  state.busy = busy;
+  $("send").hidden = busy;
+  $("stop").hidden = !busy;
+  $("stop").disabled = false;
+  $("stop").querySelector("span").textContent = "Stop";
+  $("new-thread").disabled = busy;
+  document.title = busy ? "Working… · Local assistant" : "Local assistant";
+  drawThreads();
+}
+
+/** True when the message reached the assistant. */
 async function runTurn(path, body) {
-  setBusy(true, "Working...");
+  let sent = false;
+  following = true;
+  setBusy(true);
+  state.turn = { trail: startTrail(), folded: null, live: null, last: null, over: false };
+  announce("Working on it.");
   try {
     const res = await api(path, { method: "POST", body: JSON.stringify(body) });
+    sent = true;
     await readEvents(res, handleEvent);
   } catch (err) {
-    addMessage("note", `Couldn't send: ${err.message}`);
+    state.turn.over = true;
+    finishLive();
+    settleTrail();
+    addNotice(sent && !(err instanceof Unreachable) ? "The connection was lost before the answer was complete." : err.message, "error");
   } finally {
-    state.live = null;
-    if (state.busy) setBusy(false);
+    const { last } = state.turn;
+    state.turn = null;
+    setBusy(false);
+    if (last && document.hidden) document.title = "Answer ready · Local assistant";
     loadThreads().catch(() => {});
+    if (state.view === "chat" && $("approval").hidden) $("input").focus();
   }
+  return sent;
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !state.busy) document.title = "Local assistant";
+});
 
 // Typed instead of pressing "New conversation" (seen on the laptop: "clear" went to the model).
 // The same list as NEW_CONVERSATION_WORDS in app/main.py (a test keeps them equal).
@@ -263,10 +445,6 @@ const NEW_CONVERSATION_WORDS = [
   "clear karo",
 ];
 
-function isNewConversationCommand(text) {
-  return NEW_CONVERSATION_WORDS.includes(text.trim().toLowerCase().replace(/[.!]+$/, ""));
-}
-
 // Typed instead of pressing Delete. The same list as DELETE_CHAT_WORDS in app/main.py (a test
 // keeps them equal).
 const DELETE_CHAT_WORDS = [
@@ -275,115 +453,185 @@ const DELETE_CHAT_WORDS = [
   "remove this conversation", "chat delete karo",
 ];
 
-async function deleteThisConversation() {
-  const threads = await loadThreads();
-  const current = threads.find((t) => t.id === state.thread);
+function deleteThisConversation() {
+  const current = state.threads.find((t) => t.id === state.thread);
   if (current) askDelete(current.id, current.title);
-  else addMessage("note", "This conversation is empty: there is nothing to delete.");
+  else hint("This conversation is empty: there is nothing to delete.");
 }
 
 async function send(event) {
   event.preventDefault();
-  const text = $("input").value.trim();
+  const input = $("input");
+  const text = input.value.trim();
   if (!text || state.busy) return;
-  if (isNewConversationCommand(text)) {
-    $("input").value = "";
-    await newThread();   // the old conversation stays in the list on the left
+  const blank = STARTER_BLANKS.find((b) => text.includes(b));
+  if (blank) {
+    selectBlank();
+    hint(`Type over “${blank.slice(1, -1)}” first`);
     return;
   }
-  if (DELETE_CHAT_WORDS.includes(text.toLowerCase().replace(/[.!]+$/, ""))) {
-    $("input").value = "";
-    await deleteThisConversation();
-    return;
-  }
+  const command = text.toLowerCase().replace(/[.!]+$/, "");
   const open = /^\/open ([A-Za-z0-9_-]{1,64})$/.exec(text);
-  if (open) {
-    $("input").value = "";
-    await openFound(open[1]);
-    return;
-  }
+  input.value = "";
+  if (NEW_CONVERSATION_WORDS.includes(command)) await newThread();  // the old one stays in the list
+  else if (DELETE_CHAT_WORDS.includes(command)) deleteThisConversation();
+  else if (open) await openFound(open[1]);
+  else await sendText(text);
+}
+
+async function sendText(text) {
   if (!state.thread) await newThread();
-  $("input").value = "";
-  addMessage("user", text);
-  await runTurn(`/api/threads/${encodeURIComponent(state.thread)}/messages`, { text });
+  if (!state.threads.some((t) => t.id === state.thread)) {  // in the list from the first message on
+    state.threads.unshift({ id: state.thread, title: text, messages: 1, updated: new Date().toISOString() });
+  }
+  const mine = addUserMessage(text);
+  if (await runTurn(chatUrl(state.thread, "/messages"), { text })) return;
+  // it never arrived: give the words back
+  mine.remove();
+  if (!$("messages").querySelector(".msg")) state.threads = state.threads.filter((t) => t.id !== state.thread);
+  drawThreads();
+  $("input").value ||= text;
+}
+
+// ---------------------------------------------------------------- approvals
+function showApproval(summary) {
+  const waiting = summary !== null && summary !== undefined;
+  $("approval").hidden = !waiting;
+  $("composer").hidden = waiting;  // answer the plan first
+  renderSummary($("approval-summary"), summary || "");
+  if (!waiting) return;
+  announce("Needs your approval.");
+  // focus the question, not a button: a key pressed too early must not approve anything
+  $("approval").focus();
+  follow();
 }
 
 async function answerApproval(approved) {
   showApproval(null);
-  addMessage("note", approved ? "(approved)" : "(declined)");
-  await runTurn(`/api/threads/${encodeURIComponent(state.thread)}/approval`, { approved });
+  addNotice(approved ? "You approved it." : "You declined it.");
+  await runTurn(chatUrl(state.thread, "/approval"), { approved });
+}
+
+// ---------------------------------------------------------------- documents
+async function loadDocuments() {
+  const [docs, info] = await Promise.all([getJson("/api/documents"), getJson("/api/info")]);
+  $("documents-place").textContent = `Saved in ${info.documents}`;
+  const others = info.folders.filter((f) => !info.documents.startsWith(f));
+  $("reads").textContent = others.length
+    ? `I can also read documents in ${others.join(" and ")}. I never change those.` : "";
+  const counts = new Map();
+  for (const d of docs) counts.set(d.type, (counts.get(d.type) ?? 0) + 1);
+  if (!counts.has(state.kind)) state.kind = "";
+  const choose = (kind, words, n) => h("button", { type: "button", "aria-pressed": String(state.kind === kind),
+    onclick: async () => {
+      state.kind = kind;
+      await loadDocuments();
+      $("kinds").querySelector('[aria-pressed="true"]').focus();
+    } }, words, h("small", {}, String(n)));
+  $("kinds").hidden = counts.size < 2;
+  $("kinds").replaceChildren(choose("", "All", docs.length),
+    ...[...counts].sort().map(([kind, n]) => choose(kind, KIND_WORDS[kind] ?? kind, n)));
+  const shown = docs.filter((d) => !state.kind || d.type === state.kind);
+  $("documents").replaceChildren(...shown.map((d) => h("li", {}, documentIcon(d.type),
+    h("div", { class: "doc-words" }, h("strong", {}, d.name),
+      h("small", {}, `${KIND_WORDS[d.type] ?? d.type}, ${d.size}, ${dateWords(d.modified)}`)),
+    h("div", { class: "row" }, openDocument(d.type, d.path, d.name),
+      h("button", { type: "button", class: "quiet", "aria-label": `Change it: ${d.name}`, onclick: () => askForChange(d.name) },
+        icon("pen"), "Change it")))));
+  if (!docs.length) {
+    $("documents").replaceChildren(h("li", { class: "nothing" }, h("p", {}, "Documents you ask for are kept here."),
+      h("button", { type: "button", class: "solid", onclick: () => fillInput(STARTERS[1].text) }, "Make the first one")));
+  }
 }
 
 // ---------------------------------------------------------------- activity
-function cell(row, text, cls) {
-  const td = document.createElement("td");
-  td.textContent = text;
-  if (cls) td.className = cls;
-  row.appendChild(td);
-}
+const EVENT_ICONS = { document: "file", web: "web", memory: "bookmark", approval: "check", safety: "shield", other: "clock" };
 
 async function loadActivity() {
-  const [events, log, info] = await Promise.all([
-    api("/api/audit?limit=100").then((r) => r.json()),
-    api("/api/log?lines=150").then((r) => r.json()),
-    api("/api/info").then((r) => r.json()),
-  ]);
-  const body = $("audit");
-  body.textContent = "";
+  const [events, log] = await Promise.all([getJson("/api/audit?limit=100"), getJson("/api/log?lines=150")]);
+  const groups = new Map();
   for (const e of events.reverse()) {
-    const tr = document.createElement("tr");
-    cell(tr, (e.ts || "").replace("T", " ").slice(0, 19), "time");
-    cell(tr, e.event || "");
-    const { ts, event, ...rest } = e;
-    cell(tr, Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join("  ·  "));
-    body.appendChild(tr);
+    const day = dayGroup(e.ts);
+    groups.set(day, [...(groups.get(day) ?? []), e]);
   }
-  if (!events.length) {
-    const tr = document.createElement("tr");
-    cell(tr, "");
-    cell(tr, "No file or document activity yet.");
-    cell(tr, "");
-    body.appendChild(tr);
-  }
-  $("log").textContent = log.lines.join("\n") || "(empty)";
-  const folders = $("folders");
-  folders.textContent = "";
-  const saved = document.createElement("li");
-  saved.textContent = `New documents are saved in: ${info.documents} (pdfs, docs, spreadsheets, mds, texts)`;
-  folders.appendChild(saved);
-  for (const f of info.folders) {
-    const li = document.createElement("li");
-    li.textContent = `Reads documents from: ${f}`;
-    folders.appendChild(li);
-  }
+  $("audit").replaceChildren(...[...groups].map(([day, list]) => h("section", {}, h("h2", {}, day),
+    h("ol", {}, list.map((e) => {
+      const { title, detail, kind } = describeEvent(e);
+      return h("li", { "data-kind": kind }, icon(EVENT_ICONS[kind]),
+        h("p", {}, h("strong", {}, title), detail && h("span", {}, detail)),
+        h("time", { datetime: e.ts, title: dateWords(e.ts) }, dateWords(e.ts).split(", ").at(-1)));
+    })))));
+  if (!events.length) $("audit").replaceChildren(h("p", { class: "nothing" }, "Nothing yet. Searches, documents and approvals will be listed here."));
+  $("log").textContent = log.lines.join("\n") || "The log is empty.";
 }
 
-function showView(name) {
-  for (const tab of document.querySelectorAll(".tab")) {
-    tab.setAttribute("aria-pressed", String(tab.dataset.view === name));
+// ---------------------------------------------------------------- views
+function showView(name, update = () => {}) {
+  const changed = state.view !== name;
+  if ($("sidebar").matches(":popover-open")) $("sidebar").hidePopover();
+  state.view = name;
+  for (const v of VIEWS) $(`${v}-view`).hidden = v !== name;
+  for (const b of document.querySelectorAll("[data-view]")) {
+    if (b.dataset.view === name) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
   }
-  $("chat-view").hidden = name !== "chat";
-  $("activity-view").hidden = name !== "activity";
-  if (name === "activity") loadActivity().catch((e) => ($("log").textContent = e.message));
+  update();
+  drawThreads();
+  if (changed && name !== "chat") {
+    $(`${name}-title`).focus();
+    const load = name === "documents" ? loadDocuments : loadActivity;
+    load().catch((err) => addNotice(err.message, "error"));
+  } else if (changed) {
+    follow();
+  }
 }
 
 // ---------------------------------------------------------------- start
-async function start() {
+function listen() {
   $("composer").addEventListener("submit", send);
   $("input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) send(e);
+    if (e.key !== "Enter" || e.shiftKey) return;
+    e.preventDefault();
+    if (e.isComposing || e.keyCode === 229) return;  // Enter that picks a word while typing Hindi or Telugu
+    $("composer").requestSubmit();
   });
-  $("stop").addEventListener("click", () => api("/api/stop", { method: "POST" }).catch(() => {}));
+  $("input").addEventListener("input", clearHint);
+  $("stop").addEventListener("click", () => {
+    // research can only stop at its next step, so say that the press was noticed
+    $("stop").disabled = true;
+    $("stop").querySelector("span").textContent = "Stopping…";
+    api("/api/stop", { method: "POST" }).catch(() => {});
+  });
   $("new-thread").addEventListener("click", newThread);
+  $("delete-this").addEventListener("click", deleteThisConversation);
   $("delete-dialog").addEventListener("close", onDeleteDialogClosed);
   $("approve").addEventListener("click", () => answerApproval(true));
   $("decline").addEventListener("click", () => answerApproval(false));
-  $("refresh").addEventListener("click", () => loadActivity());
-  for (const tab of document.querySelectorAll(".tab")) {
-    tab.addEventListener("click", () => showView(tab.dataset.view));
-  }
-  const info = await (await api("/api/info")).json();
-  $("model").textContent = `${info.model} · on this laptop`;
+  $("refresh").addEventListener("click", loadActivity);
+  $("latest").addEventListener("click", () => {
+    scroller.scrollTo({ top: scroller.scrollHeight,
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+  });
+  for (const b of document.querySelectorAll("[data-view]")) b.addEventListener("click", () => showView(b.dataset.view));
+  $("find").addEventListener("input", drawThreads);
+  $("find").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    $("threads").querySelector("button:enabled")?.click();  // the first match, or "Look inside old chats"
+  });
+  document.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "k") return;
+    e.preventDefault();
+    if (getComputedStyle($("sidebar")).display === "none") $("sidebar").showPopover();
+    $("find").focus();
+    $("find").select();
+  });
+}
+
+async function start() {
+  listen();
+  const info = await getJson("/api/info");
+  $("model").textContent = info.model;
+  $("model").title = info.model;
   const threads = await loadThreads();
   const known = threads.some((t) => t.id === state.thread);
   if (known) await openThread(state.thread);
@@ -392,5 +640,5 @@ async function start() {
 }
 
 start().catch((err) => {
-  $("status").textContent = `Couldn't load: ${err.message}`;
+  $("messages").replaceChildren(h("p", { class: "notice", "data-kind": "error" }, icon("alert"), h("span", {}, err.message)));
 });

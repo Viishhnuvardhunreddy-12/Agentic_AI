@@ -28,7 +28,7 @@ TOKEN = "test-token-123"
 BASE = "http://127.0.0.1:8765"
 
 
-def make_client(tmp_path: Path, graph=None, *, model=None, login: bool = True):
+def make_client(tmp_path: Path, graph=None, *, model=None, login: bool = True, documents=None):
     stream = ReplyStream()
     if graph is None:
         graph = build_graph(model or FakeListChatModel(responses=["Hello there. How are you today?"] * 5),
@@ -39,7 +39,7 @@ def make_client(tmp_path: Path, graph=None, *, model=None, login: bool = True):
     runner = TurnRunner(graph, stream)
     app = create_app(graph, runner, token=TOKEN, port=8765, checkpoint_db=tmp_path / "none.sqlite",
                      audit=audit, info={"model": "fake", "folders": ["/ws"], "documents": "/ws/gen"},
-                     log_file=log_file, new_thread_id=lambda: "chat-new1")
+                     log_file=log_file, new_thread_id=lambda: "chat-new1", documents=documents)
     client = TestClient(app, base_url=BASE)
     if login:
         assert client.get(f"/?token={TOKEN}", follow_redirects=False).status_code == 303
@@ -90,7 +90,9 @@ def test_inputs_are_checked(tmp_path):
 
 
 def test_the_page_never_inserts_html():
-    js = (STATIC / "app.js").read_text()
+    scripts = sorted(STATIC.glob("*.js"))
+    assert {p.name for p in scripts} >= {"app.js", "render.js", "format.js"}
+    js = "\n".join(p.read_text() for p in scripts)
     assert "innerHTML" not in js and "insertAdjacentHTML" not in js and "eval(" not in js
     assert 'rel = "noopener noreferrer"' in js
     html = (STATIC / "index.html").read_text()
@@ -258,3 +260,99 @@ def test_the_page_confirms_a_delete_and_knows_the_same_words():
     dialog = re.search(r"<dialog.*?</dialog>", html, re.S).group(0)
     assert "can't be undone" in dialog and 'method="dialog"' in dialog
     assert re.search(r'value="cancel"[^>]*autofocus', dialog)  # Enter by accident keeps the chat
+
+
+# ---------------------------------------------------------------- the page's own files (Dec 2026)
+def test_fonts_come_from_this_laptop(tmp_path):
+    import re
+
+    client, *_ = make_client(tmp_path)
+    assert "font-src 'self'" in client.get("/").headers["content-security-policy"]
+    css = (STATIC / "style.css").read_text()
+    fonts = re.findall(r'url\("(/static/fonts/[^"]+)"\)', css)
+    assert len(fonts) == 3 and "http" not in css  # Latin, Devanagari, Telugu
+    for url in fonts:
+        r = client.get(url)
+        assert r.status_code == 200 and r.headers["content-type"] == "font/woff2"
+        assert "immutable" in r.headers["cache-control"]  # loaded once, not on every page load
+    assert (STATIC / "fonts" / "OFL.txt").exists()  # the licence travels with the fonts
+
+
+def test_only_the_page_files_are_served(tmp_path):
+    client, *_ = make_client(tmp_path)
+    for name in ("app.js", "format.js", "render.js", "style.css", "icon.svg"):
+        assert client.get(f"/static/{name}").status_code == 200, name
+    for name in ("index.html", "fonts/OFL.txt", "../server.py", "..%2Fserver.py", "fonts/../../server.py"):
+        assert client.get(f"/static/{name}").status_code == 404, name
+
+
+def test_every_file_the_page_names_exists():
+    import re
+
+    page = "".join((STATIC / n).read_text() for n in ("index.html", "style.css", "app.js", "render.js"))
+    for name in set(re.findall(r'"/static/([^"]+)"', page)) | set(re.findall(r'from "\./([^"]+)"', page)):
+        assert (STATIC / name).is_file(), name
+
+
+# ---------------------------------------------------------------- documents (Dec 2026)
+@pytest.fixture
+def library(tmp_path):
+    from app.security.permissions import PathGuard
+    from app.tools.document_tools import DocumentTools
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    tools = DocumentTools(PathGuard(ws, []), AuditLog(tmp_path / "tools.jsonl"), ws / "generated_documents")
+    tools.write_markdown_doc("pdf", "# Solar\n\nText.", filename="Solar panels (2026)")
+    tools.write_markdown_doc("md", "# Notes <script>alert(1)</script>", filename="Notes")
+    tools.write_markdown_doc("docx", "Dear Ravi,", filename="Letter")
+    return tools
+
+
+def test_the_documents_list(tmp_path, library):
+    client, *_ = make_client(tmp_path, documents=library)
+    docs = client.get("/api/documents").json()
+    assert {(d["type"], d["path"].split("/")[0]) for d in docs} == {("pdf", "pdfs"), ("md", "mds"),
+                                                                   ("docx", "docs")}
+    one = next(d for d in docs if d["type"] == "pdf")
+    assert one["name"].endswith(".pdf") and one["size"].endswith("B") and one["modified"][:2] == "20"
+    assert make_client(tmp_path)[0].get("/api/documents").json() == []
+
+
+def test_a_document_opens_in_the_browser(tmp_path, library):
+    from urllib.parse import quote
+
+    client, _runner, audit, _ = make_client(tmp_path, documents=library)
+    docs = {d["type"]: d["path"] for d in client.get("/api/documents").json()}
+    pdf = client.get("/api/documents/" + quote(docs["pdf"]))
+    assert pdf.content[:5] == b"%PDF-" and pdf.headers["content-type"] == "application/pdf"
+    assert pdf.headers["content-disposition"].startswith("inline")
+    assert audit.tail(1)[0]["event"] == "doc_opened"
+    note = client.get("/api/documents/" + quote(docs["md"]))  # shown as text, never run as a page
+    assert note.headers["content-type"] == "text/plain; charset=utf-8" and "<script>" in note.text
+    assert note.headers["x-content-type-options"] == "nosniff"
+    word = client.get("/api/documents/" + quote(docs["docx"]))  # a browser can't show Word files
+    assert word.headers["content-disposition"].startswith("attachment")
+
+
+def test_only_the_assistants_documents_can_be_opened(tmp_path, library):
+    client, *_ = make_client(tmp_path, documents=library)
+    (tmp_path / "secret.txt").write_text("secret")
+    (library.output_dir / "texts" / "link.txt").symlink_to(tmp_path / "secret.txt")
+    for path in ("../../secret.txt", "..%2F..%2Fsecret.txt", "texts/link.txt", ".sources/mds/notes.md.md",
+                 "/etc/passwd", "%2Fetc%2Fpasswd", "pdfs", "pdfs/none.pdf"):
+        r = client.get(f"/api/documents/{path}")
+        assert r.status_code == 404, path
+    client.cookies.clear()
+    assert client.get("/api/documents").status_code == 401
+
+
+def test_conversations_have_a_date_for_the_list(tmp_path):
+    from datetime import datetime
+
+    client, _runner, _audit, manager = saved_chats_client(tmp_path)
+    events(client.post("/api/threads/t1/messages", json={"text": "hi"}))
+    chat = client.get("/api/threads").json()[0]
+    assert chat["title"] == "hi" and chat["messages"] == 2
+    assert abs(datetime.now().astimezone() - datetime.fromisoformat(chat["updated"])).seconds < 60
+    manager.__exit__(None, None, None)

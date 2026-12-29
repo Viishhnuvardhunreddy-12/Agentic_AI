@@ -425,27 +425,61 @@ Structured output with Ollama (lessons from Stage 5):
   HttpOnly, SameSite=Strict cookie and redirects (token out of the URL); every `/api/` call needs
   it. Host header must be 127.0.0.1/localhost:port (DNS rebinding), a POST with an Origin must be
   this page's (other websites). CSP `default-src 'none'; script-src 'self'; style-src 'self'`:
-  no inline script, nothing from the internet. `app.js` inserts replies with `textContent` only
-  (a test fails on `innerHTML`); links only for http(s), `rel=noopener noreferrer`. Thread ids
-  are `[A-Za-z0-9_-]{1,64}`; messages max 4000 characters; /static serves two named files only.
+  no inline script, nothing from the internet. The page inserts replies as text nodes only
+  (a test fails on `innerHTML` in any of its scripts); links only for http(s), `rel=noopener noreferrer`. Thread ids
+  are `[A-Za-z0-9_-]{1,64}`; messages max 4000 characters; /static serves only the files in `PAGE_FILES`.
 - Turns (`app/api/turns.py`, `TurnRunner`): one turn at a time (lock; a second gets 409), run in
   a worker thread with `run_graph`, events as Server-Sent Events over a POST (route, part,
   reply, approval, stopped, error, done with step times). A live chat answer arrives piece by
   piece and is not sent again as a reply. Stop: the `ReplyStream` listener raises
   `AnswerStopped` (a BaseException, so the chat node's `except Exception` doesn't swallow it) at the
   next sentence. That closes the model stream. Research/document turns can't be stopped midway.
-- Approvals: the interrupt's `summary` is shown with Approve/Decline buttons; the text box and
-  Send are locked meanwhile, and the server refuses a new message (409) while a plan waits. The
+- Approvals: the interrupt's `summary` is shown with Approve/Decline buttons in place of the
+  message box, and the server refuses a new message (409) while a plan waits. The
   approval is resumed with `Command(resume={"approved": ...})` like the CLI. Reload-safe: the
   pending plan is read from the checkpoint (`GET /api/threads/{id}` -> `pending`).
 - After an approval the web runner sends only replies newer than the pause (seen on the laptop:
   the research answer and "Saved ..." appeared again after Approve; the CLI already tracked this).
 - Activity tab: audit tail (`/api/audit`), last lines of `logs/assistant.log` (`/api/log`, read
-  from the end), the documents folder (with its type folders) and the folders it reads.
+  from the end). The Documents view names the folders it saves to and reads from.
 - No voice in the browser yet (the terminal keeps voice).
 - Checked in the cloud: 11 TestClient tests; the real `python -m app.web` against a fake Ollama
   server, driven with Playwright (chat streams sentence by sentence, link clickable, no console
   errors); an approval harness (card, Approve, audit rows). Laptop check with the real model next.
+
+### Redesign (29 Dec 2026, 811 tests)
+
+The user: "make sure that UI/UX of the application interface has to be excellent and looks amazing".
+Design: `docs/superpowers/specs/2026-12-29-web-ui-design.md`. Plain HTML, CSS and JavaScript modules:
+no framework, no build step, no new Python package. (A bundled React page needs inline script, which
+the CSP refuses on purpose.)
+
+- Idea: a notebook; the sidebar is its ink-dark cover. One accent, marigold (`--mark`), and it
+  always means "look here": current conversation or view, the running step, blanks, approvals. Don't
+  use it for anything else. Light and dark follow the laptop (`light-dark()`), no switch.
+- Files in `app/api/static/`: `format.js` (pure functions: reply text -> blocks, no DOM), `render.js`
+  (blocks -> DOM nodes, never `innerHTML`), `app.js` (state, turns, views), `style.css`,
+  `icon.svg`, `fonts/` (Anek by Ek Type for Latin, Devanagari and Telugu, OFL, about 500 KB, from
+  this laptop: `font-src 'self'`). `PAGE_FILES` lists what the server hands out.
+- `format.js` recognises the app's own texts: "Saved/Updated <path> (PDF, 41 KB).", "Sources:", found
+  chats (`/open <id>`), approval previews, and emails or letters ("Subject:", "Dear ...", also Hindi
+  and Telugu). `tests/test_web_format.py` runs it in Node (skipped without Node) on texts made by the
+  real Python code: a changed wording there fails here. A new audit event needs a sentence in
+  `EVENTS` (a test checks it).
+- Letters: [placeholders] are inputs; the same label fills every place; Copy puts the filled-in text
+  on the clipboard. The values stay in the page, they are not saved.
+- Documents view and Open/Download buttons: `GET /api/documents` and `/api/documents/<folder>/<name>`,
+  read-only, a lookup in `DocumentTools.own_documents()` (no path from the browser is joined to a
+  folder, no symlinks). PDF and text open in the browser (text as text/plain), Word and Excel
+  download. Audit `doc_opened`. This is a button the user presses, not a tool for the model.
+- An approval takes the message box's place, and the focus goes to the question, not to Approve: a
+  key pressed too early approves nothing. Before, Approve had the focus.
+- While a turn runs: a trail of steps with the time, folded to "4 steps in 4.6 s" afterwards (hover
+  for the times per node). A message that never reached the server goes back into the message box.
+- Checked in the cloud with the real app and a slow fake Ollama (Playwright): every state in light
+  and dark, axe-core (WCAG 2.2 AA) without findings in 22 states, keyboard only, 400 px wide, reduced
+  motion, a stopped server, a PDF in Chromium's viewer. Laptop next: the real model's emails (does the
+  letter sheet recognise them?) and Firefox.
 
 ## Docker (Stage 9, as built)
 
@@ -759,7 +793,8 @@ app/
   security/            permissions.py, approvals.py, audit.py
   memory/              checkpointer.py, memory_requests.py, memory_store.py, conversations.py
   voice/               speech_to_text.py, text_to_speech.py, voice_interface.py
-  api/                 web UI (Stage 8): server.py, turns.py, static/ (index.html, app.js, style.css)
+  api/                 web UI (Stage 8): server.py, turns.py, static/ (index.html, app.js, render.js,
+                       format.js, style.css, icon.svg, fonts/)
   web.py               starts the web UI: python -m app.web
   sort_documents.py    one-time: old documents into the type folders (asks y/n)
 benchmarks/            model benchmark (stdlib only)
@@ -791,6 +826,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Writing in the chat: confident chat prompt, emails in chat not files, last-turn answers, "clear" | built 17 Dec 2026 (520 tests); laptop 17 Dec: an email written in the chat, router eval 28/31 |
 | + | Hindi and Telugu in PDFs (Noto fonts, HarfBuzz shaping) and Word files | built 17 Dec 2026 (548 tests with the chat-writing work); laptop 17 Dec: 548 passed, Hindi PDF readable; Telugu PDF and Hindi Word file next |
 | + | Memory: saved facts, search in old chats, delete a chat (SQLite) | built 29 Dec 2026 (775 tests); laptop check next |
+| + | Web page redesign: letters with blanks, documents view, steps, light and dark | built 29 Dec 2026 (811 tests); laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

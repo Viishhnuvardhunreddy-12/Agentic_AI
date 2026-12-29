@@ -68,12 +68,13 @@ def main(argv: list[str] | None = None) -> int:
         graph = assistant.graph(checkpointer, reply_stream)
         info = {
             "model": settings.model,
-            "folders": [str(root.path) for root in assistant.guard.roots],
-            "documents": str(assistant.document_agent.tools.output_dir),
+            "folders": [assistant.guard.display(root.path) for root in assistant.guard.roots],
+            "documents": assistant.guard.display(assistant.document_agent.tools.output_dir),
         }
         app = create_app(graph, TurnRunner(graph, reply_stream), token=token, port=port,
                          checkpoint_db=settings.checkpoint_db, audit=assistant.audit, info=info,
-                         log_file=settings.logs_dir / "assistant.log", new_thread_id=new_thread_id)
+                         log_file=settings.logs_dir / "assistant.log", new_thread_id=new_thread_id,
+                         documents=assistant.document_agent.tools)
         url = f"http://127.0.0.1:{port}/?token={token}"
         print(f"🌐 Local assistant · model {settings.model}")
         print(f"   Open this link in your browser (only on this laptop):\n   {url}")

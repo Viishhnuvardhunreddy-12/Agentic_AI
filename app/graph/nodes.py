@@ -34,7 +34,9 @@ CHAT_SYSTEM_PROMPT = (
     "text documents (saved in the generated_documents folder, sorted into pdfs, docs, "
     "spreadsheets, mds and texts), also from web research; read and summarise documents; change "
     "documents you made (only after the user approves); talk by voice in English, Hindi and "
-    "Telugu. You do NOT move, rename, copy, delete, open or organize files and folders: if asked, "
+    "Telugu; remember a fact when the user says 'remember that ...', and find earlier chats when "
+    "asked 'what did we discuss about ...'. Never say you saved or will remember something: the app "
+    "says that itself. You can't set reminders or alarms. You do NOT move, rename, copy, delete, open or organize files and folders: if asked, "
     "say so in one sentence and never claim you did it. You can't send emails or messages: "
     "write them for the user to copy and send. "
     "When asked what you can do, list these briefly. Never say you cannot search the web. "
@@ -197,10 +199,12 @@ def build_nodes(
     now: Now = laptop_now,
     reply_stream: ReplyStream | None = None,
     writing_max_tokens: int | None = None,
+    facts: Callable[[], str] | None = None,
 ) -> dict[str, Callable[[AssistantState], dict[str, Any]]]:
     """Return the node functions keyed by node name. With a `reply_stream`, the chat answer is
     passed on sentence by sentence while the model writes it. `writing_max_tokens`: the output
-    cap for a text the user asked to have written (an email, or one rewritten in Hindi)."""
+    cap for a text the user asked to have written (an email, or one rewritten in Hindi).
+    `facts`: what the user asked to be remembered, as text for the system prompt."""
 
     def supervisor(state: AssistantState) -> dict[str, Any]:
         recent = [m for m in state["messages"] if isinstance(m, (HumanMessage, AIMessage))]
@@ -223,7 +227,8 @@ def build_nodes(
             # the model's own idea of "now" is its training date (it said "after 2024"):
             # give it the laptop's date and time on every call
             cut_off = False
-            prompt = [SystemMessage(f"{CHAT_SYSTEM_PROMPT}\n{now_line(now)}"), *history]
+            system = "\n".join(filter(None, [CHAT_SYSTEM_PROMPT, now_line(now), facts() if facts else ""]))
+            prompt = [SystemMessage(system), *history]
             # closing() ends the HTTP stream as soon as this stops (Ctrl+C), so Ollama stops too
             with closing(model.stream(prompt)) as chunks:
                 for chunk in chunks:

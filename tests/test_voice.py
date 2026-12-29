@@ -236,3 +236,10 @@ def test_ctrl_c_while_recording_cancels(monkeypatch):
 
     with pytest.raises(RecordingCancelled):
         io.record_until_enter(ctrl_c)
+
+
+def test_the_open_command_of_a_found_conversation_is_not_spoken():
+    from app.voice.text_to_speech import speakable
+
+    text = 'I found 1 earlier chat about "Nipah":\n\n1. "what is Nipah" (15 December 2026)\n/open chat-1a2b3c4d'
+    assert speakable(text) == 'I found 1 earlier chat about "Nipah": 1. "what is Nipah" (15 December 2026)'

@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     max_history_messages: int = Field(20, ge=2, description="messages sent to the chat model")
     router_context_messages: int = Field(4, ge=1, description="recent messages the router sees")
 
+    # facts the user asked to be remembered ("remember that my manager is Ravi"); they are sent
+    # with every chat message, so their total length is limited
+    memory_max_chars: int = Field(2000, ge=200, le=6000, description="total length of the saved facts")
+
     # --- Paths (runtime data, git-ignored) ---
     data_dir: Path = PROJECT_ROOT / "data"
     logs_dir: Path = PROJECT_ROOT / "logs"
@@ -108,6 +112,10 @@ class Settings(BaseSettings):
     @property
     def checkpoint_db(self) -> Path:
         return self.data_dir / "checkpoints.sqlite"
+
+    @property
+    def memory_db(self) -> Path:
+        return self.data_dir / "memory.sqlite"
 
     @property
     def audit_log(self) -> Path:

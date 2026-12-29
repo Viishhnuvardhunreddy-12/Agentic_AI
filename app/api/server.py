@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 
 from app.api.turns import Busy, TurnRunner, sse
 from app.memory.checkpointer import list_threads
+from app.memory.conversations import delete_conversation
 
 log = logging.getLogger(__name__)
 
@@ -144,6 +145,19 @@ def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpo
     def thread(thread_id: str):
         check_id(thread_id)
         return {"id": thread_id, "messages": messages_of(thread_id), "pending": pending_of(thread_id)}
+
+    @app.delete("/api/threads/{thread_id}")
+    def delete_thread(thread_id: str):  # the page asks for confirmation first
+        check_id(thread_id)
+        try:
+            with runner.idle():
+                deleted = delete_conversation(graph.checkpointer, thread_id)
+        except Busy as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if not deleted:
+            raise HTTPException(404, "That conversation no longer exists.")
+        audit.record("chat_deleted", thread_id=thread_id)
+        return {"ok": True}
 
     def stream(start: Callable[[], Any]) -> StreamingResponse:
         try:

@@ -31,6 +31,9 @@ from pydantic import BaseModel
 
 from app.agents.document_agent import format_for_parser, strict_schema
 from app.graph.live_reply import Listener, tell
+from app.memory.conversations import without_memory_turns
+from app.memory.memory_requests import parse_facts
+from app.memory.memory_store import MemoryStore
 from app.security.audit import AuditLog
 from app.security.injection import clean_untrusted
 from app.tools.web_tools import Page, SafeFetcher, SearchResult, SearxClient, WebError
@@ -363,7 +366,8 @@ class ResearchAgent:
     def __init__(self, search: SearxClient, fetcher: SafeFetcher, audit: AuditLog,
                  query_maker: QueryMaker, answerer: Answerer, *, max_sources: int = 4,
                  chars_per_source: int = 2500, context_messages: int = 4,
-                 today: Callable[[], date] = date.today) -> None:
+                 today: Callable[[], date] = date.today,
+                 memory: MemoryStore | None = None) -> None:
         self.search = search
         self.fetcher = fetcher
         self.audit = audit
@@ -373,6 +377,7 @@ class ResearchAgent:
         self.chars_per_source = chars_per_source
         self.context_messages = context_messages
         self.today = today
+        self.memory = memory  # only to keep saved facts OUT of search queries
         # progress notes for the screen ("Searching the web for ..."); set by the front end
         self.progress: Listener | None = None
 
@@ -392,7 +397,8 @@ class ResearchAgent:
         if question:  # replace the user's message; drop the replies to it (the clock's answer)
             last_user = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=-1)
             messages = [*messages[:max(last_user, 0)], HumanMessage(question)]
-        recent = [m for m in messages if isinstance(m, (HumanMessage, AIMessage))]
+        # "remember ..." turns and quotes from old chats are private: research never sees them
+        recent = [m for m in without_memory_turns(messages) if isinstance(m, (HumanMessage, AIMessage))]
         recent = recent[-self.context_messages:]
         asked = str(recent[-1].content) if recent else ""
         try:
@@ -414,7 +420,17 @@ class ResearchAgent:
         except Exception as exc:  # fall back to the user's own words
             log.warning("Query making failed (%s); using the message as the query", exc)
             q = ""
-        return (q or asked)[:200]
+        return (self._without_saved_facts(q, recent) or asked)[:200]
+
+    def _without_saved_facts(self, query: str, recent: list[AnyMessage]) -> str:
+        """Saved facts stay on this laptop: a saved value is searched for only when the user
+        wrote it in the conversation (and not just to have it remembered)."""
+        if self.memory is None:
+            return query
+        texts = [str(m.content) for m in recent if isinstance(m, HumanMessage)]
+        said = [t for k, t in enumerate(texts)
+                if k == len(texts) - 1 or not any(f.label for f in parse_facts(t))]
+        return self.memory.redact(query, " ".join(said))
 
     def _research(self, recent: list[AnyMessage], asked: str, thread: str,
                   for_document: bool = False) -> tuple[str, bool]:

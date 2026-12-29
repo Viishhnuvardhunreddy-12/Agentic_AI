@@ -6,6 +6,7 @@
                         │            └─ chat (not a document task, no file asked for)
                         ├─ research  (search, read pages, answer with sources) ┤
                         ├─ multi_step  (research, then document; may update) ──┤
+                        ├─ memory (code: "remember ...", "forget ...", old chats) ──┤
                         ├─ clock (code) ─┬─ (time/date) ───────────────────────┤
                         │                └─ research ("...and the weather") ───┤
                         └─ unsupported (code: file/folder management, fixed reply)┘
@@ -39,6 +40,7 @@ from app.timing import timed
 if TYPE_CHECKING:
     from app.agents.clock_agent import ClockAgent
     from app.agents.document_agent import DocumentAgent
+    from app.agents.memory_agent import MemoryAgent
     from app.agents.multi_step_agent import MultiStepAgent
     from app.agents.research_agent import ResearchAgent
     from app.graph.live_reply import ReplyStream
@@ -53,6 +55,7 @@ def build_graph(
     research_agent: "ResearchAgent | None" = None,
     multi_step_agent: "MultiStepAgent | None" = None,
     clock_agent: "ClockAgent | None" = None,
+    memory_agent: "MemoryAgent | None" = None,
     max_history_messages: int = 20,
     router_context_messages: int = 4,
     reply_stream: "ReplyStream | None" = None,
@@ -65,6 +68,7 @@ def build_graph(
         router_context_messages=router_context_messages,
         reply_stream=reply_stream,  # the chat answer, sentence by sentence (CLI, later the web UI)
         writing_max_tokens=chat_writing_max_tokens,  # an email or letter, e.g. in Hindi
+        facts=memory_agent.store.prompt if memory_agent is not None else None,
     )  # the chat node reads the laptop clock itself (app.tools.clock.now_line)
 
     model_router = nodes["supervisor"]
@@ -74,8 +78,11 @@ def build_graph(
     def supervisor(state: AssistantState) -> dict:
         text, earlier = _last_user_text(state), _has_earlier_answer(state)
         after_doc = previous_turn_saved_a_document(state.get("messages", []))
-        # code decides first where it can: time/date questions never reach the router model
-        decided = clock_agent.route(state) if clock_agent is not None else None
+        # code decides first where it can: "remember ..." and time/date questions never reach
+        # the router model
+        decided = memory_agent.route(state) if memory_agent is not None else None
+        if decided is None and clock_agent is not None:
+            decided = clock_agent.route(state)
         if decided is None:  # file management, "search ...", conversions and sums
             decided = code_route(text, earlier, after_doc)
         if decided is None:
@@ -111,6 +118,11 @@ def build_graph(
                                     {"research": "research", "end": END})
         destinations["clock"] = "clock"
 
+    if memory_agent is not None:
+        add_node("memory", memory_agent.node)  # pauses for approval on "forget everything"
+        graph.add_edge("memory", END)
+        destinations["memory"] = "memory"
+
     def unsupported(state: AssistantState) -> dict:
         """File and folder management: a fixed reply from code (no model, nothing touched)."""
         return {"messages": [AIMessage(file_management_reply(documents))]}
@@ -136,7 +148,7 @@ def build_graph(
 
     graph.add_edge(START, "supervisor")
     def route(state: AssistantState) -> str:
-        if state.get("intent") in ("clock", "unsupported") and state["intent"] in destinations:
+        if state.get("intent") in ("memory", "clock", "unsupported") and state["intent"] in destinations:
             return state["intent"]
         return route_after_supervisor(state)
 

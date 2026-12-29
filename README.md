@@ -36,6 +36,7 @@ says so in one sentence instead.
 | + | Web search only when needed (conversions and simple questions are not searched) | 🧪 built (17 Dec 2026); laptop check next |
 | + | Writing in the chat: emails and letters written in full (also from Hinglish), files only when asked, "clear" | ✅ built (17 Dec 2026); laptop: an email written in the chat |
 | + | Hindi and Telugu in PDFs and Word files (Noto fonts, letters joined correctly) | ✅ built (17 Dec 2026); laptop: Hindi PDF readable |
+| + | Memory: facts you ask it to remember, search in old chats, delete a chat | 🧪 built (29 Dec 2026); laptop check next |
 | 10 | OpenShell / NemoClaw sandboxing | ⏳ |
 
 ## Documentation
@@ -55,8 +56,13 @@ pytest                          # unit tests (no Ollama needed)
 python -m app.main --debug      # chat in the terminal; --debug shows routing
 ```
 
-Chat commands: `/new`, `/threads`, `/folders`, `/audit`, `/help`, `/quit`. Conversations are saved in
-`data/checkpoints.sqlite` and resume automatically (`--thread NAME` picks one).
+Chat commands: `/new`, `/threads`, `/open 2`, `/delete`, `/memory`, `/folders`, `/audit`, `/help`, `/quit`.
+Conversations are saved in `data/checkpoints.sqlite` and resume automatically (`--thread NAME` picks one).
+
+It remembers what you ask it to remember, in every conversation: "remember that my manager is Ravi",
+"what do you remember about me?", "forget my manager". Emails, letters and documents then use it. The
+facts are in `data/memory.sqlite` on the laptop only and are never put into a web search. "What did we
+discuss about X?" finds an old conversation. On the web page, point at a conversation to delete it.
 
 To check the real router against Ollama (plus, by code: the fixed reply for file requests, plain
 search requests, and conversions that must not be searched):

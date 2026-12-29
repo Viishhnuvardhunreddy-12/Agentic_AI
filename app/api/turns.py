@@ -25,6 +25,7 @@ import queue
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from langchain_core.messages import HumanMessage
@@ -61,6 +62,17 @@ class TurnRunner:
 
     def stop(self) -> None:
         self._stop.set()
+
+    @contextmanager
+    def idle(self) -> Iterator[None]:
+        """No turn runs inside this block (deleting a conversation: a running turn would write
+        it back). Raises Busy while one is running."""
+        if not self._lock.acquire(blocking=False):
+            raise Busy("The assistant is still working on the last message.")
+        try:
+            yield
+        finally:
+            self._lock.release()
 
     def send(self, thread_id: str, text: str) -> Iterator[Event]:
         return self._start(thread_id, {"messages": [HumanMessage(text)]})

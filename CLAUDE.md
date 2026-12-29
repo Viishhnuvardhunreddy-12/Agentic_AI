@@ -74,6 +74,8 @@ Consequences:
 
 ```
 START → supervisor (structured-JSON router, no tools)
+          ├─ memory      → "remember that ...", "forget ...", "what did we discuss about X?"
+          │                (chosen by code, asked first; no model; "forget everything" → APPROVAL)
           ├─ chat        → direct answer (also conversions, sums and texts to write: emails,
           │                letters, messages; code sends them here, no file)
           ├─ research    → research subgraph: search → fetch → extract → cite (untrusted);
@@ -85,7 +87,8 @@ START → supervisor (structured-JSON router, no tools)
           │                "time and weather in X" → clock, then research for the weather only
           └─ unsupported → file/folder management: fixed reply (chosen by code, no model)
         → respond → END
-State: SQLite checkpointer (threads). Long-term memory: SQLite store.
+State: SQLite checkpointer (threads). Long-term memory: facts the user asked to keep, in
+SQLite (data/memory.sqlite), added to the chat and document-writing prompts.
 ```
 
 Prefer deterministic nodes and LangGraph subgraphs over adding more independent LLM agents.
@@ -703,6 +706,47 @@ because DejaVu Sans (the PDF font) has no Devanagari or Telugu letters (boxes in
   the chat and "write a letter in Hindi to Rahul as a PDF" made a readable PDF. Still to try on
   the laptop: a Telugu PDF and a Hindi Word file.
 
+## Memory: saved facts, old chats, deleting a chat (29 Dec 2026, 775 tests)
+
+The user: "saving the info that user asked to and also save all other chats in the db ... can we use
+supabase for this". Supabase was declined: its cloud would send the chats to a server (hard rule
+1), and self-hosting it means 11 containers and at least 4 GB RAM. The user agreed to SQLite.
+Design: `docs/superpowers/specs/2026-12-29-memory-design.md`. No new package, no model call.
+
+- `MemoryAgent.route` is asked FIRST in the supervisor wrapper (before the clock); its replies are
+  marked (`memory_reply`, `additional_kwargs["memory"]`), so the research agent
+  (`without_memory_turns`) and the chat search skip them.
+- **Saved facts** (`app/memory/memory_store.py`, `data/memory.sqlite`, plain text): saved only from
+  the user's own message and only when it asks ("remember that my manager is Ravi", "my name is
+  Vishnu, remember that", some Hinglish, Hindi, Telugu; `memory_requests.py`). "Remember that" alone
+  takes the user's previous message, never the assistant's. "my X is Y" replaces an old X.
+  Refused: passwords, PINs, card numbers, keys (`is_secret`) and reminders ("remember to call ...").
+  At most `ASSISTANT_MEMORY_MAX_CHARS` (2000) in total, because they go with every chat message.
+- They go into the system prompt of the chat model and the document writer (`facts=`), not into
+  reading files, tables, the router or research. `MemoryStore.redact` takes saved values, and each
+  name in them ("Ravi" of "Ravi Kumar"), out of a search query unless the user wrote it in this
+  conversation. Don't pass the facts to the research agent: queries leave the laptop.
+- **Old chats** (`app/memory/conversations.py`): searched straight in `checkpoints.sqlite` (latest
+  checkpoint per thread), so there is no second copy to clean. Words, not embeddings; a misspelt
+  word is matched with `best_match`; also "yesterday", "last week". About 1.3 s for 500 long chats.
+  Each result has a line `/open <thread id>`: a command in the terminal, a button on the web page,
+  not spoken.
+- **Delete**: terminal `/delete`, `/delete 2` (numbers from `/threads`), "delete this chat"
+  (`DELETE_CHAT_WORDS`, same list in app.js, a test keeps them equal); web: a button per
+  conversation and a `<dialog>` with Cancel focused. `delete_conversation` sets `secure_delete`,
+  deletes the thread and truncates the write-ahead file, so the text is gone while the app runs
+  (tested on the file bytes). The web server refuses (409) during a turn (`TurnRunner.idle`): the
+  turn would write the chat back. Kept: documents made in the chat, the audit log, and pieces of
+  the chat in `logs/assistant.log` (research questions, document titles).
+- Audit events `memory_saved`, `memory_forgotten`, `memory_refused`, `chat_search`,
+  `chat_deleted`: never the content.
+- Limits: other wordings go to the normal chat (its prompt says never to claim something was
+  saved); replies about the memory are in English; the files aren't encrypted.
+- Checked in the cloud: tests (the privacy code was broken on purpose; the tests failed each
+  time), the real terminal chat and web page (Playwright) against a fake Ollama and SearXNG whose
+  query model leaked the saved name on purpose: the search went out without it. Laptop next: does
+  the real 4B model use the facts in an email, and leave them out when they don't fit?
+
 ## Directory layout (grows stage by stage)
 
 ```
@@ -713,7 +757,7 @@ app/
   agents/              supervisor and specialist subgraphs
   tools/               document, pdf_fonts, sheet_edits, web, clock, fuzzy (pure Python, validated)
   security/            permissions.py, approvals.py, audit.py
-  memory/              checkpointer.py, memory_store.py
+  memory/              checkpointer.py, memory_requests.py, memory_store.py, conversations.py
   voice/               speech_to_text.py, text_to_speech.py, voice_interface.py
   api/                 web UI (Stage 8): server.py, turns.py, static/ (index.html, app.js, style.css)
   web.py               starts the web UI: python -m app.web
@@ -746,6 +790,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Web search only when needed: router prompt + code (search requests, conversions, sums) | built 17 Dec 2026 (463 tests); laptop 17 Dec: code checks 16/16; the Tirumala conversation next |
 | + | Writing in the chat: confident chat prompt, emails in chat not files, last-turn answers, "clear" | built 17 Dec 2026 (520 tests); laptop 17 Dec: an email written in the chat, router eval 28/31 |
 | + | Hindi and Telugu in PDFs (Noto fonts, HarfBuzz shaping) and Word files | built 17 Dec 2026 (548 tests with the chat-writing work); laptop 17 Dec: 548 passed, Hindi PDF readable; Telugu PDF and Hindi Word file next |
+| + | Memory: saved facts, search in old chats, delete a chat (SQLite) | built 29 Dec 2026 (775 tests); laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

@@ -13,7 +13,7 @@ what, where each message travels, what is stored where, and what happens when so
 - **Part B** was the plan written before Stages 6–9. Those are now built and described in Part A;
   only Stage 10 (the OpenShell/NemoClaw sandbox evaluation) is still ahead. It is marked 🔮.
 
-> Last updated: 17 December 2026.
+> Last updated: 29 December 2026.
 
 > **Viewing the diagrams:** they are written in Mermaid. GitHub renders them automatically.
 > In VS Code, install the extension *"Markdown Preview Mermaid Support"*
@@ -54,6 +54,7 @@ what, where each message travels, what is stored where, and what happens when so
   - [A28. Web search only when needed](#a28-web-search-only-when-needed)
   - [A29. Writing in the chat and confident replies](#a29-writing-in-the-chat)
   - [A30. Hindi and Telugu in documents](#a30-hindi-and-telugu-in-documents)
+  - [A31. Memory: saved facts, old chats, deleting a chat](#a31-memory)
 - **Part B: What is planned (🔮 Stages 6–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
   - [B2. File agent flow with approval (built in Stage 4, removed 16 Dec 2026)](#b2-file-agent-flow-with-approval)
@@ -106,9 +107,10 @@ flowchart TB
 |---|---|---|---|
 | CLI | Python app | Reads your typing, shows replies, handles `/commands` | `app/main.py` |
 | LangGraph graph | Python app | Decides what to do with each message and runs the steps | `app/graph/*` |
-| Router (supervisor) | Python app → Ollama | Classifies each message into 1 of 4 intents (code decides time/date, file requests, plain search requests and conversions first) | `app/graph/routing.py`, `nodes.py` |
+| Router (supervisor) | Python app → Ollama | Classifies each message into 1 of 4 intents (code decides memory requests, time/date, file requests, plain search requests and conversions first) | `app/graph/routing.py`, `nodes.py` |
 | Chat node | Python app → Ollama | Writes the actual answer for normal conversation | `app/graph/nodes.py` |
 | Checkpointer | Python app | Saves the conversation state to SQLite after every step | `app/memory/checkpointer.py` |
+| Memory | Python app | Facts you asked it to remember, search in old chats (A31) | `app/agents/memory_agent.py`, `app/memory/*` |
 | Ollama | Separate system service | Runs the language model on your GPU and CPU | `/usr/local/bin/ollama`, models in `/usr/share/ollama/.ollama` |
 
 ---
@@ -228,6 +230,7 @@ state.
 ```mermaid
 stateDiagram-v2
     [*] --> supervisor: START
+    supervisor --> memory: code - remember, forget, old chats
     supervisor --> clock: code - time/date question
     supervisor --> unsupported: code - file/folder management
     supervisor --> chat: intent = chat
@@ -237,6 +240,7 @@ stateDiagram-v2
     clock --> research: "...and the weather" (followup)
     clock --> [*]: END
     unsupported --> [*]: END
+    memory --> [*]: END (forget everything asks first)
     chat --> [*]: END
     research --> [*]: END
     document --> doc_approval: update of an existing document
@@ -248,8 +252,8 @@ stateDiagram-v2
     doc_execute --> [*]: END
 
     note right of supervisor
-        Code first: clock questions and
-        file requests never reach the model.
+        Code first: memory, clock and file
+        requests never reach the model.
         Otherwise 1 LLM call, JSON only,
         no tools. Error or unknown intent → chat
     end note
@@ -263,6 +267,7 @@ stateDiagram-v2
 | Node | Built in | Reads from state | Writes to state | Calls Ollama? |
 |---|---|---|---|---|
 | `supervisor` | `workflow.py` (code checks) + `nodes.py → build_nodes()` | `messages` (last 4 Human/AI) | `intent`, `route_reason`, `followup` | only when code didn't decide |
+| `memory` | `agents/memory_agent.py` | last user message (and the one before for "remember that") | `messages` (+1 reply, marked so web research skips it) | no |
 | `clock` | `agents/clock_agent.py` | last user message | `messages` (+1 answer from the laptop clock) | no |
 | `unsupported` | `workflow.py` | nothing | `messages` (+1 fixed "I don't manage files or folders" reply) | no |
 | `chat` | `nodes.py` | `messages` (last 20) | `messages` (+1 AIMessage) | yes (chat model) |
@@ -288,7 +293,7 @@ Defined in `app/graph/state.py`:
 ```python
 class AssistantState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]  # whole conversation
-    intent: str               # chat, research, document, multi_step (+ clock, unsupported by code)
+    intent: str               # chat, research, document, multi_step (+ memory, clock, unsupported by code)
     route_reason: str
     doc_plan: dict | None     # Stage 5/6: pending update of an existing document (or spreadsheet)
     doc_approved: bool
@@ -480,6 +485,7 @@ flowchart TB
     subgraph REPO["~/Agentic_AI (project folder)"]
         direction TB
         D1[("data/checkpoints.sqlite<br/>all conversations<br/>(git-ignored)")]
+        D5[("data/memory.sqlite<br/>facts you asked to remember<br/>(git-ignored)")]
         D2[("logs/assistant.log<br/>app log<br/>(git-ignored)")]
         D3[(".env<br/>your settings<br/>(git-ignored)")]
         D4[("benchmarks/results/*.json<br/>benchmark output<br/>(git-ignored)")]
@@ -494,6 +500,7 @@ flowchart TB
 | What | Where | Written by | When | Format |
 |---|---|---|---|---|
 | Conversation state | `data/checkpoints.sqlite` | `SqliteSaver` | After **every graph step** (4× per message) | SQLite; values serialized with msgpack |
+| Saved facts | `data/memory.sqlite` | `MemoryStore` | When you say "remember ..." or "forget ..." | SQLite, one table, plain text |
 | App log | `logs/assistant.log` | Python `logging` | Each route decision, warnings, errors | Text lines |
 | Audit log | `logs/audit.jsonl` | `AuditLog` | Every document, research, voice and approval event | JSON Lines |
 | New documents | `~/assistant_workspace/generated_documents/{pdfs,docs,spreadsheets,mds,texts}/` | `DocumentTools` | Each new document | Normal files |
@@ -576,7 +583,10 @@ can never change a file: replacing a document always waits for your approval.
 |---|---|---|---|
 | any text | `graph.invoke` | ✅ | Normal message flow (A3) |
 | `/new` | `main.py` | ❌ | New `thread_id`. The old conversation stays saved. |
-| `/threads` | `list_threads()` | ❌ | Lists saved conversations, with `*` on the current one |
+| `/threads` | `load_conversations()` | ❌ | Lists saved conversations with number, title and date, `*` on the current one |
+| `/open N` | `main.py` | ❌ | Goes to conversation N of that list (or by its name) and shows its last messages |
+| `/delete`, `/delete N` | `delete_conversation()` | ❌ | Deletes this conversation or number N, after `y` |
+| `/memory` | same as "what do you remember about me?" | ✅ | Lists the saved facts |
 | `/folders` | `main.py` | ❌ | Shows where new documents go (the type folders) and the folders it reads |
 | `/audit` | `AuditLog.tail()` | ❌ | Shows the last 10 audit events |
 | `y` / `n` at an approval prompt | `ask_approval()` | ✅ resume | Resumes the paused graph with your decision. Only an explicit `y` or `n` counts: keys pressed or pasted before the prompt appears are discarded, and an empty Enter asks again. Ctrl+C or Ctrl+D = **No**. |
@@ -607,6 +617,7 @@ can never change a file: replacing a document always waits for your approval.
 | `ASSISTANT_REQUEST_TIMEOUT_S` | 120 | `llm.py` | Give up on a stuck request |
 | `ASSISTANT_MAX_HISTORY_MESSAGES` | 20 | chat node | How much history the model sees |
 | `ASSISTANT_ROUTER_CONTEXT_MESSAGES` | 4 | supervisor | How much history the router sees |
+| `ASSISTANT_MEMORY_MAX_CHARS` | 2000 | `MemoryStore` | Total length of the saved facts (they are sent with every chat message) |
 | `ASSISTANT_LOG_LEVEL` | `INFO` | `main.py` | Log detail (`DEBUG` for more) |
 | `ASSISTANT_WORKSPACE_DIR` | `~/assistant_workspace` | `PathGuard` | The assistant's own folder; relative paths resolve here |
 | `ASSISTANT_EXTRA_ROOTS` | `["~/Downloads", "~/Documents"]` (JSON) | `PathGuard` | Other folders it may READ documents from (never changed). `[]` = only its own folder. Your whole home folder or `/` is refused. |
@@ -657,12 +668,15 @@ Agentic_AI/
 │   ├── voice/                 speech_to_text.py, text_to_speech.py, audio_io.py, vad.py,
 │   │                          voice_interface.py, download.py
 │   └── memory/
-│       └── checkpointer.py    sqlite_checkpointer() context manager; list_threads()
+│       ├── checkpointer.py    sqlite_checkpointer() context manager; list_threads()
+│       ├── memory_requests.py parse_memory_request(): what "remember ...", "forget ..." ask for
+│       ├── memory_store.py    MemoryStore: the saved facts (data/memory.sqlite)
+│       └── conversations.py   list, search and delete saved conversations
 ├── benchmarks/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
-│   ├── router_eval.py         real router on 31 prompts + 16 messages decided by code
+│   ├── router_eval.py         real router on 31 prompts + 21 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     548 unit tests, fake models, no Ollama needed
+├── tests/                     775 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -683,6 +697,9 @@ flowchart LR
     main --> ckpt["checkpointer.py"]
     main --> da["agents/document_agent.py"]
     main --> ra["agents/research_agent.py"]
+    main --> ma["agents/memory_agent.py"]
+    ma --> ms["memory/memory_store.py"]
+    ma --> mc["memory/conversations.py"]
     da --> dt["tools/document_tools.py"]
     dt --> perm["security/permissions.py"]
     dt --> aud["security/audit.py"]
@@ -707,6 +724,10 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_graph.py` | Each of the 4 intents reaches the right node; file requests get the fixed reply without the router; emails, letters and messages to write (also Hinglish) go to chat with a bigger output cap, a report or a PDF still goes to the router; "hindi me likho" goes to chat after a chat answer but to the router after a saved document; conversions, sums and follow-ups on an earlier answer go to chat and plain search requests to research without the router, while weather questions and conversions for a document still reach it; a router that says research for a conversion is corrected to chat; questions and document-content requests still reach the router; an old conversation paused on a file approval keeps working; an unknown intent or a router crash falls back to chat; a chat-model crash gives a friendly message; messages build up within a thread; threads are kept separate; the router sees only the last N messages; chat history is trimmed; invalid intents are rejected by the schema; the router input sets the last message apart and drops placeholder replies |
 | `test_search_need.py` | Sums, unit conversions (also misspelt "celcius") and follow-ups on an earlier answer need no web; weather, prices, money conversions, dates, "search"/"look up" and "is it hot in Tirumala now in celsius" still do; a back-reference needs an earlier answer; research becomes chat and multi_step becomes document, other routes are left alone |
 | `test_memory.py` | A conversation **survives a restart** (new connection, same file); `list_threads()` returns the most recent first |
+| `test_memory_requests.py` | "Remember that my manager is Ravi" (also Hinglish, Hindi, Telugu) is a fact; "remember to call Ravi" is a reminder and refused; "do you remember how X works?" is a normal question; passwords, PINs and card numbers are recognised |
+| `test_memory_store.py` | Facts survive a restart; a new value replaces the old; forgotten text is gone from the file; the total length is limited; saved values are taken out of a search query unless you wrote them |
+| `test_memory_agent.py` | Inside the real graph: a fact saved in one chat is used in another; **a web page or document can't add a fact**; the research model never sees the facts or memory replies; "forget everything" waits for approval; the audit log has no content |
+| `test_conversations.py` | Titles, dates and order; search by topic (also misspelt), by day; memory replies aren't found; **a deleted conversation's text is gone from the database files** while the app is still running |
 | `test_config.py` | Defaults point only to localhost; environment variables override settings; settings from before Dec 2026 (`ASSISTANT_OPEN_APPS`, ...) are ignored |
 | `test_permissions.py` | `..` traversal, absolute paths outside roots, `/etc`, `~/.ssh`, hidden folders inside roots and **symlink escapes** are all blocked; home folder or `/` can't be a root; root names like "Downloads" map correctly |
 | `test_document_tools.py` | Markdown parsing; every format is written and read back; model text can't inject PDF markup; **never overwrites** (second file gets " (1)"); `../../.ssh/...` names stay in `generated_documents/texts/`; each type goes to its folder; old flat documents still count as the assistant's; Markdown sources of old and new documents don't collide; `find_document` (exact, one clear spelling match, "which one?"); spreadsheet `=` cells stay text, numbers become numbers, leading zeros stay; PDF page and character caps; paths outside the allowed folders, missing, unsupported and corrupt files are refused with clear messages; reads and writes are audited |
@@ -714,7 +735,7 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_pdf_fonts.py`, `test_pdf_indic.py` | Text is split into Latin/Hindi/Telugu runs (spaces, digits, dandas follow their neighbours; a character a font lacks goes to one that has it); Hindi and Telugu PDFs use the Noto fonts (bold too), are shaped ("क्ष" one glyph, ि before its letter) and **read back word for word** (pypdf and pdftotext), also over several pages and in a word mixing English and Hindi; markup in Hindi text stays literal; **English PDFs unchanged**; a missing font still writes the PDF and the reply says what to install; Word files name the Noto font and complex-script bold; Word, Markdown and text keep the letters |
 | `test_sort_documents.py` | The sort plan maps each type and leaves other files; files and their Markdown sources move; nothing is overwritten; answering n moves nothing |
 
-Live checks against the real model: `python -m benchmarks.router_eval` (31 prompts with the four intents, target at most 2 misses, plus 16 messages decided by code: file requests, search requests, conversions, texts to write; the old five-intent version scored 22/23 on the laptop) and `python -m benchmarks.document_agent_eval` (13 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
+Live checks against the real model: `python -m benchmarks.router_eval` (31 prompts with the four intents, target at most 2 misses, plus 21 messages decided by code: file requests, search requests, conversions, texts to write, memory; the old five-intent version scored 22/23 on the laptop) and `python -m benchmarks.document_agent_eval` (13 understanding cases + 8 end-to-end reads/writes, target at most one miss in each part).
 
 ## A15. File agent
 
@@ -1013,7 +1034,9 @@ sequenceDiagram
 Security: a new random token per start (printed as a link; becomes an HttpOnly, SameSite=Strict
 cookie), Host and Origin checks (DNS rebinding, other websites), a strict Content Security Policy
 (no inline script, nothing from the internet), and the page inserts text only with
-`textContent`. Stop ends a live chat answer at its next sentence, and a research or document turn
+`textContent`. Each conversation in the list has a Delete button (shown when you point at it or
+reach it with the keyboard) with a confirmation. A delete is refused (409) while a turn runs,
+because that turn would write the conversation back. Stop ends a live chat answer at its next sentence, and a research or document turn
 at its next step.
 
 ## A21. Docker
@@ -1307,6 +1330,57 @@ flowchart LR
 - Code: `app/tools/pdf_fonts.py`, `render_pdf` and `render_docx` in `document_tools.py`.
   Tests: `tests/test_pdf_fonts.py`, `tests/test_pdf_indic.py`.
 
+## A31. Memory
+
+**Added 29 December 2026.** Before this, every new conversation started from zero, so emails came
+out with "[Your Name]" and "[Manager's name]". Three things were added, all in SQLite on the laptop
+and all done by code, without the model.
+
+```mermaid
+flowchart TB
+    M["your message"] --> P{"parse_memory_request<br/>(code, asked first)"}
+    P -->|"remember that ..."| SEC{"password, PIN,<br/>card number?"}
+    SEC -->|yes| NO["refused"]
+    SEC -->|no| ST[("data/memory.sqlite")]
+    P -->|"forget my manager"| ST
+    P -->|"forget everything"| AP["approval"] --> ST
+    P -->|"what did we discuss about X?"| CH[("data/checkpoints.sqlite")]
+    CH --> R["best 3 chats, date, answer,<br/>/open or a button"]
+    P -->|anything else| N["clock, router, ... as before"]
+    ST -->|"facts in the system prompt"| W["chat model and<br/>document writer"]
+    ST -->|"saved values removed<br/>from the search words"| Q["web search"]
+```
+
+| You say | What happens |
+|---|---|
+| "remember that my manager is Ravi", "my name is Vishnu, remember that" | saved as *manager = Ravi*; a new value replaces the old one, and the reply says what it was |
+| "remember that" (alone) | takes your previous message, never the assistant's answer |
+| "remember to call Ravi at 5" | not saved: the assistant can't set reminders, and says so |
+| "what do you remember about me?" | the list |
+| "forget my manager" | removed at once, the reply says what it was |
+| "forget everything about me" | removed after you approve |
+| "what did we discuss about Nipha virus?", "what did we talk about yesterday?" | the best 3 old conversations; a misspelt word is matched to one that occurs in your chats |
+| "delete this chat", `/delete`, the Delete button | deleted after you confirm |
+
+**Privacy rules, each with a test:**
+
+- A fact comes only from your own message, and only when you ask. Web pages, documents and the
+  assistant's own answers can't add one.
+- The research agent never gets the facts and doesn't see the "remember" turns. If the model
+  still puts a saved name into a web search (from an email in the same chat, for example), code
+  takes it out, unless you wrote it in this conversation yourself.
+- The audit log records that something was saved, forgotten, searched or deleted, never what.
+- Deleted and forgotten text is overwritten in the database files (`secure_delete`, and the
+  write-ahead file is emptied). What stays: documents made in the chat, backups you made yourself,
+  the audit log, and pieces of the chat in `logs/assistant.log` (research questions, titles).
+
+**Limits:** only the wordings the code knows save a fact (otherwise it is a normal chat message,
+and the chat model is told never to claim it saved something); replies about the memory are in
+English; the files aren't encrypted.
+
+- Code: `app/agents/memory_agent.py`, `app/memory/`. Design:
+  `docs/superpowers/specs/2026-12-29-memory-design.md`.
+
 # Part B: What was planned (Stages 6–9 now built; 🔮 Stage 10 ahead)
 
 > Part B is the plan written before Stages 6–9. Those stages are now built and described in
@@ -1342,7 +1416,7 @@ flowchart TB
 
     subgraph STORE["Storage"]
         CKP[("checkpoints.sqlite")]
-        MEM[("🔮 memory.sqlite<br/>long-term facts")]
+        MEM[("memory.sqlite<br/>saved facts (A31)")]
         AUD[("🔮 logs/audit.jsonl")]
         WS[("🔮 workspace/ + approved folders")]
         GD[("🔮 generated_documents/")]
@@ -1493,7 +1567,7 @@ flowchart TB
 | Assistant's own work area | `~/assistant_workspace/` | 4 ✅ |
 | Replaced document versions | `~/assistant_workspace/.trash/` | 4 ✅ |
 | Generated PDFs, DOCX, XLSX and other files | `~/assistant_workspace/generated_documents/{pdfs,docs,spreadsheets,mds,texts}/` | 5 ✅ (type folders since 16 Dec 2026) |
-| Long-term memory (facts about you) | `data/memory.sqlite` | 4–5 🔮 |
+| Saved facts (what you asked it to remember) | `data/memory.sqlite` | ✅ (29 Dec 2026, A31) |
 | SearXNG config | `deploy/searxng/` | 6 ✅ |
 | Voice models (Whisper, Piper) | `data/voice_models/` | 7 ✅ |
 
@@ -1520,5 +1594,6 @@ flowchart TB
 | **Progress note** | A short line ("Searching the web for ...") a slow step sends while it works |
 | **Sheet operation** | One checked spreadsheet change (add_row, set_cell, delete_row, add_column, rename_column) |
 | **Spelling slip correction** | Using the one clearly closest existing name when a name isn't found, and saying so |
+| **Saved fact** | Something you asked it to remember ("my manager is Ravi"), used in every conversation (A31) |
 | **Type folder** | The subfolder of `generated_documents/` for one kind of document: pdfs, docs, spreadsheets, mds, texts |
 | **Fixed reply** | The answer code gives to a file or folder request ("I don't manage files or folders ..."), without the model |

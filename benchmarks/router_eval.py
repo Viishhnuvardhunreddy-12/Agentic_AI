@@ -21,6 +21,7 @@ from app.config import get_settings
 from app.graph.nodes import make_llm_router
 from app.graph.routing import code_route
 from app.llm import OllamaUnavailable, check_ollama, make_chat_model
+from app.memory.memory_requests import parse_memory_request
 
 CASES: list[tuple[str, str]] = [
     ("Hi, how's it going?", "chat"),
@@ -68,6 +69,11 @@ CODE_CASES: list[tuple[str, str | None]] = [
     ("email likho", "chat"),                                       # writing: in the chat
     ("mera ko uttar likho main ne ceo ko holiday leneke liye 3 din bhukar", "chat"),
     ("write a report on solar panels", None),                      # a report is a file: router
+    ("remember that my manager is Ravi", "memory"),               # saved facts and old chats
+    ("what do you remember about me?", "memory"),
+    ("forget my manager's name", "memory"),
+    ("what did we discuss about Nipah virus?", "memory"),
+    ("do you remember how photosynthesis works?", None),           # a question: router
 ]
 
 SAVED = "Saved ~/assistant_workspace/generated_documents/pdfs/vector_dbs.pdf (PDF, 41.2 KB)."
@@ -134,10 +140,12 @@ def main() -> int:
     n = len(cases)
     print(f"\nScore: {correct}/{n} ({100 * correct // n}%) · avg {sum(times) / n:.2f}s per route")
 
-    print("\nDecided by code, no model (file management, search requests, conversions and sums):")
+    print("\nDecided by code, no model (file management, search requests, conversions, sums, memory):")
     code_ok = 0
     for text, expected in CODE_CASES:
-        got = (code_route(text, has_earlier_answer=True) or {}).get("intent")  # as after a reply
+        # in the app's order: the memory agent first; then code_route, as after a reply
+        got = ("memory" if parse_memory_request(text)
+               else (code_route(text, has_earlier_answer=True) or {}).get("intent"))
         ok = got == expected
         code_ok += ok
         print(f"  {'PASS' if ok else 'FAIL'}  {expected or 'router':<11} got={got or 'router':<11} {text[:60]}")

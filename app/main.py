@@ -5,7 +5,7 @@ Run from the project root with the venv active:
     python -m app.main --new           # start a new conversation
     python -m app.main --thread work   # use / continue a named conversation
 
-Commands inside the chat:  /new  /threads  /help  /quit
+Commands inside the chat:  /new  /threads  /open  /delete  /memory  /help  /quit
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from app.agents.document_agent import (
     make_llm_table_writer,
     make_llm_text_writer,
 )
+from app.agents.memory_agent import MemoryAgent
 from app.agents.multi_step_agent import MultiStepAgent
 from app.agents.research_agent import ResearchAgent, make_llm_answerer, make_llm_query_maker
 from app.config import Settings, get_settings
@@ -38,6 +39,8 @@ from app.graph.nodes import make_llm_router
 from app.graph.workflow import build_graph
 from app.llm import OllamaUnavailable, check_ollama, make_chat_model
 from app.memory.checkpointer import list_threads, sqlite_checkpointer
+from app.memory.conversations import Conversation, delete_conversation, load_conversations
+from app.memory.memory_store import MemoryStore
 from app.security.audit import AuditLog
 from app.security.permissions import PathGuard, PermissionDenied
 from app.tools.document_tools import TYPE_FOLDERS, DocumentTools
@@ -45,6 +48,8 @@ from app.timing import describe_steps, take_steps
 from app.tools.web_tools import SafeFetcher, SearxClient
 
 log = logging.getLogger("app")
+
+MAX_LISTED = 20  # conversations shown by /threads
 
 # Typed instead of /new (seen on the laptop: "clear" in the web page went to the model). The
 # web page (app/api/static/app.js) has the same list; a test keeps the two equal.
@@ -60,9 +65,30 @@ def is_new_conversation_command(text: str) -> bool:
     return text.strip().lower().rstrip(".!") in NEW_CONVERSATION_WORDS
 
 
+# Typed instead of /delete; always confirmed first. Same list in app.js (a test keeps them equal).
+DELETE_CHAT_WORDS = (
+    "/delete", "delete chat", "delete this chat", "delete the chat", "delete conversation",
+    "delete this conversation", "delete the conversation", "remove this chat",
+    "remove this conversation", "chat delete karo",
+)
+
+
+def delete_command(text: str) -> str | None:
+    """"/delete 2" -> "2", "/delete" or "delete this chat" -> "" (this conversation), else None."""
+    text = text.strip()
+    if text.lower().rstrip(".!") in DELETE_CHAT_WORDS:
+        return ""
+    return text[len("/delete "):].strip() if text.lower().startswith("/delete ") else None
+
+
 HELP = """Commands:
   /new       start a new conversation (also: clear, /clear, new chat, start over)
-  /threads   list saved conversations
+  /threads   list saved conversations, newest first
+  /open      go back to one: /open 2 (its number in /threads) or /open chat-1a2b3c4d
+  /delete    delete this conversation, or another one: /delete 2 (asks y/n first)
+  /memory    what you asked me to remember. Say "remember that my manager is Ravi" to add a
+             fact, "forget my manager" to remove it, "what did we discuss about X?" to search
+             old conversations
   /folders   show where new documents go and which folders it may read
   /audit     show the last 10 document and research events
   /voice     talk instead of typing: press Enter on an empty line to speak (/voice off to stop);
@@ -105,7 +131,22 @@ def print_history(graph, config: dict) -> None:
         print(f"  {who}: {text[:100]}{'…' if len(text) > 100 else ''}")
 
 
-def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog) -> DocumentAgent:
+def chat_lines(chats: list[Conversation], current: str) -> list[str]:
+    """/threads: "  1. * write an email (15 Dec 2026, 2 messages) [chat-1a2b3c4d]"."""
+    return [f"  {k:>2}. {'*' if c.id == current else ' '} {c.title} "
+            f"({c.updated.day} {c.updated:%b %Y}, {len(c.messages)} messages) [{c.id}]"
+            for k, c in enumerate(chats, 1)]
+
+
+def pick_chat(which: str, chats: list[Conversation]) -> Conversation | None:
+    """The conversation meant by its number in the list or by its name."""
+    if which.isdecimal() and 1 <= int(which) <= len(chats):
+        return chats[int(which) - 1]
+    return next((c for c in chats if c.id == which), None)
+
+
+def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog,
+                         memory: MemoryStore | None = None) -> DocumentAgent:
     tools = DocumentTools(
         guard,
         audit,
@@ -127,10 +168,12 @@ def build_document_agent(settings: Settings, guard: PathGuard, audit: AuditLog) 
         # spreadsheet edits: a list of operations as strict JSON, checked by code
         sheet_editor=make_llm_sheet_editor(make_chat_model(settings, temperature=0.0,
                                                            max_tokens=settings.doc_max_output_tokens)),
+        facts=memory.prompt if memory is not None else None,
     )
 
 
-def build_research_agent(settings: Settings, audit: AuditLog) -> ResearchAgent:
+def build_research_agent(settings: Settings, audit: AuditLog,
+                         memory: MemoryStore | None = None) -> ResearchAgent:
     fetcher = SafeFetcher(timeout_s=settings.research_fetch_timeout_s,
                           max_bytes=settings.research_max_page_mb * 2**20,
                           respect_robots=settings.research_respect_robots)
@@ -144,6 +187,7 @@ def build_research_agent(settings: Settings, audit: AuditLog) -> ResearchAgent:
         max_sources=settings.research_max_sources,
         chars_per_source=settings.research_chars_per_source,
         context_messages=settings.router_context_messages,
+        memory=memory,  # only to keep saved facts out of the search queries
     )
 
 
@@ -158,6 +202,7 @@ class Assistant:
     research_agent: ResearchAgent
     chat_model: Any
     router: Any
+    memory: MemoryStore
 
     def graph(self, checkpointer, reply_stream: ReplyStream | None = None):
         s = self.settings
@@ -172,6 +217,7 @@ class Assistant:
             research_agent=self.research_agent,
             multi_step_agent=MultiStepAgent(self.research_agent, self.document_agent, self.audit),
             clock_agent=ClockAgent(self.audit),
+            memory_agent=MemoryAgent(self.memory, self.audit, s.checkpoint_db),
             max_history_messages=s.max_history_messages,
             router_context_messages=s.router_context_messages,
             reply_stream=reply_stream,
@@ -186,9 +232,10 @@ def build_assistant(settings: Settings) -> Assistant:
                                              max_tokens=settings.router_max_tokens))
     guard = PathGuard(settings.workspace_dir, settings.extra_roots)
     audit = AuditLog(settings.audit_log)
-    document_agent = build_document_agent(settings, guard, audit)
-    research_agent = build_research_agent(settings, audit)
-    return Assistant(settings, audit, guard, document_agent, research_agent, chat_model, router)
+    memory = MemoryStore(settings.memory_db, max_chars=settings.memory_max_chars)
+    document_agent = build_document_agent(settings, guard, audit, memory)
+    research_agent = build_research_agent(settings, audit, memory)
+    return Assistant(settings, audit, guard, document_agent, research_agent, chat_model, router, memory)
 
 
 def pending_interrupts(graph, config: dict) -> list:
@@ -214,10 +261,14 @@ def ask_approval(payload: dict) -> bool:
     print("APPROVAL NEEDED")
     print(payload.get("summary", ""))
     print("-" * 60)
+    return ask_yes_no("Approve these changes? Type y or n: ")
+
+
+def ask_yes_no(question: str) -> bool:
     discard_typeahead()
     while True:
         try:
-            answer = input("Approve these changes? Type y or n: ").strip().lower()
+            answer = input(question).strip().lower()
         except (EOFError, KeyboardInterrupt):
             print("\n(no answer: treated as No)")
             return False
@@ -333,6 +384,32 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
     return shown
 
 
+def confirm_and_delete(chat: Conversation, checkpointer, audit: AuditLog) -> bool:
+    print(f"Delete the conversation \"{chat.title}\" ({len(chat.messages)} messages)?")
+    print("  This can't be undone. Documents made in it are kept.")
+    if not ask_yes_no("Type y or n: "):
+        print("Kept.")
+        return False
+    delete_conversation(checkpointer, chat.id)
+    audit.record("chat_deleted", thread_id=chat.id)
+    print("Deleted.")
+    return True
+
+
+def answer_pending(graph, config: dict) -> None:
+    """A document change may have been waiting for approval when this conversation was left.
+    (A file plan from before Dec 2026 is no longer pending: that step doesn't exist now.)"""
+    pending = pending_interrupts(graph, config)
+    if not pending:
+        return
+    print("\n  (a change from last time is still waiting for your answer)")
+    try:
+        run_turn(graph, Command(resume={"approved": ask_approval(pending[0].value)}), config, False)
+    except Exception as exc:
+        log.exception("Resuming pending plan failed")
+        print(f"⚠️ Could not resume the pending change: {exc}. Type /new to start a new conversation.")
+
+
 def build_voice(settings: Settings, audit: AuditLog, thread_id: Callable[[], str]):
     """Create the voice session (imports the audio libraries only when voice is used)."""
     from app.voice.audio_io import AudioIO
@@ -410,17 +487,9 @@ def main(argv: list[str] | None = None) -> int:
         config = {"configurable": {"thread_id": thread_id}}
         print_history(graph, config)
 
-        # A document change may have been waiting for approval when the app last closed.
-        # (A file plan from before Dec 2026 is no longer pending: that step doesn't exist now.)
-        pending = pending_interrupts(graph, config)
-        if pending:
-            print("\n  (a document change from last time is still waiting for your answer)")
-            try:
-                run_turn(graph, Command(resume={"approved": ask_approval(pending[0].value)}), config, False)
-            except Exception as exc:
-                log.exception("Resuming pending plan failed")
-                print(f"⚠️ Could not resume the pending change: {exc}. Type /new to start a new conversation.")
+        answer_pending(graph, config)
 
+        listed: list[Conversation] = []  # what /threads showed last: the numbers for /open, /delete
         voice = None
         handsfree = False
         if args.voice:
@@ -476,8 +545,39 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"🆕 New conversation '{thread_id}'")
                 continue
             if text == "/threads":
-                for t in list_threads(settings.checkpoint_db) or ["(none yet)"]:
-                    print(f"  {'*' if t == thread_id else ' '} {t}")
+                listed = load_conversations(settings.checkpoint_db)
+                print("\n".join(chat_lines(listed, thread_id)[:MAX_LISTED]) or "  (none yet)")
+                if len(listed) > MAX_LISTED:
+                    print(f"  ... and {len(listed) - MAX_LISTED} older. Ask \"what did we discuss "
+                          "about X?\" to find one.")
+                continue
+            if text == "/open" or text.startswith("/open "):
+                chat = pick_chat(text[len("/open"):].strip(),
+                                 listed or load_conversations(settings.checkpoint_db))
+                if chat is None:
+                    print("I can't find that conversation. Type /threads to see them, then /open 2.")
+                    continue
+                thread_id = chat.id
+                config = {"configurable": {"thread_id": thread_id}}
+                print(f"📂 Conversation \"{chat.title}\"")
+                print_history(graph, config)
+                answer_pending(graph, config)
+                continue
+            which = delete_command(text)
+            if which is not None:
+                chats = load_conversations(settings.checkpoint_db)
+                chat = (pick_chat(which, listed or chats) if which
+                        else next((c for c in chats if c.id == thread_id), None))
+                if chat is None:
+                    print("I can't find that conversation. Type /threads to see them." if which
+                          else "This conversation is empty: there is nothing to delete.")
+                    continue
+                if confirm_and_delete(chat, checkpointer, audit):
+                    listed = []  # the numbers have changed
+                    if chat.id == thread_id:
+                        thread_id = new_thread_id()
+                        config = {"configurable": {"thread_id": thread_id}}
+                        print(f"🆕 New conversation '{thread_id}'")
                 continue
             if text == "/folders":
                 print(f"  new documents are saved in: {document_agent.tools.output_dir}")

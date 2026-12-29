@@ -44,6 +44,7 @@ def speakable(text: str, max_chars: int = 700, language: str = "en") -> str:
     text = re.split(r"\n\s*Sources:\s*\n", text, maxsplit=1)[0]   # research source list
     text = re.sub(r"\(Note:[^)]*\)", "", text)
     text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"^/open \S+$", "", text, flags=re.M)            # how to open a found conversation
     text = re.sub(r"\[\d{1,2}\]", "", text)                        # citations
     text = re.sub(r"^\s*#+\s*", "", text, flags=re.M)               # headings
     text = re.sub(r"^\s*[-*•]\s+", "", text, flags=re.M)            # bullets

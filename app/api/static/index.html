@@ -62,5 +62,15 @@
       <ul id="folders" class="plain"></ul>
     </section>
   </main>
+
+  <dialog id="delete-dialog" aria-labelledby="delete-title">
+    <h1 id="delete-title">Delete this conversation?</h1>
+    <p id="delete-name"></p>
+    <p class="muted">This can't be undone. Documents made in it are kept.</p>
+    <form method="dialog" class="row">
+      <button value="cancel" autofocus>Cancel</button>
+      <button value="delete" class="danger">Delete</button>
+    </form>
+  </dialog>
 </body>
 </html>

@@ -72,7 +72,10 @@ Type these at the `you>` prompt.
 |---|---|
 | `/help` | Lists these commands. |
 | `/new` | Starts a new conversation without leaving the app. Typing `clear`, `/clear`, `new chat` or `start over` does the same (also in the web page); the old conversation stays saved. |
-| `/threads` | Lists saved conversations; the current one is marked with `*`. |
+| `/threads` | Lists saved conversations, newest first, with a number, title and date; the current one is marked with `*`. |
+| `/open 2` | Goes back to conversation number 2 of the `/threads` list. Its name works too: `/open chat-1a2b3c4d`. |
+| `/delete` | Deletes the conversation you are in, after you confirm with `y`. `/delete 2` deletes number 2 of the `/threads` list. Typing `delete this chat` does the same (also in the web page). It can't be undone; documents made in it are kept. |
+| `/memory` | Shows what you asked the assistant to remember. |
 | `/folders` | Shows where new documents are saved (pdfs, docs, spreadsheets, mds, texts) and the folders it may read documents from. |
 | `/audit` | Shows the last 10 document and research events. |
 | `/voice` | Turns voice on: Enter on an empty line starts recording; it stops by itself when you pause for a second (Enter also stops it). |
@@ -94,6 +97,9 @@ Type these at the `you>` prompt.
 | `Summarize Downloads/report.pdf` / `Summarise report.pdf` | Reads the file and answers. A name without a folder is looked up in the documents folders, then in Downloads and Documents. Instructions hidden in the file are ignored. |
 | `Write an email to my manager for 3 days of leave` / `email likho` / `leave application likh do` | Writes the whole text in the chat, ready to copy, with [placeholders] for details it can't know. No file is made: a file only when you ask for one ("...as a PDF", "save it in Word"). It can't send emails. |
 | `hindi me likho` / `write it in Telugu` (after that) | The same text again in Hindi or Telugu. Right after a document was saved, it changes that document instead (after you approve). |
+| `Remember that my name is Vishnu and my manager is Ravi` | Saves both facts for every later conversation; emails, letters and documents then use them. Saying it again with a new value replaces the old one. Passwords, PINs and card numbers are refused. |
+| `What do you remember about me?` / `Forget my manager` / `Forget everything about me` | Lists the saved facts, removes one, or removes all (after you approve). |
+| `What did we discuss about Nipah virus?` / `What did we talk about yesterday?` | Finds the old conversations, with the date and the start of the answer. In the terminal type the `/open ...` line it shows; the web page has a button. |
 | `Write a one-page trip plan as a Word document` | Creates a new DOCX in `generated_documents/docs/`. |
 | `Make an Excel sheet with 50 rows of dummy names and cities` | Creates an XLSX in `generated_documents/spreadsheets/` (made-up data only when you ask for dummy data). |
 | `Put that into a PDF` | Saves the assistant's previous answer as a new PDF in `generated_documents/pdfs/`. |
@@ -156,17 +162,20 @@ Run these from `~/Agentic_AI/deploy/searxng`. Docker needs `sudo` on this laptop
 | `arecord -d 3 -f cd /tmp/mic_test.wav && aplay /tmp/mic_test.wav` | Records 3 seconds and plays it back: a quick microphone test. |
 | `wpctl status` | Shows PipeWire's audio devices and which mic and speaker are the defaults. |
 
-## 8. Previous conversations (memory)
+## 8. Previous conversations and saved facts (memory)
 
-Conversations are saved in `data/checkpoints.sqlite` on the laptop only.
+Conversations are saved in `data/checkpoints.sqlite`, and the facts you asked it to remember in
+`data/memory.sqlite`. Both are on the laptop only, and neither is encrypted.
 
 | Command | What it does |
 |---|---|
-| `/threads` (in the chat) | Lists saved conversations, newest first. |
+| `/threads`, `/open 2`, `/delete 2` (in the chat) | List, open and delete saved conversations (section 4). |
+| Web page | Point at a conversation in the list and press **Delete**; it asks first. |
 | `python -m app.main --thread <name>` | Opens that conversation; its earlier messages are printed when it starts. |
 | `python -c "from app.config import get_settings; from app.memory.checkpointer import list_threads; print(list_threads(get_settings().checkpoint_db))"` | Lists saved conversations without starting the chat. |
-| `ls -lh data/` | Shows the memory database and its size. |
-| `cp data/checkpoints.sqlite ~/checkpoints-backup.sqlite` | Makes a backup copy of all conversations. |
+| `ls -lh data/` | Shows the databases and their size. |
+| `cp data/checkpoints.sqlite ~/checkpoints-backup.sqlite` | Makes a backup copy of all conversations (close the assistant first). A conversation you delete later stays in this copy. |
+| `cp data/memory.sqlite ~/memory-backup.sqlite` | Makes a backup copy of the saved facts. |
 
 ## 9. Logs: what the assistant did
 
@@ -180,6 +189,7 @@ Conversations are saved in `data/checkpoints.sqlite` on the laptop only.
 | `tail -n 5 logs/audit.jsonl \| python -m json.tool --json-lines` | The same, pretty-printed and easier to read. |
 | `grep '"event": "approved"' logs/audit.jsonl \| tail -n 10` | Only the operations you approved (`rejected`, `denied`, `doc_replaced`, `research_search` work the same way). |
 | `grep injection_removed logs/audit.jsonl` | Times when text aimed at an AI was removed from a file or web page. |
+| `grep -E "memory_\|chat_deleted" logs/audit.jsonl \| tail -n 10` | When a fact was saved or forgotten and when a conversation was deleted. The log never contains the fact itself. |
 | `grep doc_written logs/audit.jsonl \| tail -n 10` | The last documents the assistant wrote, with their folder. |
 
 ## 10. Files the assistant made, and the trash
@@ -205,7 +215,8 @@ Unit tests use fake models: no Ollama or internet needed. Evaluations use the re
 | `pytest` | Runs all unit tests; the last line shows how many passed (one dot per passed test above it). Don't add `-q`: the project already sets it, and a second `-q` hides that last line. |
 | `pytest tests/test_voice.py` | Runs one test file only. |
 | `pytest tests/test_pdf_indic.py` | Checks Hindi and Telugu documents: the right fonts, joined letters, every word reads back. An `s` (skipped) means the Noto fonts are missing. |
-| `python -m benchmarks.router_eval` | Checks that the router sends 31 sample messages to the right agent (chat, research, document, multi_step; conversions and simple questions must NOT be searched, an email without a file is chat), and 16 messages that code decides (file requests get the fixed reply, "look up ..." is searched, conversions and "email likho" go to chat). |
+| `pytest tests/test_memory_requests.py tests/test_memory_store.py tests/test_memory_agent.py tests/test_conversations.py` | Checks the memory: what counts as "remember ...", that facts never reach a web search, and that a deleted conversation is really gone from the file. |
+| `python -m benchmarks.router_eval` | Checks that the router sends 31 sample messages to the right agent (chat, research, document, multi_step; conversions and simple questions must NOT be searched, an email without a file is chat), and 21 messages that code decides (file requests get the fixed reply, "look up ..." is searched, conversions and "email likho" go to chat, "remember ..." goes to the memory). |
 | `python -m benchmarks.document_agent_eval` | Checks document reading and writing, incl. hidden-instruction files. |
 | `python -m benchmarks.doc_parse_probe` | Shows the raw JSON the model writes for document requests (diagnosis). |
 | `python -m benchmarks.research_eval` | Checks research on fixed pages (with planted attacks) and live questions. |

@@ -7,8 +7,9 @@ from typing import Annotated, Literal, TypedDict
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 
-# What the router model may choose. Code may also set "clock" (time and date) or "unsupported"
-# (file and folder management, answered with a fixed reply) before the router is asked.
+# What the router model may choose. Code may also set "memory" (saved facts, old chats), "clock"
+# (time and date) or "unsupported" (file and folder management, answered with a fixed reply)
+# before the router is asked.
 Intent = Literal["chat", "research", "document", "multi_step"]
 INTENTS: tuple[Intent, ...] = ("chat", "research", "document", "multi_step")
 
@@ -16,7 +17,7 @@ INTENTS: tuple[Intent, ...] = ("chat", "research", "document", "multi_step")
 class AssistantState(TypedDict, total=False):
     # Full conversation. `add_messages` appends new messages instead of replacing the list.
     messages: Annotated[list[AnyMessage], add_messages]
-    # Route for the current turn: a router intent, or "clock"/"unsupported" chosen by code.
+    # Route for the current turn: a router intent, or "memory"/"clock"/"unsupported" chosen by code.
     intent: str
     route_reason: str
     # Document agent: a pending update of an existing document and the user's decision.

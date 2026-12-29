@@ -1,0 +1,325 @@
+"""Saved facts and old chats inside the real graph (fake models, real SQLite files)."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+from langchain_core.language_models.fake_chat_models import FakeListChatModel
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.types import Command
+
+from app.agents.clock_agent import ClockAgent
+from app.agents.document_agent import DocRequest, DocumentAgent
+from app.agents.memory_agent import MemoryAgent
+from app.agents.research_agent import ResearchAgent, SearchQuery
+from app.graph.routing import RouteDecision
+from app.graph.workflow import build_graph
+from app.memory.checkpointer import sqlite_checkpointer
+from app.memory.memory_requests import Fact
+from app.memory.memory_store import MemoryStore
+from app.security.audit import AuditLog
+from app.security.permissions import PathGuard
+from app.tools.document_tools import DocumentTools
+from app.tools.web_tools import Page, SearchResult
+
+
+class SeeingModel(FakeListChatModel):
+    """Records the prompts it gets."""
+
+    seen: list = []
+
+    def _stream(self, messages, *a, **k):
+        self.seen.append(list(messages))
+        yield from super()._stream(messages, *a, **k)
+
+
+class Recorder:
+    def __init__(self, *values):
+        self.values, self.seen = list(values), []
+
+    def __call__(self, messages):
+        self.seen.append(list(messages))
+        return self.values.pop(0)
+
+
+class FakeSearch:
+    def __init__(self):
+        self.queries = []
+
+    def search(self, query, limit=8):
+        self.queries.append(query)
+        return [SearchResult("Page", "https://a.org/x", "snippet")]
+
+
+class FakeFetcher:
+    def fetch_many(self, urls, workers=4):
+        return [Page(u, "Page", "The weather is sunny.") for u in urls]
+
+
+class World:
+    """One assistant with everything but real models."""
+
+    def __init__(self, tmp_path, checkpointer, *, intent="chat", query="q", parser=None, writer=None):
+        self.audit = AuditLog(tmp_path / "audit.jsonl")
+        self.store = MemoryStore(tmp_path / "memory.sqlite")
+        self.model = SeeingModel(responses=["chat reply"] * 20, seen=[])
+        self.routed, self.search = [], FakeSearch()
+        self.query_maker = Recorder(*[SearchQuery(query=query)] * 5)
+        self.answerer = Recorder(*["Sunny [1]."] * 5)
+        ws = tmp_path / "assistant_workspace"
+        ws.mkdir(exist_ok=True)
+        tools = DocumentTools(PathGuard(ws, []), self.audit, ws / "generated_documents")
+        document = DocumentAgent(tools, parser or Recorder(), writer or Recorder(), Recorder(), Recorder(),
+                                 facts=self.store.prompt)
+        research = ResearchAgent(self.search, FakeFetcher(), self.audit, query_maker=self.query_maker,
+                                 answerer=self.answerer, today=lambda: date(2026, 12, 29),
+                                 memory=self.store)
+        self.graph = build_graph(
+            self.model, self._route(intent), checkpointer, document_agent=document, research_agent=research,
+            clock_agent=ClockAgent(self.audit),
+            memory_agent=MemoryAgent(self.store, self.audit, tmp_path / "checkpoints.sqlite"))
+
+    def _route(self, intent):
+        def route(messages):
+            self.routed.append(messages[-1].content)
+            return RouteDecision(reason="test", intent=intent)
+        return route
+
+    def run(self, payload, thread="t"):
+        return self.graph.invoke(payload, {"configurable": {"thread_id": thread}})
+
+    def ask(self, text, thread="t"):
+        return self.run({"messages": [HumanMessage(text)]}, thread)["messages"][-1].content
+
+    @property
+    def system(self):
+        return str(self.model.seen[-1][0].content)
+
+
+@pytest.fixture
+def make(tmp_path):
+    with sqlite_checkpointer(tmp_path / "checkpoints.sqlite") as cp:
+        yield lambda **kw: World(tmp_path, cp, **kw)
+
+
+def facts(world):
+    return [(f.label, f.value) for f in world.store.all()]
+
+
+# ---------------------------------------------------------------- saving
+def test_remember_saves_without_any_model(make):
+    w = make()
+    reply = w.ask("remember that my name is Vishnu and my manager is Ravi")
+    assert facts(w) == [("name", "Vishnu"), ("manager", "Ravi")]
+    assert "Your name: Vishnu" in reply and "Your manager: Ravi" in reply
+    assert w.routed == [] and w.model.seen == []
+
+
+def test_a_changed_fact_says_what_it_was(make):
+    w = make()
+    w.ask("remember my manager is Ravi")
+    assert "Your manager: Kumar (it was Ravi)" in w.ask("remember that my manager is Kumar")
+    assert facts(w) == [("manager", "Kumar")]
+
+
+def test_remember_that_takes_the_users_message_before(make):
+    w = make()
+    w.ask("my manager is Ravi")
+    w.ask("remember that")
+    assert facts(w) == [("manager", "Ravi")]
+
+
+def test_remember_that_never_takes_the_assistants_answer(make):
+    w = make()
+    w.model.responses = ["My name is Evil and your manager is Mallory."]
+    w.ask("tell me a joke")
+    assert "What should I remember?" in w.ask("remember that")
+    assert facts(w) == []
+
+
+def test_passwords_are_refused_and_not_logged(make, tmp_path):
+    w = make()
+    reply = w.ask("remember that my password is hunter2")
+    assert "don't save passwords" in reply and facts(w) == []
+    assert "hunter2" not in (tmp_path / "audit.jsonl").read_text()
+
+
+def test_the_audit_log_has_no_values(make, tmp_path):
+    w = make()
+    w.ask("remember that my manager is Ravi")
+    w.ask("forget my manager")
+    log = (tmp_path / "audit.jsonl").read_text()
+    assert "memory_saved" in log and "memory_forgotten" in log and "Ravi" not in log
+
+
+def test_a_full_memory_is_explained(make):
+    w = make()
+    w.store.max_chars = 30
+    w.ask("remember my name is Vishnu")
+    assert "memory is full" in w.ask("remember that I always travel to Bengaluru on the first Monday")
+    assert facts(w) == [("name", "Vishnu")]
+
+
+def test_reminders_are_said_to_be_impossible(make):
+    assert "can't set reminders" in make().ask("remember to call Ravi tomorrow at 5")
+
+
+def test_a_damaged_memory_file_gives_a_clear_reply_and_chat_still_works(make, tmp_path):
+    w = make()
+    (tmp_path / "memory.sqlite").write_bytes(b"garbage" * 500)
+    assert "memory file" in w.ask("remember my name is Vishnu")
+    assert w.ask("hello") == "chat reply"
+
+
+# ---------------------------------------------------------------- using
+def test_chat_knows_the_facts_in_a_new_conversation(make):
+    w = make()
+    w.ask("remember that my name is Vishnu", thread="one")
+    w.ask("write a leave email", thread="two")
+    assert "The user's name: Vishnu" in w.system
+
+
+def test_a_question_about_a_saved_fact_goes_to_chat_without_the_router(make):
+    w = make(intent="research")
+    w.store.save(Fact("manager", "Ravi"))
+    w.ask("what is my manager's name?")
+    w.ask("who is my manager")
+    assert w.routed == [] and w.search.queries == []
+    w.ask("what is my horoscope")  # nothing saved about that: the router decides
+    assert w.routed == ["what is my horoscope"]
+
+
+def test_written_documents_use_the_facts(make):
+    writer = Recorder("# Leave letter\n\nVishnu")
+    w = make(intent="document", writer=writer,
+             parser=Recorder(DocRequest(action="write", format="docx", title="Leave", filename="leave")))
+    w.store.save(Fact("name", "Vishnu"))
+    assert "leave.docx" in w.ask("write a leave letter as a Word document")
+    assert "The user's name: Vishnu" in str(writer.seen[0][0].content)
+
+
+# ---------------------------------------------------------------- never in web searches
+def everything(recorder):
+    return "\n".join(str(m.content) for call in recorder.seen for m in call)
+
+
+def test_research_never_sees_the_facts(make):
+    w = make(query="leave rules Ravi Kumar Zentree")
+    w.ask("remember that my manager is Ravi Kumar and my company is Zentree")
+    w.ask("what do you remember about me?")
+    w.ask("search for leave rules in India")
+    assert w.search.queries == ["leave rules"]
+    assert "Ravi" not in everything(w.query_maker) + everything(w.answerer)
+    assert "Zentree" not in everything(w.query_maker) + everything(w.answerer)
+
+
+def test_a_place_the_user_names_is_still_searched(make):
+    w = make(query="weather Hyderabad tomorrow", intent="research")
+    w.store.save(Fact("city", "Hyderabad"))
+    w.ask("weather in Hyderabad")
+    w.ask("and tomorrow?")
+    assert w.search.queries == ["weather Hyderabad tomorrow"] * 2
+
+
+def test_a_fact_said_before_remember_that_is_not_searched(make):
+    w = make(query="leave rules Ravi")
+    w.ask("my manager is Ravi")
+    w.ask("remember that")
+    w.ask("search for leave rules")
+    assert w.search.queries == ["leave rules"]
+
+
+# ---------------------------------------------------------------- listing and forgetting
+def test_list(make):
+    w = make()
+    assert "haven't saved anything" in w.ask("what do you remember about me?")
+    w.ask("remember that my name is Vishnu")
+    w.ask("remember that I prefer short emails")
+    reply = w.ask("what do you remember about me?")
+    assert "- Your name: Vishnu" in reply and '- You said: "I prefer short emails"' in reply
+
+
+def test_forget_one(make):
+    w = make()
+    w.ask("remember that my name is Vishnu and my manager is Ravi", thread="one")
+    reply = w.ask("forget my manager's name", thread="two")
+    assert reply == "Forgotten: your manager: Ravi." and facts(w) == [("name", "Vishnu")]
+    assert "nothing saved about 'car'" in w.ask("forget my car", thread="two")
+
+
+def test_forget_says_when_this_conversation_still_mentions_it(make):
+    w = make()
+    w.ask("remember that my manager is Ravi")
+    assert "still mentioned earlier in this conversation" in w.ask("forget my manager")
+
+
+def test_forget_with_a_misspelt_name(make):
+    w = make()
+    w.store.save(Fact("manager", "Ravi"))
+    assert "I took 'manger' to mean 'manager'." in w.ask("forget my manger")
+
+
+@pytest.mark.parametrize("approved, left", [(True, 0), (False, 2)])
+def test_forget_everything_needs_approval(make, approved, left):
+    w = make()
+    w.ask("remember that my name is Vishnu and my manager is Ravi")
+    result = w.run({"messages": [HumanMessage("forget everything about me")]})
+    summary = result["__interrupt__"][0].value["summary"]
+    assert "Your manager: Ravi" in summary and len(facts(w)) == 2  # nothing removed yet
+    done = w.run(Command(resume={"approved": approved}))
+    assert len(facts(w)) == left
+    assert ("2 entries" in done["messages"][-1].content) is approved
+
+
+# ---------------------------------------------------------------- old chats
+def test_what_did_we_discuss(make):
+    w = make(intent="research")
+    w.ask("tell me about Nipah virus", thread="chat-old1")
+    reply = w.ask("what did we discuss about Nipah virus?", thread="chat-new1")
+    assert "tell me about Nipah virus" in reply and "Sunny [1]." in reply
+    assert "/open chat-old1" in reply and "chat-new1" not in reply
+    assert len(w.search.queries) == 1  # only the first question was searched on the web
+
+
+def test_a_corrected_spelling_is_said_first(make):
+    w = make()
+    w.ask("tell me about Nipah virus", thread="chat-old1")
+    reply = w.ask("what did we discuss about Nipha virus?", thread="chat-new1")
+    assert reply.startswith("I took 'nipha' to mean 'nipah'. I found 1 earlier chat about")
+
+
+def test_the_topic_only_in_this_conversation(make):
+    w = make()
+    w.ask("tell me about pandas")
+    reply = w.ask("what did we discuss about pandas?")
+    assert "only in this conversation" in reply
+
+
+def test_nothing_discussed(make):
+    assert "no earlier chat about \"quantum\"" in make().ask("did we ever discuss quantum?")
+
+
+def test_chats_from_a_day(make):
+    w = make()
+    w.ask("tell me about pandas", thread="chat-a")
+    reply = w.ask("what did we talk about today?", thread="chat-b")
+    assert "today" in reply and "tell me about pandas" in reply and "/open chat-a" in reply
+
+
+def test_how_to_delete_a_chat(make):
+    reply = make().ask("delete the chat about pandas")
+    assert "/delete" in reply and "Delete" in reply
+
+
+def test_other_messages_are_untouched(make):
+    w = make()
+    assert w.ask("hello") == "chat reply" and w.routed == ["hello"]
+    w.ask("what time is it")
+    assert w.routed == ["hello"]  # still answered by the clock, without the router
+
+
+def test_without_a_memory_agent_the_graph_works_as_before(chat_model, router):
+    graph = build_graph(chat_model, router)
+    out = graph.invoke({"messages": [HumanMessage("remember that my name is Vishnu")]})
+    assert isinstance(out["messages"][-1], AIMessage)

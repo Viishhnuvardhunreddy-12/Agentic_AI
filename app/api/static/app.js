@@ -3,7 +3,7 @@
 // can quote web pages and documents, which must not run code here.
 
 const $ = (id) => document.getElementById(id);
-const state = { thread: localStorage.getItem("thread") || "", busy: false, live: null, progress: null };
+const state = { thread: localStorage.getItem("thread") || "", busy: false, live: null, progress: null, deleting: "" };
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -18,13 +18,21 @@ async function api(path, options = {}) {
 }
 
 // ---------------------------------------------------------------- rendering
-const URL_RE = /(https?:\/\/[^\s)\]]+)/g;
+// links, and "/open chat-1a2b3c4d" on its own line (search results from old conversations)
+const LINK_RE = /(https?:\/\/[^\s)\]]+|^\/open [A-Za-z0-9_-]{1,64}$)/gm;
 
 function fillText(el, text) {
   // plain text with clickable http(s) links; nothing is parsed as HTML
   el.textContent = "";
-  for (const part of text.split(URL_RE)) {
-    if (/^https?:\/\//.test(part)) {
+  for (const part of text.split(LINK_RE)) {
+    if (part.startsWith("/open ")) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "open-chat";
+      b.textContent = "Open this conversation";
+      b.addEventListener("click", () => openFound(part.slice(6)));
+      el.appendChild(b);
+    } else if (/^https?:\/\//.test(part)) {
       const a = document.createElement("a");
       a.href = part;
       a.textContent = part;
@@ -89,11 +97,19 @@ async function loadThreads() {
     const li = document.createElement("li");
     const b = document.createElement("button");
     b.type = "button";
+    b.className = "open";
     b.textContent = t.title;
     b.title = `${t.title} (${t.messages} messages)`;
     if (t.id === state.thread) b.setAttribute("aria-current", "true");
     b.addEventListener("click", () => openThread(t.id));
     li.appendChild(b);
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "delete";
+    del.textContent = "Delete";
+    del.setAttribute("aria-label", `Delete "${t.title}"`);
+    del.addEventListener("click", () => askDelete(t.id, t.title));
+    li.appendChild(del);
     list.appendChild(li);
   }
   return threads;
@@ -110,6 +126,42 @@ async function openThread(id) {
   showApproval(data.pending);
   await loadThreads();
   showView("chat");
+  $("input").focus();
+}
+
+async function openFound(id) {
+  // from a search result or a typed "/open ...": it may have been deleted since
+  if (state.busy) return;
+  const { messages } = await (await api(`/api/threads/${encodeURIComponent(id)}`)).json();
+  if (messages.length) await openThread(id);
+  else addMessage("note", "That conversation no longer exists.");
+}
+
+function askDelete(id, title) {
+  if (state.busy) return;
+  state.deleting = id;
+  $("delete-name").textContent = title;
+  $("delete-dialog").showModal();
+}
+
+async function onDeleteDialogClosed() {
+  const dialog = $("delete-dialog");
+  const choice = dialog.returnValue;
+  dialog.returnValue = "";  // Esc sets no value: an old "delete" must not count next time
+  const id = state.deleting;
+  state.deleting = "";
+  if (choice !== "delete" || !id) return;
+  try {
+    await api(`/api/threads/${encodeURIComponent(id)}`, { method: "DELETE" });
+  } catch (err) {
+    addMessage("note", `Couldn't delete: ${err.message}`);
+    return;
+  }
+  const threads = await loadThreads();
+  if (id === state.thread) {
+    if (threads.length) await openThread(threads[0].id);
+    else await newThread();
+  }
   $("input").focus();
 }
 
@@ -215,6 +267,21 @@ function isNewConversationCommand(text) {
   return NEW_CONVERSATION_WORDS.includes(text.trim().toLowerCase().replace(/[.!]+$/, ""));
 }
 
+// Typed instead of pressing Delete. The same list as DELETE_CHAT_WORDS in app/main.py (a test
+// keeps them equal).
+const DELETE_CHAT_WORDS = [
+  "/delete", "delete chat", "delete this chat", "delete the chat", "delete conversation",
+  "delete this conversation", "delete the conversation", "remove this chat",
+  "remove this conversation", "chat delete karo",
+];
+
+async function deleteThisConversation() {
+  const threads = await loadThreads();
+  const current = threads.find((t) => t.id === state.thread);
+  if (current) askDelete(current.id, current.title);
+  else addMessage("note", "This conversation is empty: there is nothing to delete.");
+}
+
 async function send(event) {
   event.preventDefault();
   const text = $("input").value.trim();
@@ -222,6 +289,17 @@ async function send(event) {
   if (isNewConversationCommand(text)) {
     $("input").value = "";
     await newThread();   // the old conversation stays in the list on the left
+    return;
+  }
+  if (DELETE_CHAT_WORDS.includes(text.toLowerCase().replace(/[.!]+$/, ""))) {
+    $("input").value = "";
+    await deleteThisConversation();
+    return;
+  }
+  const open = /^\/open ([A-Za-z0-9_-]{1,64})$/.exec(text);
+  if (open) {
+    $("input").value = "";
+    await openFound(open[1]);
     return;
   }
   if (!state.thread) await newThread();
@@ -297,6 +375,7 @@ async function start() {
   });
   $("stop").addEventListener("click", () => api("/api/stop", { method: "POST" }).catch(() => {}));
   $("new-thread").addEventListener("click", newThread);
+  $("delete-dialog").addEventListener("close", onDeleteDialogClosed);
   $("approve").addEventListener("click", () => answerApproval(true));
   $("decline").addEventListener("click", () => answerApproval(false));
   $("refresh").addEventListener("click", () => loadActivity());

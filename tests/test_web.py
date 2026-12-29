@@ -203,3 +203,58 @@ def test_after_approval_earlier_replies_are_not_sent_again(tmp_path):
     assert [e["text"] for e in first if e["type"] == "reply"] == ["Research answer [1].", "Saved report.pdf."]
     second = events(client.post("/api/threads/t4/approval", json={"approved": True}))
     assert [e["text"] for e in second if e["type"] == "reply"] == ["Done: moved."]
+
+
+# ---------------------------------------------------------------- delete a conversation (Dec 2026)
+def saved_chats_client(tmp_path):
+    from app.memory.checkpointer import sqlite_checkpointer
+
+    manager = sqlite_checkpointer(tmp_path / "none.sqlite")  # the path make_client uses
+    checkpointer = manager.__enter__()
+    stream = ReplyStream()
+    graph = build_graph(FakeListChatModel(responses=["Hello there."] * 9),
+                        lambda _m: RouteDecision(reason="small talk", intent="chat"),
+                        checkpointer, reply_stream=stream)
+    client, runner, audit, _ = make_client(tmp_path, graph)
+    return client, runner, audit, manager
+
+
+def test_a_conversation_can_be_deleted(tmp_path):
+    client, _runner, audit, manager = saved_chats_client(tmp_path)
+    for tid in ("t1", "t2"):
+        events(client.post(f"/api/threads/{tid}/messages", json={"text": f"hi from {tid}"}))
+    assert client.delete("/api/threads/t1").json() == {"ok": True}
+    assert [t["id"] for t in client.get("/api/threads").json()] == ["t2"]
+    assert client.get("/api/threads/t1").json()["messages"] == []
+    assert audit.tail(1)[0]["event"] == "chat_deleted"
+    assert client.delete("/api/threads/t1").status_code == 404
+    manager.__exit__(None, None, None)
+
+
+def test_delete_is_protected_like_every_other_change(tmp_path):
+    client, runner, _audit, manager = saved_chats_client(tmp_path)
+    events(client.post("/api/threads/t1/messages", json={"text": "hi"}))
+    assert client.delete("/api/threads/t1", headers={"origin": "https://evil.example"}).status_code == 403
+    assert client.delete("/api/threads/bad id!").status_code == 400
+    runner._lock.acquire()  # a turn is running: it would write the conversation back
+    try:
+        assert client.delete("/api/threads/t1").status_code == 409
+    finally:
+        runner._lock.release()
+    client.cookies.clear()
+    assert client.delete("/api/threads/t1").status_code == 401
+    manager.__exit__(None, None, None)
+
+
+def test_the_page_confirms_a_delete_and_knows_the_same_words():
+    import re
+
+    from app.main import DELETE_CHAT_WORDS
+
+    js = (STATIC / "app.js").read_text()
+    listed = re.search(r"const DELETE_CHAT_WORDS = \[(.*?)\];", js, re.S).group(1)
+    assert tuple(re.findall(r'"([^"]+)"', listed)) == DELETE_CHAT_WORDS
+    html = (STATIC / "index.html").read_text()
+    dialog = re.search(r"<dialog.*?</dialog>", html, re.S).group(0)
+    assert "can't be undone" in dialog and 'method="dialog"' in dialog
+    assert re.search(r'value="cancel"[^>]*autofocus', dialog)  # Enter by accident keeps the chat

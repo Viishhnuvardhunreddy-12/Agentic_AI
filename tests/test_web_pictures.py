@@ -136,3 +136,21 @@ def test_notes_are_not_shown_to_a_model_or_saved():
     from app.graph.app_lines import without_app_notes
     from app.tools.pictures import HARD_TO_READ, LEFT_OUT
     assert without_app_notes(f"The total is 957.\n\n{LEFT_OUT}\n\n{HARD_TO_READ}") == "The total is 957."
+
+
+def test_a_live_explanation_also_brings_the_text(tmp_path, capsys):
+    from tests.test_picture_agent import COPIED, GARBLED, READABLE
+    kit = Kit(tmp_path, Eyes(COPIED), Reader(GARBLED))
+    runner = TurnRunner(kit.graph, kit.stream)
+    got = list(runner.send("t", "explain this", kit.store.add(png())))
+    end = next(e for e in got if e["type"] == "reply_end")
+    assert end["picture_text"] == READABLE and [e for e in got if e["type"] == "part"] and not [e for e in got if e["type"] == "reply"]
+
+
+def test_the_terminal_prints_the_text_after_a_live_explanation(tmp_path, capsys):
+    from tests.test_picture_agent import COPIED, GARBLED
+    kit = Kit(tmp_path, Eyes(COPIED), Reader(GARBLED))
+    run_turn(kit.graph, {"messages": [picture_message("explain this", kit.store.add(png()))]},
+             {"configurable": {"thread_id": "t"}}, False, live=kit.stream)
+    out = capsys.readouterr().out
+    assert out.count("It is about eigenvalues.") == 1 and "\n  text in the picture:\n    6x + 2y = 2λx\n" in out

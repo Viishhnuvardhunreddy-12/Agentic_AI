@@ -918,6 +918,13 @@ reportlab); new Ubuntu packages `tesseract-ocr tesseract-ocr-hin tesseract-ocr-t
 - Laptop check: `python -m benchmarks.picture_check` (also with a file and a question of your own). Laptop, 30 Dec 2026:
   4/4, first answer 17.6 s (the model loads), then 0.6-1.3 s, 96% on the graphics card. Tesseract left out "SAI" of
   "SRI SAI STORES" there. Real camera photos: still to try.
+- **Maths** (laptop, 30 Dec 2026: "explain me about this" gave "$6x+2y=2Ax$", "λ=-2" for a printed λ = 2, raw LaTeX and one
+  summary sentence). Tesseract can't read formulas (λ -> A, ² lost); Gemma copies them without a mistake when a small picture is
+  enlarged (`CLEAR_SIZE`), but alone it solved the page wrongly (λ = 0). So for a page of formulas (`looks_like_maths`): Gemma copies
+  it (`COPY_PROMPT`), the copy replaces Tesseract's text, and qwen explains the copy step by step, live
+  (`PictureAgent._explain`, `emit`). `contradicts` drops a sentence that gives a printed result the other sign.
+- `app/tools/plain_math.py`: LaTeX becomes signs ("$\lambda^2$" -> "λ²") in chat, picture, web and document texts, except in code
+  or when the user asks for LaTeX. "$5 and $10" stays.
 - Known: handwriting is not read; Gemma can misread what a number belongs to ("for 1 kg" when the bill says 2 packets);
   one picture per message; the voice chat can only use a picture named in Downloads or Documents.
 
@@ -939,7 +946,8 @@ app/
   graph/               state.py, nodes.py, routing.py, search_need.py, app_lines.py, loops.py, telugu.py,
                        workflow.py
   agents/              supervisor and specialist subgraphs
-  tools/               document, letters, pdf_fonts, sheet_edits, web, clock, fuzzy, pictures, ocr, text_table
+  tools/               document, letters, pdf_fonts, sheet_edits, web, clock, fuzzy, pictures, ocr, text_table,
+                       plain_math
                        (pure Python, validated; ocr calls the program tesseract with fixed arguments)
   security/            permissions.py, approvals.py, audit.py
   memory/              checkpointer.py, memory_requests.py, memory_store.py, promises.py,
@@ -981,7 +989,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Web page redesign: letters with blanks, documents view, steps, light and dark | built 29 Dec 2026 (811 tests); laptop 29 Dec: the page and the email letter work with the real model |
 | + | No made-up "Saved ..." lines, letters as files, loop guard | built 29 Dec 2026 (1018 tests), checked with the real model in the cloud; laptop check next |
 | + | Telugu by a second model (Gemma 4 E2B) | done: laptop 29 Dec 3/3, 40 tokens/s, 95% on the graphics card |
-| + | Questions about pictures (Tesseract + Gemma 4) | built 29 Dec 2026 (1193 tests); laptop 30 Dec: picture_check 4/4, about 1 s per answer; real camera photos next |
+| + | Questions about pictures (Tesseract + Gemma 4) | built 29 Dec 2026; laptop 30 Dec: picture_check 4/4, about 1 s per answer; a maths page was explained wrongly, fixed the same day (1251 tests, right with the real models in the cloud); next: that page again, real camera photos |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

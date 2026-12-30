@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     # an email, letter or application the user asked for, or one rewritten in Hindi/Telugu
     # (Qwen needs several times more tokens per word in those scripts)
     chat_writing_max_tokens: int = Field(1200, ge=64, description="length cap for a written text in chat")
-    picture_max_tokens: int = Field(500, ge=64, description="length cap for an answer about a picture")
+    picture_max_tokens: int = Field(800, ge=64, description="length cap for an answer about a picture, or a copied page")
     router_max_tokens: int = Field(120, ge=32, description="length cap for the route decision")
 
     # --- Web research (Stage 6) ---

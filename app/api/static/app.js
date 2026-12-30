@@ -375,6 +375,9 @@ function handleEvent(ev) {
       break;
     case "reply_end":
       finishLive();
+      if (ev.picture_text) turn.last.body.after(pictureText(ev.picture_text));
+      showNamedPicture(ev.picture);
+      follow();
       break;
     case "reply":
       finishLive();

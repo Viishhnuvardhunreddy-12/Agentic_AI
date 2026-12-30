@@ -1,6 +1,6 @@
 """Do questions about pictures work on this laptop?
 
-    python -m benchmarks.picture_check                  # two pictures it draws itself
+    python -m benchmarks.picture_check                  # three pictures it draws itself
     python -m benchmarks.picture_check ~/Downloads/bill.jpg "what is the total?"
 
 Shows what Tesseract reads, what the picture model answers, how long it takes and how much of the model is
@@ -55,9 +55,21 @@ def shapes() -> bytes:
     return _png(image)
 
 
+def maths() -> bytes:
+    """A page with formulas, which the text reader can't read: the picture model copies it."""
+    image = Image.new("RGB", (560, 300), "white")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 20)
+    for i, line in enumerate(("6x + 2y = 2λx,   2x + 6y = 2λy", "This is an eigenvalue problem. It needs", "(3 − λ)² − 1 = 0",
+                              "λ = 4: y = x,   λ = 2: y = −x", "So the maximum is 4 and the minimum is 2.")):
+        draw.text((30, 25 + i * 52), line, font=font, fill="black")
+    return _png(image)
+
+
 CHECKS = ((bill, (("How much did the toor dal cost?", ("296",)), ("What is the total?", ("957",)),
                   ("What do the rice and the oil cost together?", ("549",)))),
-          (shapes, (("Which shapes and colours do you see?", ("red", "blue")),)))
+          (shapes, (("Which shapes and colours do you see?", ("red", "blue")),)),
+          (maths, (("explain this", ("λ=4", "λ=2")),)))
 
 
 def main(argv: list[str]) -> int:
@@ -76,6 +88,7 @@ def main(argv: list[str]) -> int:
         checks = ((path.read_bytes, ((question, ()),)),)
 
     ok = total = 0
+    size, on_gpu = 0.0, 0
     with tempfile.TemporaryDirectory() as folder:
         agent = build_picture_agent(settings, PathGuard(folder), AuditLog(Path(folder) / "audit.jsonl"),
                                     PictureStore(Path(folder) / "pictures"))
@@ -92,14 +105,15 @@ def main(argv: list[str]) -> int:
                     return 1
                 started = time.monotonic()
                 got = agent.node({"messages": [*messages, asked]}, {"configurable": {"thread_id": "check"}})["messages"]
+                loaded = running(settings, settings.picture_model)
+                size, on_gpu = loaded if loaded[0] else (size, on_gpu)  # a maths page ends with the other model
                 took, answer = time.monotonic() - started, str(got[-1].content)
                 if not messages and text_of(got[-1]):
                     print("Text in the picture:\n" + "\n".join(f"    {line}" for line in text_of(got[-1]).splitlines()) + "\n")
                 messages += got if len(got) > 1 else [asked, *got]
-                good = all(word in answer.lower() for word in expected)
+                good = all(word in answer.lower().replace(" ", "") for word in expected)
                 ok, total = ok + good, total + 1
                 print(f"{'PASS' if good else 'FAIL'}  {question}  ({took:.1f} s)\n      {answer}\n")
-        size, on_gpu = running(settings, settings.picture_model)
     print(f"Memory: {size:.1f} GB, {on_gpu}% on the graphics card")
     if not argv:
         print(f"Pictures: {ok}/{total}")

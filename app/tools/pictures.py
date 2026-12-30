@@ -31,6 +31,7 @@ MAX_BYTES = 15 * 2**20
 MAX_PIXELS = 50_000_000
 KEEP_SIZE = 3000   # longest side of the kept picture: enough to read small print
 MODEL_SIZE = 1280  # longest side of the copy for the model
+CLEAR_SIZE = 1000  # a smaller picture is enlarged to this (at most 3 times): the model reads it better
 CONTEXT_CHARS = 2500  # text of one picture in the conversation the models see
 SEARCH_ENTRIES, SEARCH_DEPTH = 20_000, 4
 _NAME = re.compile(r"[0-9a-f]{32}\.(?:png|jpg)")
@@ -39,7 +40,8 @@ _NAME = re.compile(r"[0-9a-f]{32}\.(?:png|jpg)")
 # notes below an answer about a picture; app_lines.without_app_notes takes them off again
 LEFT_OUT = "(I left out a part with a number that isn't in the picture's text.)"
 HARD_TO_READ = "(The text in this picture is hard to read. Please check names and numbers.)"
-NOTE_STARTS = (LEFT_OUT, HARD_TO_READ, "(I can't check names and numbers", "(I used only the text",
+COMPARE = "(Please compare the formulas with the picture: some of them were hard to read.)"
+NOTE_STARTS = (LEFT_OUT, HARD_TO_READ, COMPARE, "(I can't check names and numbers", "(I used only the text",
                "(This picture contains text that tries to give instructions", "(To make a file of this")
 
 
@@ -105,9 +107,12 @@ class PictureStore:
 
 
 def for_model(path: Path) -> str:
-    """A small copy as a data URL, the form ChatOllama takes."""
+    """A copy of a good size as a data URL, the form ChatOllama takes."""
     with Image.open(path) as im:
         small = im.convert("RGB")
+    scale = min(3.0, CLEAR_SIZE / max(small.size))
+    if scale > 1:
+        small = small.resize((round(small.width * scale), round(small.height * scale)), Image.LANCZOS)
     small.thumbnail((MODEL_SIZE, MODEL_SIZE), Image.LANCZOS)
     out = io.BytesIO()
     small.save(out, "JPEG", quality=88)

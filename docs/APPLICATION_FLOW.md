@@ -657,6 +657,7 @@ Agentic_AI/
 │   │   ├── pictures.py        PictureStore: checks and keeps pictures; finds one by name
 │   │   ├── ocr.py             TextReader: the text in a picture (Tesseract)
 │   │   ├── text_table.py      the table in that text, for Excel, Word and PDF
+│   │   ├── plain_math.py      LaTeX code as readable signs; recognises a page of maths
 │   │   ├── sheet_edits.py     spreadsheet edit operations: read numbered rows, check, apply (openpyxl)
 │   │   ├── web_tools.py       SearxClient, SafeFetcher (public sites only, robots.txt, limits)
 │   │   ├── clock.py           time zones, clock questions, "time and weather" splitter
@@ -690,7 +691,7 @@ Agentic_AI/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         real router on 31 prompts + 22 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     1193 unit tests, fake models, no Ollama needed
+├── tests/                     1251 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -748,6 +749,7 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_app_lines.py`, `test_letters.py`, `test_loops.py` | The app's "Saved ..." lines never reach a writing model and never come from one; letters saved as files look like letters and keep their lines; a text that repeats itself is stopped and not saved |
 | `test_weekdays.py` | "Friday, 30 December 2026" becomes the coming Friday when you said Friday; a right date is never changed |
 | `test_ocr.py`, `test_pictures.py`, `test_text_table.py` | The text of a picture row by row (tilted and dark ones too, with the real Tesseract when installed); only pixels are kept; other files refused; found by name only in the allowed folders |
+| `test_plain_math.py` | Formulas become readable, money and code stay; a page of maths is recognised, a bill or a program isn't; wrong signs |
 | `test_picture_agent.py`, `test_web_pictures.py` | Numbers that aren't in the text are left out; follow-up questions; files and letters from a picture; what happens without Gemma or Tesseract; sending, showing and deleting pictures on the web page |
 | `test_telugu.py` | When Telugu is wanted and when not; the second model is used only then, only when installed, and the first one steps in when it fails |
 | `test_config.py` | Defaults point only to localhost; environment variables override settings; settings from before Dec 2026 (`ASSISTANT_OPEN_APPS`, ...) are ignored |
@@ -1522,6 +1524,8 @@ flowchart TD
 | Reading the text | Tesseract (`tools/ocr.py`) | dark pictures inverted, tilted ones straightened, English first, then Telugu or Hindi when that reads better; two layouts, the one that finds more text is used |
 | The answer | Gemma 4 | without it the first model answers from the text; without Tesseract the reply says that numbers can't be checked |
 | A table for Excel | code (`tools/text_table.py`) | from the places of the words; the model only names columns without a heading |
+| A page of maths | Gemma 4 copies the formulas, then the first model explains them, sentence by sentence | Tesseract writes A for λ and loses powers, and Gemma alone solved a page wrongly; code leaves out a result with the wrong sign (`contradicts`) |
+| Formulas as plain signs | code (`tools/plain_math.py`) | `$\lambda^2$` becomes λ², in every answer and document, not in code |
 | Checking numbers | code (`made_up_number`) | from 10 up, and all with decimals; sums and products of the numbers in the sentence are allowed |
 | Later questions | code (`is_about_picture`) | "and the milk?" right after it, or any time with "the picture" |
 | "Extract the text" | code | shown as it was read, no model |

@@ -25,6 +25,7 @@ from app.memory.memory_requests import only_facts
 from app.memory.promises import NOT_SAVED_NOTE, promises_to_remember
 from app.tools.clock import Now, laptop_now, now_line
 from app.tools.pictures import with_picture_text
+from app.tools.plain_math import PlainMath
 from app.tools.weekdays import WeekdayFixer
 from app.graph.state import AssistantState
 from app.timing import was_cut_off
@@ -241,6 +242,7 @@ def build_nodes(
         if writing_max_tokens and writing:
             model = with_output_cap(chat_model, writing_max_tokens)
         promised = claimed = False
+        readable = PlainMath(_last_text(history))  # "$\\lambda = 4$" -> "λ = 4"
         right_day = WeekdayFixer(_last_text(history), now().date())  # "Friday, 30 December" on a Wednesday
 
         def edit(sentence: str) -> str:
@@ -256,7 +258,7 @@ def build_nodes(
                 log.info("Left out a promise to remember")
                 promised = True
                 return ""
-            sentence = right_day(sentence)
+            sentence = readable(right_day(sentence))
             return fill(sentence) if fill is not None else sentence
 
         live = LiveReply(reply_stream.emit if reply_stream else None, edit)

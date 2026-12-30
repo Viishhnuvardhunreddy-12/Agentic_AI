@@ -36,6 +36,7 @@ from app.memory.memory_requests import parse_facts
 from app.memory.memory_store import MemoryStore
 from app.security.audit import AuditLog
 from app.security.injection import clean_untrusted
+from app.tools.plain_math import plain_math
 from app.tools.web_tools import Page, SafeFetcher, SearchResult, SearxClient, WebError
 
 log = logging.getLogger(__name__)
@@ -522,7 +523,7 @@ class ResearchAgent:
         if not answer:
             answer = ("The pages I found don't give a clear answer that I can back up with their "
                       "own dates and numbers, so please check the sources below yourself.")
-        answer = split_long_paragraphs(answer)
+        answer = split_long_paragraphs(plain_math(answer, asked))
         answer, cited = check_citations(answer, len(sources))
         shown = cited or list(range(1, len(sources) + 1))
         lines = [source_line(k, sources[k - 1][0], sources[k - 1][1]) for k in shown]

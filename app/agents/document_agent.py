@@ -59,6 +59,7 @@ from app.tools.document_tools import (
 from app.tools.letters import (is_letter_request, keep_lines, letter_part, looks_like_letter, tidy_letter,
                                without_file_words, without_notes)
 from app.tools.pictures import picture_asked_about, picture_of, text_of, with_picture_text
+from app.tools.plain_math import plain_math
 from app.tools.sheet_edits import Checked, SheetEdits, SheetOp, check_ops
 from app.tools.text_table import Table, find_table, wants_whole_table, with_markdown_table
 from app.tools.weekdays import WeekdayFixer
@@ -732,7 +733,7 @@ class DocumentAgent:
             md = without_notes(without_fake_lines(md))
             md = tidy_letter(md) if letter else md
             if md.strip():
-                return WeekdayFixer(asked, laptop_now().date())(md)
+                return plain_math(WeekdayFixer(asked, laptop_now().date())(md), asked)
             log.warning("The model wrote no document text")
         raise DocumentError("I couldn't write the text this time, so I didn't make a file. Please try again.")
 

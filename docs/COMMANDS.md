@@ -113,6 +113,7 @@ Type these at the `you>` prompt.
 | `How much did the milk cost?` with a picture (web page: **Picture** button, paste or drop) | Reads the text in the picture, looks at it and answers. Open "Text I read in the picture" below the answer to compare. More questions about it work without attaching it again. |
 | `What is the total in Downloads/bill.jpg?` | The same for a picture in Downloads or Documents, also in the terminal. |
 | `Make an Excel sheet from this bill` / `Save this as a Word document` (with a picture) | Makes the file from the text in the picture. Please check the numbers. |
+| `Explain this` / `Solve this` (with a picture of a maths page) | One model copies the formulas, the other explains them step by step (a switch between the two takes a few seconds). Open "Text I read in the picture" to check the formulas. |
 | `Extract the text from this picture` | Shows the text exactly as it was read, without a model. |
 | `Move report.pdf to Downloads` / `Open my Downloads folder` / `Organize Downloads` | One short fixed reply: "I don't manage files or folders...", with where the documents are. Nothing is touched. |
 | `Convert 74 Fahrenheit to Celsius` / `Give me the above temperature in Celsius` / `What is 15% of 240?` | Answered by the local model without a web search (since 17 Dec 2026; code decides, so it starts at once). Sums, unit conversions and questions about an earlier answer never search; "the above temperature" uses the number from the earlier answer. Say "search" or "look up" if you want the web. Money conversions still search, because exchange rates change. |
@@ -233,7 +234,7 @@ Unit tests use fake models: no Ollama or internet needed. Evaluations use the re
 | `python -m benchmarks.doc_parse_probe` | Shows the raw JSON the model writes for document requests (diagnosis). |
 | `python -m benchmarks.research_eval` | Checks research on fixed pages (with planted attacks) and live questions. |
 | `python -m benchmarks.telugu_check` | Checks the Telugu model: three sample texts to read, its speed, how much of it fits on the graphics card and what switching models costs. |
-| `python -m benchmarks.picture_check` | Checks questions about pictures: what the text reader finds, four answers with their times, how much of the model fits on the graphics card. With your own: `python -m benchmarks.picture_check ~/Downloads/bill.jpg "what is the total?"` |
+| `python -m benchmarks.picture_check` | Checks questions about pictures: what the text reader finds, five answers with their times (the last one explains a page of maths), how much of the model fits on the graphics card. With your own: `python -m benchmarks.picture_check ~/Downloads/bill.jpg "what is the total?"` |
 | `python -m benchmarks.voice_check` | Checks the microphone, recognition speed and voices. |
 | `python3 benchmarks/model_benchmark.py qwen3:4b-instruct-2507-q4_K_M` | Compares models for tool use and speed; run before switching models. |
 

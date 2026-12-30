@@ -153,7 +153,7 @@ function parseSources(text) {
 }
 
 // The app's notes below an answer about a picture (NOTE_STARTS in app/tools/pictures.py)
-const PICTURE_NOTE = /^\((?:I left out a part|The text in this picture is|I can't check names|I used only the text|This picture contains|To make a file of this)[\s\S]*\)$/;
+const PICTURE_NOTE = /^\((?:I left out a part|The text in this picture is|Please compare the formulas|I can't check names|I used only the text|This picture contains|To make a file of this)[\s\S]*\)$/;
 
 /** The blocks of one reply, in order. */
 export function parseReply(text) {

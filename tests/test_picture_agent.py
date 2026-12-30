@@ -101,8 +101,10 @@ class Kit:
             parser=lambda m: DocRequest(action="write", format=self.format, source=self.source, path="", title="Bill", filename="bill"),
             text_writer=lambda m: "text", table_writer=table_writer, answerer=lambda m: "x")
         self.format, self.source, self.intent = "xlsx", "new", "chat"
-        agent = PictureAgent(self.store, self.audit, self.guard, reader, eyes, look=eyes.look, from_text=first_model)
-        agent.progress = self.stream.progress
+        self.teacher = Recording(responses=["It is about eigenvalues. So $\\lambda = 4$ and $\\lambda = 2$."] * 9)
+        agent = PictureAgent(self.store, self.audit, self.guard, reader, eyes, look=eyes.look, from_text=first_model,
+                             teacher=self.teacher)
+        agent.progress, agent.emit = self.stream.progress, self.stream.emit
         self.graph = build_graph(self.chat, router, InMemorySaver(), picture_agent=agent, document_agent=documents,
                                  memory_agent=MemoryAgent(MemoryStore(tmp_path / "m.sqlite"), self.audit, tmp_path / "c.sqlite"),
                                  reply_stream=self.stream)
@@ -400,3 +402,64 @@ def test_what_is_logged(kit):
 def test_plain_messages_are_untouched(kit):
     k = kit()
     assert k.ask("hello") == "chat answer" and k.routed == ["hello"]
+
+
+# ---------------------------------------------------------------- maths
+GARBLED = "6x+2y =2Ax,\nThis is an eigenvalue problem. A solution\nneeds (3 - A)? - 1=0.\nA=4:y=x,\tAz=2:y=-x"
+COPIED = "$6x + 2y = 2\\lambda x$\n$(3-\\lambda)^2 - 1 = 0$\n$\\lambda = 4: y = x$, $\\lambda = 2: y = -x$"
+READABLE = "6x + 2y = 2λx\n(3-λ)² - 1 = 0\nλ = 4: y = x, λ = 2: y = -x"
+
+
+def test_a_page_of_maths_is_copied_by_the_eyes_and_explained_by_the_first_model(kit):
+    """The text reader wrote 2Ax for 2λx, and the picture model alone solved it wrongly."""
+    k, notes, parts = kit(COPIED, reader=Reader(GARBLED, 87)), [], []
+    k.stream.progress_listener, k.stream.listener = notes.append, parts.append
+    reply = k.ask("explain me about this", picture=True)
+    assert reply == "It is about eigenvalues. So λ = 4 and λ = 2." == "".join(parts).strip()  # live, and readable
+    assert text_of(k.state["messages"][-1]) == READABLE  # what the page shows to compare
+    page = str(SEEN[-1][-1].content)
+    assert READABLE in page and "2Ax" not in page and page.endswith("Question: explain me about this")
+    assert notes == ["Reading the text in the picture", "Copying the formulas with gemma4:e2b-it-qat", "Explaining it"]
+
+
+def test_a_result_with_the_wrong_sign_is_left_out(kit):
+    k = kit(COPIED, reader=Reader(GARBLED))
+    k.teacher.responses = ["The first is λ = 4. The second is λ = -2. It is an eigenvalue problem."]
+    reply = k.ask("explain this", picture=True)
+    assert "-2" not in reply and "λ = 4" in reply and "left out" in reply
+
+
+def test_a_later_question_about_the_maths(kit):
+    k = kit(COPIED, reader=Reader(GARBLED))
+    k.ask("explain this", picture=True)
+    k.ask("why is y = -x there?")
+    assert len(k.eyes.seen) == 1 and READABLE in str(SEEN[-1][-1].content) and "eigenvalues" in str(SEEN[-1][1:])
+
+
+def test_without_the_picture_model_formulas_come_with_a_warning(kit):
+    k = kit(installed=False, reader=Reader(GARBLED))
+    assert "ollama pull" in k.ask("explain this", picture=True)
+
+
+def test_when_copying_fails_the_answer_comes_with_a_warning(kit):
+    k = kit(RuntimeError("no memory"), reader=Reader(GARBLED))
+    reply = k.ask("explain this", picture=True)
+    assert reply.startswith("It is about eigenvalues.") and "compare the formulas" in reply
+
+
+def test_numbers_only_the_copy_has_are_pointed_out(kit):
+    k = kit("$x = 173$\n$y = 5$", reader=Reader("x = 178\ny = 5"))
+    assert "compare" in k.ask("explain this", picture=True)
+
+
+def test_maths_in_telugu_is_explained_by_the_telugu_model(kit):
+    k = kit(COPIED, "ఇది ఒక సమస్య.", reader=Reader(GARBLED))
+    assert k.ask("explain this in telugu", picture=True) == "ఇది ఒక సమస్య."
+    assert READABLE in str(k.eyes.seen[1][-1].content) and not SEEN
+
+
+def test_a_file_from_maths_gets_the_copied_formulas(kit):
+    k = kit(COPIED, reader=Reader(GARBLED))
+    k.format = "txt"
+    k.ask("save this as a text file", picture=True)
+    assert "2λx" in next((k.guard.workspace / "generated_documents/texts").iterdir()).read_text()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 
 import pytest
@@ -84,6 +85,14 @@ def test_only_its_own_names_are_looked_up(store):
     (store.folder.parent / "secret.png").write_bytes(image_bytes())
     for name in ("../secret.png", "secret.png", "", "a" * 32 + ".png", "/etc/passwd"):
         assert store.path(name) is None
+
+
+def test_a_small_picture_is_enlarged_for_the_model(store):
+    """A 396 pixel screenshot: the model copied its formulas with mistakes, enlarged without any."""
+    def seen(size):
+        url = pictures.for_model(store.path(store.add(image_bytes(size=size))))
+        return Image.open(io.BytesIO(base64.b64decode(url.split(",")[1]))).size
+    assert seen((400, 300)) == (1000, 750) and seen((100, 50)) == (300, 150) and max(seen((2600, 900))) == pictures.MODEL_SIZE
 
 
 # ---------------------------------------------------------------- in the conversation

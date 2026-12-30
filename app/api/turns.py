@@ -125,7 +125,7 @@ class TurnRunner:
                 if streamed and reply == streamed:
                     streamed = ""  # the browser already has it, piece by piece
                     parts.clear()
-                    emit({"type": "reply_end"})
+                    emit({"type": "reply_end", **picture_fields(message)})
                     continue
                 emit({"type": "reply", "text": reply, **picture_fields(message)})
 

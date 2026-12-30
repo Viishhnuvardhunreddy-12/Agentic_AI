@@ -223,7 +223,8 @@ def build_picture_agent(settings: Settings, guard: PathGuard, audit: AuditLog, s
         return make_llm_text_writer(eyes.model(max_tokens=limit))(messages)
 
     return PictureAgent(store, audit, guard, TextReader(), eyes, look=look, from_text=make_llm_text_writer(
-        make_chat_model(settings, temperature=0.1, max_tokens=limit)))
+        make_chat_model(settings, temperature=0.1, max_tokens=limit)),
+        teacher=make_chat_model(settings, temperature=0.1, max_tokens=settings.chat_writing_max_tokens))
 
 
 @dataclass
@@ -251,6 +252,7 @@ class Assistant:
         self.research_agent.progress = progress  # "Searching the web for ...", "Reading 4 pages"
         self.document_agent.progress = progress  # "Writing the PDF document"
         self.picture_agent.progress = progress  # "Reading the text in the picture"
+        self.picture_agent.emit = reply_stream.emit if reply_stream is not None else None
         return build_graph(
             self.chat_model,
             self.router,
@@ -408,16 +410,17 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
         for message in new_reply_messages(result)[len(shown):]:
             reply = str(message.content)
             shown.append(reply)
-            if streamed and reply == streamed:
+            live_one = bool(streamed) and reply == streamed
+            if live_one:
                 streamed = ""  # already on the screen and spoken, piece by piece
                 print()  # end the live line
                 parts.clear()
-                continue
-            print(f"assistant> {reply}")
+            else:
+                print(f"assistant> {reply}")
             if text_of(message):  # to compare the answer with
                 print("  text in the picture:")
                 print("\n".join(f"    {line}" for line in text_of(message).splitlines()))
-            if on_reply:
+            if on_reply and not live_one:
                 on_reply(reply)
 
     take_steps()  # forget timings from an earlier, interrupted turn

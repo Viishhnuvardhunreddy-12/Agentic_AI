@@ -356,11 +356,13 @@ def test_numbering_goes_on_after_a_formula():
 
 
 def test_the_answer_stands_out():
-    got = js("parseReply", "So.\n\n**Answer:** $x = 3$ or $x = 0.5$")
+    got = js("parseReply", "$$2x = 6$$\n\n**Answer:** $x = 3$ or $x = 0.5$")
     assert got[1] == {"type": "answer", "label": "Answer", "text": "$x = 3$ or $x = 0.5$", "blocks": []}
-    got = js("parseReply", "**Final Answer:**\n$$x = 3$$\n\nBye.")
-    assert got[0] == {"type": "answer", "label": "Final answer", "text": "", "blocks": [{"type": "math", "tex": "x = 3"}]}
+    got = js("parseReply", "## Step 1: Solve\n**Final Answer:**\n$$x = 3$$\n\nBye.")
+    assert got[1] == {"type": "answer", "label": "Final answer", "text": "", "blocks": [{"type": "math", "tex": "x = 3"}]}
     assert js("parseReply", "**Answer** the phone.")[0]["type"] == "p"
+    # a fact needs no box: the real model wrote this for "how many days are in a leap year?"
+    assert [b["type"] for b in js("parseReply", "It has 366 days.\n\n**Answer:** 366 days.")] == ["p", "p"]
 
 
 def test_bold_italic_and_quotes():

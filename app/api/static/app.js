@@ -78,7 +78,7 @@ async function documentExists(path) {
 }
 
 function addReply(text, { live = false, read = "", plain = "" } = {}) {
-  const body = h("div", { class: "text" });
+  const body = h("div", { class: "prose" });
   const article = h("article", { class: "msg reply" }, h("span", { class: "visually-hidden" }, "Assistant: "), body);
   const reply = { article, body, text: "", plain };  // plain: with formulas as signs, for Copy
   fillReply(reply, text, live);

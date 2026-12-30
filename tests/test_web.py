@@ -359,3 +359,14 @@ def test_conversations_have_a_date_for_the_list(tmp_path):
     assert chat["title"] == "hi" and chat["messages"] == 2
     assert abs(datetime.now().astimezone() - datetime.fromisoformat(chat["updated"])).seconds < 60
     manager.__exit__(None, None, None)
+
+
+def test_the_page_and_katex_share_no_style_names():
+    """Seen on 30 Dec 2026: the page's ".text" (a grid) also hit KaTeX's span for \\text{max}; "=" stood on top of the digits."""
+    import re
+
+    def names(css: str) -> set[str]:
+        return set(re.findall(r"\.([a-zA-Z][\w-]*)", re.sub(r"/\*.*?\*/|url\([^)]*\)", "", css, flags=re.S)))
+
+    own, katex = names((STATIC / "style.css").read_text()), names((STATIC / "katex/katex.min.css").read_text())
+    assert own & (katex | {"text"}) <= {"katex", "katex-display"}  # "text" is only in KaTeX's script

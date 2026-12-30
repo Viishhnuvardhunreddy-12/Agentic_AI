@@ -242,7 +242,8 @@ function parseBlocks(text) {
       continue;
     }
     const answer = ANSWER.exec(said);
-    if (answer && (answer[2] || /:\s*\*\*/.test(answer[0]))) {
+    const worked = blocks.some((b) => ["h", "math", "ol"].includes(b.type));  // one fact needs no box
+    if (answer && worked && (answer[2] || /:\s*\*\*/.test(answer[0]))) {
       const label = answer[1].charAt(0).toUpperCase() + answer[1].slice(1).toLowerCase();
       const block = { type: "answer", label, text: said.slice(answer[0].length), blocks: [] };
       while (i < lines.length && !lines[i].trim()) i += 1;

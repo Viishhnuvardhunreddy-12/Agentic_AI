@@ -695,7 +695,7 @@ Agentic_AI/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         real router on 31 prompts + 22 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     1310 unit tests, fake models, no Ollama needed
+├── tests/                     1311 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -1559,7 +1559,7 @@ flowchart TD
 |---|---|---|
 | How answers look | `LAYOUT` in `app/graph/layout.py` | one text in all prompts: chat, pictures, documents, web research |
 | Whole formulas | `open_formula`, `LiveReply` | a matrix appears when it is complete; formulas, code and tables may repeat |
-| Drawing | `format.js` → `render.js` | headings with step numbers, lists in lists, code with its own Copy button, `**Answer:**` as a box |
+| Drawing | `format.js` → `render.js` | headings with step numbers, lists in lists, code with its own Copy button, `**Answer:**` as a box, only after worked steps |
 | Formulas | KaTeX (MIT), files in `app/api/static/katex/` | nothing from the internet; a formula that isn't proper LaTeX is shown as its text |
 | Copy | formatted text for Word and email, plain text elsewhere | formulas as signs |
 | Length | 1200 tokens (chat), 1600 (texts, maths) | `fit_history` cuts the conversation to what fits next to it |

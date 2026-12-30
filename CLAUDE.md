@@ -931,7 +931,7 @@ reportlab); new Ubuntu packages `tesseract-ocr tesseract-ocr-hin tesseract-ocr-t
 - Known: handwriting is not read; Gemma can misread what a number belongs to ("for 1 kg" when the bill says 2 packets);
   one picture per message; the voice chat can only use a picture named in Downloads or Documents.
 
-## Structured answers (30 Dec 2026, 1310 tests)
+## Structured answers (30 Dec 2026, 1311 tests)
 
 The user pasted a maths answer full of `$$`, `begin{bmatrix}` and missing lines, cut off in the middle: "make sure that i will
 give the users to structured output. with good formatting." Design: `docs/superpowers/specs/2026-12-30-structured-answers-design.md`.
@@ -947,7 +947,8 @@ give the users to structured output. with good formatting." Design: `docs/superp
 - Page: `format.js` parses headings with numbers, nested lists, formulas, code, quotes and `**Answer:**`; formulas below each
   other are lined up at the "=". `render.js` draws them with **KaTeX 0.19.5** (MIT; `app/api/static/katex/`, 570 KB with 20 fonts,
   from the npm package, checksum verified; only the links to the .woff/.ttf copies of the fonts were removed from its CSS).
-  It builds its elements itself (no innerHTML, no eval), so the CSP stays. To update: same files from a new npm package.
+  It builds its elements itself (no innerHTML, no eval), so the CSP stays. Our style names must not be KaTeX's: ".text" (now
+  ".prose") squashed \text{max} so that "=" stood on the digits (a test compares the names; look at a screenshot as well). To update: same files from a new npm package.
 - Copy: formatted text (Word, email) plus plain text; `plain` in the API is the reply with signs. Ctrl+C on a selection gives LaTeX.
 - Caps: chat 1200, written texts and maths 1600 tokens. Therefore `fit_history` (`app/graph/history.py`) cuts the conversation to
   what fits into the context; without it Ollama would cut the prompt itself.
@@ -1015,7 +1016,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | No made-up "Saved ..." lines, letters as files, loop guard | built 29 Dec 2026 (1018 tests), checked with the real model in the cloud; laptop check next |
 | + | Telugu by a second model (Gemma 4 E2B) | done: laptop 29 Dec 3/3, 40 tokens/s, 95% on the graphics card |
 | + | Questions about pictures (Tesseract + Gemma 4) | built 29 Dec 2026; laptop 30 Dec: picture_check 4/4, about 1 s per answer; a maths page was explained wrongly, fixed the same day (1251 tests, right with the real models in the cloud); next: that page again, real camera photos |
-| + | Structured answers: layout rules, KaTeX, whole formulas, longer answers | built 30 Dec 2026 (1310 tests), checked with the real models in the cloud; laptop check next |
+| + | Structured answers: layout rules, KaTeX, whole formulas, longer answers | built 30 Dec 2026 (1311 tests), checked with the real models in the cloud; laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

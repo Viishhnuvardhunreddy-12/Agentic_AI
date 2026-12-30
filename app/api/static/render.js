@@ -224,7 +224,7 @@ export function picture(url, shown = () => {}) {
 
 /** The text that was read in a picture, folded: to compare the answer with. */
 export function pictureText(text) {
-  const shown = /\$/.test(text) ? h("div", { class: "text" }) : h("pre", { tabindex: "0", "aria-label": "Text in the picture" }, text);
+  const shown = /\$/.test(text) ? h("div", { class: "prose" }) : h("pre", { tabindex: "0", "aria-label": "Text in the picture" }, text);
   if (shown.className) renderReply(shown, text, {});  // a page of maths
   return h("details", { class: "read" }, h("summary", {}, icon("chevron"), "Text I read in the picture"),
     h("div", {}, shown, copyButton(() => text, { label: "Copy text" })));

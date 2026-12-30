@@ -12,14 +12,17 @@ from app.tools.plain_math import BLOCK, INLINE, has_latex, is_formula, plain_lin
 
 MATHS_LAYOUT = (
     "Write every formula in LaTeX: $x^2$ inside a sentence, and a calculation on its own line between $$ and $$. Solve step by "
-    "step: a heading for each step (## Step 1: Name of the step), one sentence that says why, then the calculation. End with "
-    "**Answer:** and the complete result: every value with its name, for example **Answer:** $x = 3$ or $x = 0.5$.")
+    "step: a heading for each step (## Step 1: Name of the step), one sentence that says why, then the calculation. Only "
+    "after such steps, end with **Answer:** and the complete result: every value with its name, for example **Answer:** $x = 3$ or $x = 0.5$.")
+SHORT_OR_LONG = (
+    "Layout: a question for a fact (a number, a date, a name, a yes or no) and small talk get one or two plain sentences and "
+    "nothing more: no heading, no list. A longer answer (to explain, solve, plan or list something) is written in Markdown "
+    "and easy to scan: first one sentence with the answer or what it is about, then short sections with ## headings, numbered "
+    "steps for things done in order, - bullet points for lists, a ``` code block for code, and **bold** for a few key words "
+    "only. A comparison is one Markdown table with a column for each thing and a row for each point, and below it one "
+    "sentence that says when to choose which. Paragraphs have at most three sentences. No emojis.")
 LAYOUT = (
-    "Layout: a simple question gets one or two plain sentences and nothing more. A longer answer (to explain, solve, compare, "
-    "plan or list something) is written in Markdown and easy to scan: first one sentence with the answer or what it is about, "
-    "then short sections with ## headings, numbered steps for things done in order, - bullet points for lists, to compare "
-    "things only one | table | and a sentence that says when to use which, a ``` code block for code, and **bold** for a few key words only. Paragraphs have at most three "
-    "sentences. No emojis. Maths: " + MATHS_LAYOUT + " An email, letter or message is plain text without headings or bold.")
+    SHORT_OR_LONG + " Maths: " + MATHS_LAYOUT + " An email, letter or message is plain text without headings or bold.")
 
 _ENVIRONMENT = re.compile(r"\\begin\{(\w+\*?)\}.*?\\end\{\1\}", re.S)
 _HELD = 2500  # characters after which an unfinished formula is shown anyway

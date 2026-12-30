@@ -1,6 +1,6 @@
 // Builds the page from a reply's blocks (format.js). Everything is inserted as text, never as
 // HTML: replies can quote web pages and documents, which must not run code here.
-import { fillBlanks, parseInline, parseReply, parseSummary } from "./format.js";
+import { fillBlanks, parseInline, parseReply, parseSummary, withoutMarks } from "./format.js";
 
 export const KIND_WORDS = { pdf: "PDF", docx: "Word", xlsx: "Excel", md: "Markdown", txt: "Text", csv: "CSV" };
 
@@ -40,16 +40,64 @@ export function announce(text) {
   status.textContent = status.textContent === text ? `${text}\u00A0` : text;
 }
 
+// ---------------------------------------------------------------- formulas
+/** A typeset formula. KaTeX (app/api/static/katex) builds its elements itself; no links, no HTML from the text. */
+function math(tex, display) {
+  const el = h(display ? "div" : "span", { class: display ? "math block" : "math", "data-tex": tex });
+  try {
+    window.katex.render(tex, el, { displayMode: display, throwOnError: true, strict: "ignore", trust: false, maxSize: 20, maxExpand: 200 });
+  } catch {  // not proper LaTeX: better its text than nothing
+    el.classList.add("raw");
+    el.replaceChildren(h("code", {}, tex));
+  }
+  if (display) {
+    el.tabIndex = 0;  // a long formula scrolls
+    el.setAttribute("role", "group");
+    el.setAttribute("aria-label", "Formula");
+  }
+  return el;
+}
+
+// Selecting an answer and pressing Ctrl+C: a typeset formula would come out as loose letters
+document.addEventListener("copy", (e) => {
+  const selection = document.getSelection();
+  if (selection.isCollapsed || !e.clipboardData) return;
+  const part = selection.getRangeAt(0).cloneContents();
+  if (!part.querySelector(".math")) return;
+  const holder = h("div", {}, part);
+  for (const el of holder.querySelectorAll(".math")) el.replaceWith(el.classList.contains("block") ? `\n${el.dataset.tex}\n` : el.dataset.tex);
+  for (const el of holder.querySelectorAll(".step-number")) el.replaceWith(`${el.textContent}: `);
+  for (const el of holder.querySelectorAll("p, h2, h3, h4, li, tr, article")) el.append("\n");
+  e.clipboardData.setData("text/plain", holder.textContent.replace(/\n{3,}/g, "\n\n").trim());
+  e.preventDefault();
+});
+
 // ---------------------------------------------------------------- copy
 const timers = new WeakMap();
 
-export function copyButton(getText, { label = "Copy", solid = false, after = () => "" } = {}) {
+/** `text` as formatted text (Word, an email) and as plain text. `plain`: the reply with formulas as signs. */
+export async function copyFormatted(plain) {
+  const holder = h("div");
+  renderReply(holder, plain, { copying: true });
+  for (const el of holder.querySelectorAll("[class], [tabindex], [role]")) for (const a of ["class", "tabindex", "role", "aria-label"]) el.removeAttribute(a);
+  for (const p of holder.querySelectorAll("p, li")) {  // Word and mail programs need <br> for a line break
+    for (const node of [...p.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.data.includes("\n"))) {
+      node.replaceWith(...node.data.split("\n").flatMap((line, i) => (i ? [h("br"), line] : [line])));
+    }
+  }
+  const html = new XMLSerializer().serializeToString(holder);
+  await navigator.clipboard.write([new ClipboardItem({ "text/plain": new Blob([withoutMarks(plain)], { type: "text/plain" }),
+    "text/html": new Blob([html], { type: "text/html" }) })]);
+}
+
+export function copyButton(getText, { label = "Copy", solid = false, formatted = false, after = () => "" } = {}) {
   const words = h("span", {}, label);
   const button = h("button", { type: "button", class: solid ? "solid copy" : "quiet copy" }, icon("copy"), words);
   button.addEventListener("click", async () => {
     let done = "Copied";
     try {
-      await navigator.clipboard.writeText(getText());
+      if (formatted && window.ClipboardItem) await copyFormatted(getText());
+      else await navigator.clipboard.writeText(getText());
       done += after();
     } catch {
       done = "Copying didn't work";
@@ -70,7 +118,9 @@ export function copyButton(getText, { label = "Copy", solid = false, after = () 
 function inline(text, ctx) {
   return parseInline(text, { blanks: Boolean(ctx.blank) }).map((part) => {
     switch (part.type) {
-      case "b": return h("strong", {}, part.text);
+      case "b": return h("strong", {}, inline(part.text, ctx));
+      case "i": return h("em", {}, inline(part.text, ctx));
+      case "math": return math(part.tex, part.display);
       case "code": return h("code", {}, part.text);
       case "link": return newTabLink(part.url, {}, part.url);
       case "blank": return ctx.blank(part.label);
@@ -85,6 +135,30 @@ function inline(text, ctx) {
 }
 
 // ---------------------------------------------------------------- blocks
+const words = (text, ctx) => (text ? inline(text, ctx) : []);
+const items = (list, ctx) => list.map((item) => h("li", {}, item.blocks.length && item.text ? h("p", {}, words(item.text, ctx)) : words(item.text, ctx),
+  item.blocks.map((b) => block(b, ctx))));
+
+/** Levels start at h2: the page's own title is the h1. "Step 2: Solve it" gets its number in front. */
+function heading({ level, step, number, text }, ctx) {
+  const n = step ?? number;
+  if (n === undefined) return h(`h${level}`, {}, inline(text, ctx));
+  if (ctx.copying) return h(`h${level}`, {}, step ? `Step ${n}: ` : `${n}. `, inline(text, ctx));
+  return h(`h${level}`, { class: "step" }, h("span", { class: "step-number" }, step && h("span", { class: "visually-hidden" }, "Step "), String(n)),
+    h("span", {}, inline(text, ctx)));
+}
+
+function code({ lang, text }, ctx) {
+  const pre = h("pre", { tabindex: "0", "aria-label": lang ? `Code, ${lang}` : "Code" }, h("code", {}, text));
+  return ctx.live || ctx.copying ? pre : h("div", { class: "code" }, h("div", { class: "code-head" }, h("span", {}, lang || "Code"), copyButton(() => text)), pre);
+}
+
+function answer({ label, text, blocks }, ctx) {
+  if (ctx.copying) return h("p", {}, h("strong", {}, `${label}: `), words(text, ctx));
+  return h("div", { class: "answer", role: "group", "aria-label": label }, h("small", {}, label), text && h("p", {}, inline(text, ctx)),
+    blocks.map((b) => block(b, ctx)));
+}
+
 function table({ head, rows }, ctx) {
   const row = (cells, tag) => h("tr", {}, cells.map((c) => h(tag, {}, inline(c, ctx))));
   return h("div", { class: "table-wrap", tabindex: "0", role: "region", "aria-label": "Table" },
@@ -150,8 +224,10 @@ export function picture(url, shown = () => {}) {
 
 /** The text that was read in a picture, folded: to compare the answer with. */
 export function pictureText(text) {
+  const shown = /\$/.test(text) ? h("div", { class: "text" }) : h("pre", { tabindex: "0", "aria-label": "Text in the picture" }, text);
+  if (shown.className) renderReply(shown, text, {});  // a page of maths
   return h("details", { class: "read" }, h("summary", {}, icon("chevron"), "Text I read in the picture"),
-    h("div", {}, h("pre", { tabindex: "0", "aria-label": "Text in the picture" }, text), copyButton(() => text, { label: "Copy text" })));
+    h("div", {}, shown, copyButton(() => text, { label: "Copy text" })));
 }
 
 // ---------------------------------------------------------------- letters
@@ -204,10 +280,13 @@ function letter({ subject, body, blanks, text }, ctx) {
 
 function block(b, ctx) {
   switch (b.type) {
-    case "h": return h("h2", {}, inline(b.text, ctx));
-    case "ul": return h("ul", {}, b.items.map((t) => h("li", {}, inline(t, ctx))));
-    case "ol": return h("ol", { start: b.start }, b.items.map((t) => h("li", {}, inline(t, ctx))));
-    case "code": return h("pre", { tabindex: "0" }, h("code", {}, b.text));
+    case "h": return heading(b, ctx);
+    case "ul": return h("ul", {}, items(b.items, ctx));
+    case "ol": return h("ol", { start: b.start }, items(b.items, ctx));
+    case "code": return code(b, ctx);
+    case "math": return math(b.tex, true);
+    case "answer": return answer(b, ctx);
+    case "quote": return h("blockquote", {}, b.blocks.map((x) => block(x, ctx)));
     case "table": return table(b, ctx);
     case "note": return h("p", { class: "aside" }, b.caution && icon("alert"), h("span", {}, inline(b.text, ctx)));
     case "sources": return sources(b);

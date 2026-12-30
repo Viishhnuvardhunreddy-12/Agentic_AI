@@ -22,6 +22,7 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
 from app.tools.fuzzy import best_match, corrected_note
 from app.tools.pictures import PictureStore, pictures_in
+from app.tools.plain_math import plain_math
 
 log = logging.getLogger(__name__)
 
@@ -187,7 +188,8 @@ def _excerpt(answer: str, words: set[str], limit: int = 300) -> str:
     sentences = [s for s in re.split(r"(?<=[.!?।])\s+|\n+", answer) if s.strip()]
     start = next((i for i, s in enumerate(sentences)
                   if any(_same(q, w) for q in words for w in _words(s))), 0)
-    return shorten(" ".join(sentences[start:]), limit)
+    text = re.sub(r"\*\*|(?m:^\s*#{1,6}\s+)", "", plain_math(" ".join(sentences[start:])))
+    return shorten(text, limit)
 
 
 def search_conversations(chats: Sequence[Conversation], topic: str, when: str = "", *,

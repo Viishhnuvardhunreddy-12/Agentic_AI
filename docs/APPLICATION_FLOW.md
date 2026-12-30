@@ -58,6 +58,7 @@ what, where each message travels, what is stored where, and what happens when so
   - [A32. Checks on what the model writes](#a32-checks-on-what-the-model-writes)
   - [A33. Telugu by a second model](#a33-telugu-by-a-second-model)
   - [A34. Questions about pictures](#a34-questions-about-pictures)
+  - [A35. Structured answers](#a35-structured-answers)
 - **Part B: What is planned (🔮 Stages 6–10)**
   - [B1. Full target architecture](#b1-full-target-architecture)
   - [B2. File agent flow with approval (built in Stage 4, removed 16 Dec 2026)](#b2-file-agent-flow-with-approval)
@@ -404,7 +405,7 @@ flowchart LR
   to one, in one sentence with the short working (A28). It writes a requested email, letter or
   message in full at once, reads Hinglish, and asks a question only when it truly can't tell
   what is wanted (A29).
-- **Output cap:** 512 tokens for a normal reply; 1200 for a text to write or rewrite (an email,
+- **Output cap:** 1200 tokens for a normal reply; 1600 for a text to write or rewrite (an email,
   or the same email in Hindi, which needs several times more tokens).
 
 ---
@@ -643,6 +644,7 @@ Agentic_AI/
 │   │                          build_assistant() (also used by the web UI), run_graph(), run_turn()
 │   ├── web.py                 python -m app.web: starts the web UI on 127.0.0.1
 │   ├── sort_documents.py      python -m app.sort_documents: old documents into the type folders (y/n)
+│   ├── terminal_text.py       a reply in the terminal: formulas as signs, headings in bold
 │   ├── timing.py              "step X took Y s", model-call token counts
 │   ├── agents/
 │   │   ├── document_agent.py  DocRequest/TableContent/SheetEdits, prompts, DocumentAgent (+ approval/execute)
@@ -672,13 +674,15 @@ Agentic_AI/
 │   │   │                      is_file_management(), file_management_reply(), asks_to_search(), code_route()
 │   │   ├── app_lines.py       the app's own "Saved ..." lines: hidden from the model, never written by it
 │   │   ├── loops.py           stops a model that repeats itself
+│   │   ├── layout.py          LAYOUT: how answers look, in all prompts; TidyMath, open_formula()
+│   │   ├── history.py         fit_history(): the conversation that fits into the context
 │   │   ├── telugu.py          the second model: when Telugu is wanted, and calling it
 │   │   ├── search_need.py     needs_no_web(), skip_needless_research(): sums and conversions need no web
 │   │   ├── nodes.py           make_llm_router(), build_nodes(): supervisor, chat, stubs
 │   │   ├── live_reply.py      LiveReply (sentence by sentence), ReplyStream (pieces + progress notes)
 │   │   └── workflow.py        build_graph(): wires nodes + edges, compiles with checkpointer
 │   ├── api/                   web UI: server.py (FastAPI, security checks), turns.py (TurnRunner, SSE),
-│   │                          static/ (index.html, app.js, render.js, format.js, style.css, fonts/)
+│   │                          static/ (index.html, app.js, render.js, format.js, style.css, fonts/, katex/)
 │   ├── voice/                 speech_to_text.py, text_to_speech.py, audio_io.py, vad.py,
 │   │                          voice_interface.py, download.py
 │   └── memory/
@@ -691,7 +695,7 @@ Agentic_AI/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         real router on 31 prompts + 22 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     1251 unit tests, fake models, no Ollama needed
+├── tests/                     1310 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -749,6 +753,7 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_app_lines.py`, `test_letters.py`, `test_loops.py` | The app's "Saved ..." lines never reach a writing model and never come from one; letters saved as files look like letters and keep their lines; a text that repeats itself is stopped and not saved |
 | `test_weekdays.py` | "Friday, 30 December 2026" becomes the coming Friday when you said Friday; a right date is never changed |
 | `test_ocr.py`, `test_pictures.py`, `test_text_table.py` | The text of a picture row by row (tilted and dark ones too, with the real Tesseract when installed); only pixels are kept; other files refused; found by name only in the allowed folders |
+| `test_structured.py` | A formula over several lines arrives whole; code and tables keep their lines; what the terminal, the voice and documents make of it; the conversation is cut to what fits |
 | `test_plain_math.py` | Formulas become readable, money and code stay; a page of maths is recognised, a bill or a program isn't; wrong signs |
 | `test_picture_agent.py`, `test_web_pictures.py` | Numbers that aren't in the text are left out; follow-up questions; files and letters from a picture; what happens without Gemma or Tesseract; sending, showing and deleting pictures on the web page |
 | `test_telugu.py` | When Telugu is wanted and when not; the second model is used only then, only when installed, and the first one steps in when it fails |
@@ -1525,7 +1530,6 @@ flowchart TD
 | The answer | Gemma 4 | without it the first model answers from the text; without Tesseract the reply says that numbers can't be checked |
 | A table for Excel | code (`tools/text_table.py`) | from the places of the words; the model only names columns without a heading |
 | A page of maths | Gemma 4 copies the formulas, then the first model explains them, sentence by sentence | Tesseract writes A for λ and loses powers, and Gemma alone solved a page wrongly; code leaves out a result with the wrong sign (`contradicts`) |
-| Formulas as plain signs | code (`tools/plain_math.py`) | `$\lambda^2$` becomes λ², in every answer and document, not in code |
 | Checking numbers | code (`made_up_number`) | from 10 up, and all with decimals; sums and products of the numbers in the sentence are allowed |
 | Later questions | code (`is_about_picture`) | "and the milk?" right after it, or any time with "the picture" |
 | "Extract the text" | code | shown as it was read, no model |
@@ -1534,6 +1538,31 @@ The picture and its text are untrusted, like a web page: text aimed at an AI is 
 tools. Pictures are in `data/pictures/` with random names, readable only by you, and are deleted with their
 conversation. Web research doesn't get the text of a picture, only what was said about it in the chat. Not possible: handwriting, several
 pictures at once, saying who a person is.
+
+## A35. Structured answers
+
+**Added 30 December 2026.** A simple question still gets one or two sentences. Explaining, solving and comparing gets
+headings, numbered steps, lists, a table, typeset formulas and a box with the result.
+
+```mermaid
+flowchart TD
+    M["the model writes Markdown<br/>with formulas in LaTeX"] --> L["LiveReply: whole sentences<br/>and whole formulas"]
+    L --> C["checks (A32)<br/>and TidyMath"]
+    C --> R["the reply is saved<br/>with its structure"]
+    R --> W["web page:<br/>typeset (KaTeX)"]
+    R --> T["terminal: signs (λ²)<br/>and bold"]
+    R --> V["voice: signs,<br/>no code or tables"]
+    R --> D["PDF, Word, text:<br/>signs, same structure"]
+```
+
+| Part | Code | Notes |
+|---|---|---|
+| How answers look | `LAYOUT` in `app/graph/layout.py` | one text in all prompts: chat, pictures, documents, web research |
+| Whole formulas | `open_formula`, `LiveReply` | a matrix appears when it is complete; formulas, code and tables may repeat |
+| Drawing | `format.js` → `render.js` | headings with step numbers, lists in lists, code with its own Copy button, `**Answer:**` as a box |
+| Formulas | KaTeX (MIT), files in `app/api/static/katex/` | nothing from the internet; a formula that isn't proper LaTeX is shown as its text |
+| Copy | formatted text for Word and email, plain text elsewhere | formulas as signs |
+| Length | 1200 tokens (chat), 1600 (texts, maths) | `fit_history` cuts the conversation to what fits next to it |
 
 # Part B: What was planned (Stages 6–9 now built; 🔮 Stage 10 ahead)
 

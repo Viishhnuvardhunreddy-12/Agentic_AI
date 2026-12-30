@@ -16,6 +16,8 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 
 from app.graph.app_lines import NO_FILE_NOTE, NO_FILE_REPLY, claims_a_file, documents_note, without_app_lines
+from app.graph.history import fit_history
+from app.graph.layout import LAYOUT, TidyMath
 from app.graph.live_reply import LiveReply, ReplyStream, tell
 from app.graph.loops import CHECK_TELUGU, WentInCircles, mostly_telugu, stopped_note, stream_text
 from app.graph.routing import ROUTER_PROMPT, RouteDecision, is_writing_request
@@ -25,7 +27,6 @@ from app.memory.memory_requests import only_facts
 from app.memory.promises import NOT_SAVED_NOTE, promises_to_remember
 from app.tools.clock import Now, laptop_now, now_line
 from app.tools.pictures import with_picture_text
-from app.tools.plain_math import PlainMath
 from app.tools.weekdays import WeekdayFixer
 from app.graph.state import AssistantState
 from app.timing import was_cut_off
@@ -60,10 +61,8 @@ CHAT_SYSTEM_PROMPT = (
     "'chutti' (leave), 'ceo ko' (to the CEO). Work out the most likely meaning and act on it. "
     "Ask one short question only when you really cannot tell what is wanted; never reply that "
     "you can't understand or hear the user. "
-    "Be concise and friendly: answer a simple question in one or two sentences, and give more "
-    "detail only when the user asks for it. Write plain conversational text: no emojis, no decorative "
-    "symbols, and avoid markdown formatting unless the user asks for a list or code, because "
-    "your replies may be read aloud. Do maths and unit conversions yourself, without the web. "
+    "Be concise and friendly. " + LAYOUT + " "
+    "Do maths and unit conversions yourself, without the web. "
     "When the number is already in the conversation, for example a temperature from an earlier "
     "search ('give me that in celsius'), use it instead of asking for a search. Answer in one "
     "sentence with the short working and the result rounded to at most two decimals (for "
@@ -213,6 +212,7 @@ def build_nodes(
     now: Now = laptop_now,
     reply_stream: ReplyStream | None = None,
     writing_max_tokens: int | None = None,
+    history_tokens: int = 4500,
     facts: Callable[[], str] | None = None,
     fill: Callable[[str], str] | None = None,
     telugu: SecondModel | None = None,
@@ -220,6 +220,7 @@ def build_nodes(
     """Return the node functions keyed by node name. With a `reply_stream`, the chat answer is
     passed on sentence by sentence while the model writes it. `writing_max_tokens`: the output
     cap for a text the user asked to have written (an email, or one rewritten in Hindi).
+    `history_tokens`: how much of the conversation fits next to the prompt and the answer.
     `facts`: what the user asked to be remembered, as text for the system prompt; `fill` puts
     those facts into blanks the model left open ("[Your Name]"). `telugu`: the model that
     answers when Telugu is wanted."""
@@ -236,13 +237,13 @@ def build_nodes(
         return {"intent": decision.intent, "route_reason": decision.reason}
 
     def chat(state: AssistantState) -> dict[str, Any]:
-        history = state["messages"][-max_history_messages:]
+        history = fit_history(state["messages"][-max_history_messages:], history_tokens)
         model = chat_model
         writing = state.get("handoff") == "chat" or _wants_written_text(history)
         if writing_max_tokens and writing:
             model = with_output_cap(chat_model, writing_max_tokens)
         promised = claimed = False
-        readable = PlainMath(_last_text(history))  # "$\\lambda = 4$" -> "λ = 4"
+        tidy = TidyMath(_last_text(history))  # formulas in one way, for the page
         right_day = WeekdayFixer(_last_text(history), now().date())  # "Friday, 30 December" on a Wednesday
 
         def edit(sentence: str) -> str:
@@ -258,7 +259,7 @@ def build_nodes(
                 log.info("Left out a promise to remember")
                 promised = True
                 return ""
-            sentence = readable(right_day(sentence))
+            sentence = tidy(right_day(sentence))
             return fill(sentence) if fill is not None else sentence
 
         live = LiveReply(reply_stream.emit if reply_stream else None, edit)

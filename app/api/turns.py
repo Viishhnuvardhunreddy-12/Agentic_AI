@@ -36,10 +36,17 @@ from app.graph.live_reply import ReplyStream
 from app.main import new_replies, new_reply_messages, run_graph
 from app.timing import describe_steps, take_steps
 from app.tools.pictures import picture_message, picture_of, text_of
+from app.tools.plain_math import plain_math
 
 log = logging.getLogger(__name__)
 
 Event = dict[str, Any]
+
+
+def plain_fields(text: str) -> dict[str, str]:
+    """The reply with formulas as signs, for the Copy button; only when it differs."""
+    plain = plain_math(text)
+    return {} if plain == text else {"plain": plain}
 
 
 def picture_fields(message: AnyMessage) -> dict[str, str]:
@@ -125,9 +132,9 @@ class TurnRunner:
                 if streamed and reply == streamed:
                     streamed = ""  # the browser already has it, piece by piece
                     parts.clear()
-                    emit({"type": "reply_end", **picture_fields(message)})
+                    emit({"type": "reply_end", **plain_fields(reply), **picture_fields(message)})
                     continue
-                emit({"type": "reply", "text": reply, **picture_fields(message)})
+                emit({"type": "reply", "text": reply, **plain_fields(reply), **picture_fields(message)})
 
         take_steps()
         started = time.monotonic()

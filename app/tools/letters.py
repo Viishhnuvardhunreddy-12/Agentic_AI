@@ -112,7 +112,7 @@ def looks_like_letter(text: str) -> bool:
 def letter_part(text: str) -> str:
     """The letter in a chat answer, without "Sure! Here is ..." before it and the advice after the
     line "---". A text without a letter comes back as it is."""
-    for part in re.split(r"\n\s*(?:-{3,}|\*{3,})\s*(?:\n|$)", text):
+    for part in re.split(r"\n\s*(?:-{3,}|\*{3,})\s*(?:\n|$)|\n\s*\n(?=[*_(]*Note:)", text):
         paragraphs = re.split(r"\n\s*\n", part.strip())
         for i in range(min(len(paragraphs), 3)):  # the letter, or the one or two lines before it
             letter = "\n\n".join(paragraphs[i:])

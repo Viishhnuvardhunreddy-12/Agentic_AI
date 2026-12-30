@@ -430,4 +430,4 @@ def test_chat_prompt_says_to_write_texts_in_full_and_understand_hinglish():
     assert "write the complete text" in prompt and "square brackets" in prompt
     assert "Hinglish" in prompt and "most likely meaning" in prompt
     assert "can't send" in prompt
-    assert "one or two sentences" in prompt   # still short for simple questions
+    assert "one or two plain sentences" in prompt   # still short for simple questions

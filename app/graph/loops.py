@@ -23,7 +23,7 @@ class WentInCircles(Exception):
 def goes_in_circles(text: str) -> bool:
     """True when the end of the text repeats itself: the same 1-6 words at least six times in a row, a
     whole sentence three times in a row, or mostly sentences that were already there. Lists and tables may repeat ("Yes", "50")."""
-    text = text[-_TAIL:]
+    text = re.sub(r"\$\$.*?(?:\$\$|\Z)|\\begin\{.*?\\end\{\w+\}", " ", text[-_TAIL:], flags=re.S)  # matrices repeat themselves
     if re.search(r"(?m)^\s*(?:[-*•|]|\d+[.)]\s)", text):
         return False
     words = text.split()

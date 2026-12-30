@@ -77,10 +77,10 @@ async function documentExists(path) {
   return listed(fresh);
 }
 
-function addReply(text, { live = false, read = "" } = {}) {
+function addReply(text, { live = false, read = "", plain = "" } = {}) {
   const body = h("div", { class: "text" });
   const article = h("article", { class: "msg reply" }, h("span", { class: "visually-hidden" }, "Assistant: "), body);
-  const reply = { article, body, text: "" };
+  const reply = { article, body, text: "", plain };  // plain: with formulas as signs, for Copy
   fillReply(reply, text, live);
   if (read) body.after(pictureText(read));
   append(article);
@@ -94,7 +94,7 @@ function fillReply(reply, text, live) {
   reply.article.querySelector(".foot-row")?.remove();
   // letters have their own Copy button, and a file card or a found chat isn't text to copy
   const own = blocks.some((b) => ["letter", "document", "chat"].includes(b.type));
-  if (!live) reply.article.append(h("div", { class: "foot-row" }, !own && copyButton(() => reply.text)));
+  if (!live) reply.article.append(h("div", { class: "foot-row" }, !own && copyButton(() => reply.plain || reply.text, { formatted: true })));
 }
 
 function addNotice(text, kind = "") {
@@ -212,7 +212,7 @@ async function openThread(id) {
     if (!data.messages.length) showWelcome();
     for (const m of data.messages) {
       if (m.role === "user") addUserMessage(m.text, m.picture && pictureUrl(m.picture));
-      else addReply(m.text, { read: m.picture_text });
+      else addReply(m.text, { read: m.picture_text, plain: m.plain });
     }
     showApproval(data.pending);
     following = true;
@@ -374,6 +374,7 @@ function handleEvent(ev) {
       follow();
       break;
     case "reply_end":
+      if (turn.live) turn.live.plain = ev.plain;
       finishLive();
       if (ev.picture_text) turn.last.body.after(pictureText(ev.picture_text));
       showNamedPicture(ev.picture);
@@ -382,7 +383,7 @@ function handleEvent(ev) {
     case "reply":
       finishLive();
       settleTrail();
-      turn.last = addReply(ev.text, { read: ev.picture_text });
+      turn.last = addReply(ev.text, { read: ev.picture_text, plain: ev.plain });
       showNamedPicture(ev.picture);
       // a second step may follow (the time, then the weather): show that it is still working
       setTimeout(() => {

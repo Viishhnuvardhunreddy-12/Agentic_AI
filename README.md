@@ -39,6 +39,7 @@ says so in one sentence instead.
 | + | Memory: facts you ask it to remember, search in old chats, delete a chat | 🧪 built (29 Dec 2026); laptop check next |
 | + | Web page redesign: emails with fill-in blanks, a documents view, live steps, light and dark | 🧪 built (29 Dec 2026); laptop check next |
 | + | Telugu by a second local model (Gemma 4 E2B) | ✅ done: laptop 3/3, about 40 tokens/s, 95% on the graphics card |
+| + | Structured answers: steps, tables, typeset formulas | 🧪 built (30 Dec 2026); laptop check next |
 | + | Questions about pictures (Tesseract reads the text, Gemma 4 looks) | ✅ built (29 Dec 2026); laptop check 4/4, about 1 s per answer |
 | 10 | OpenShell / NemoClaw sandboxing | ⏳ |
 
@@ -112,6 +113,13 @@ python -m benchmarks.telugu_check        # three sample texts, speed, memory
 ```
 
 Without it everything else works as before. `ASSISTANT_TELUGU_MODEL=` in `.env` switches it off.
+
+## How answers look
+
+A simple question gets one or two sentences. Longer answers are structured: headings, numbered steps, lists, tables, code
+with its own Copy button, typeset formulas and a box with the result. Formulas are drawn by KaTeX (MIT licence), whose
+files are part of this project (`app/api/static/katex/`), so nothing is loaded from the internet. The terminal, PDF and
+Word show formulas as signs such as λ² and √.
 
 ## Pictures
 

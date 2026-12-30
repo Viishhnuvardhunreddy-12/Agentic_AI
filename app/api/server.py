@@ -34,7 +34,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
 from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
 
-from app.api.turns import Busy, TurnRunner, picture_fields, sse
+from app.api.turns import Busy, TurnRunner, picture_fields, plain_fields, sse
 from app.memory.conversations import delete_conversation, load_conversations
 from app.tools.document_tools import DocumentTools, human_size
 from app.tools.pictures import MAX_BYTES, PictureError, PictureStore
@@ -131,7 +131,7 @@ def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpo
                 shown = {k: v for k, v in picture_fields(m).items() if k == "picture"}
                 out.append({"role": "user", "text": str(m.content), **shown})
             elif isinstance(m, AIMessage):
-                out.append({"role": "assistant", "text": str(m.content), **picture_fields(m)})
+                out.append({"role": "assistant", "text": str(m.content), **plain_fields(str(m.content)), **picture_fields(m)})
         return out
 
     def pending_of(thread_id: str) -> str | None:

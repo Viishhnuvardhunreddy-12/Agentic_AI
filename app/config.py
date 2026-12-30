@@ -70,10 +70,12 @@ class Settings(BaseSettings):
     doc_max_table_rows: int = Field(500, ge=10, description="rows read from / written to a spreadsheet")
     doc_max_output_tokens: int = Field(1500, ge=200, description="length cap for a written document")
     doc_parse_max_tokens: int = Field(300, ge=100, description="length cap for the request-JSON call")
-    chat_max_tokens: int = Field(512, ge=64, description="length cap for a chat reply")
+    # a worked example in maths needs about 600 to 1000 (it ended in the middle at 512); a model that
+    # repeats itself is stopped earlier (app/graph/loops.py)
+    chat_max_tokens: int = Field(1200, ge=64, description="length cap for a chat reply")
     # an email, letter or application the user asked for, or one rewritten in Hindi/Telugu
     # (Qwen needs several times more tokens per word in those scripts)
-    chat_writing_max_tokens: int = Field(1200, ge=64, description="length cap for a written text in chat")
+    chat_writing_max_tokens: int = Field(1600, ge=64, description="length cap for a written text in chat")
     picture_max_tokens: int = Field(800, ge=64, description="length cap for an answer about a picture, or a copied page")
     router_max_tokens: int = Field(120, ge=32, description="length cap for the route decision")
 

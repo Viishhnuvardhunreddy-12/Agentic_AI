@@ -290,6 +290,9 @@ def test_every_file_the_page_names_exists():
     import re
 
     page = "".join((STATIC / n).read_text() for n in ("index.html", "style.css", "app.js", "render.js"))
+    formulas = (STATIC / "katex/katex.min.css").read_text()
+    for font in re.findall(r"url\(([^)]+)\)", formulas):  # only files from this laptop
+        assert font.endswith(".woff2") and (STATIC / "katex" / font).is_file(), font
     for name in set(re.findall(r'"/static/([^"]+)"', page)) | set(re.findall(r'from "\./([^"]+)"', page)):
         assert (STATIC / name).is_file(), name
 

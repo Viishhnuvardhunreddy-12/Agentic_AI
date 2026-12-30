@@ -31,6 +31,7 @@ from pathlib import Path
 from app.security.audit import AuditLog
 from app.security.permissions import PathGuard, PermissionDenied
 from app.tools import pdf_fonts
+from app.tools.plain_math import for_document
 from app.tools.fuzzy import best_match, corrected_note
 
 log = logging.getLogger(__name__)
@@ -151,7 +152,8 @@ def parse_markdown(md: str) -> list[Block]:
         elif re.match(r"^\d+[.)]\s+", s):
             flush()
             # "1. a. 2. b. 3. c." on ONE line (chat answers do this) becomes three items
-            blocks.extend(Block("number", item) for item in _split_inline_numbers(s))
+            first = int(re.match(r"\d+", s)[0])
+            blocks.extend(Block("number", item, n) for n, item in enumerate(_split_inline_numbers(s), first))
         else:
             para.append(lines[i])
         i += 1
@@ -361,7 +363,7 @@ class DocumentTools:
         markdown = markdown.strip()
         if not markdown:
             raise DocumentError("There was no content to write.")
-        blocks = parse_markdown(markdown)
+        blocks = parse_markdown(markdown if fmt == "md" else for_document(markdown))
         if title and add_title and not (blocks and blocks[0].kind == "heading"):
             blocks.insert(0, Block("heading", title, 1))
             markdown = f"# {title}\n\n{markdown}"
@@ -509,7 +511,7 @@ class DocumentTools:
         markdown = markdown.strip()
         if not markdown:
             raise DocumentError("There was no content to write.")
-        blocks = parse_markdown(markdown)
+        blocks = parse_markdown(markdown if fmt == "md" else for_document(markdown))
         tmp = path.with_name(f".{path.stem}.new{path.suffix}")
         try:
             self._render(fmt, blocks, markdown, tmp, _first_heading(blocks))
@@ -738,7 +740,7 @@ def render_text(blocks: list[Block]) -> str:
         elif b.kind == "bullet":
             out.append(f"  - {strip_inline(b.text)}")
         elif b.kind == "number":
-            out.append(f"  {n}. {strip_inline(b.text)}")
+            out.append(f"  {b.level or n}. {strip_inline(b.text)}")  # its own number: a formula may stand between two steps
         elif b.kind == "table":
             widths = [max(len(strip_inline(r[i])) if i < len(r) else 0 for r in b.rows)
                       for i in range(len(b.rows[0]))]
@@ -855,7 +857,7 @@ def render_pdf(blocks: list[Block], path: Path, *, title: str = "") -> None:
             return
         numbered = pending[0].kind == "number"
         items = [ListItem(para(b.text, item_style), leftIndent=18,
-                          value=i if numbered else None)
+                          value=(b.level or i) if numbered else None)
                  for i, b in enumerate(pending, 1)]
         story.append(ListFlowable(
             items,

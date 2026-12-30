@@ -19,6 +19,8 @@ import logging
 import re
 from collections.abc import Callable
 
+from app.graph.layout import open_formula
+
 log = logging.getLogger(__name__)
 
 Listener = Callable[[str], None]
@@ -62,9 +64,13 @@ def tell(progress: Listener | None, note: str) -> None:
 
 def _clean(piece: str) -> str:
     piece = _EMOJI.sub("", piece)
-    piece = re.sub(r" {2,}", " ", piece)
+    piece = re.sub(r"(?<=\S) {2,}(?=\S)", " ", piece)  # not at the start of a line: code and lists need it
     piece = re.sub(r"[ \t]+\n", "\n", piece)
     return re.sub(r"\n{3,}", "\n\n", piece)
+
+
+# a formula, a table row or a list item may come twice; only a repeated sentence is a loop
+_MAY_REPEAT = re.compile(r"[$\\=|`]|^\s*(?:[-*•]|\d+[.)])\s")
 
 
 def _key(sentence: str) -> str:
@@ -81,6 +87,7 @@ class LiveReply:
         self._edit = edit
         self._buffer = ""
         self._seen: set[str] = set()
+        self._code = False  # inside a ``` block
         self.pieces: list[str] = []
 
     @property
@@ -95,8 +102,10 @@ class LiveReply:
             piece = piece.lstrip()
         elif self.pieces[-1][-1:].isspace():
             piece = piece.lstrip(" \t")  # a removed emoji left a space at the start
+        in_code = self._code or "```" in piece
+        self._code ^= piece.count("```") % 2 == 1
         key = _key(piece)
-        if key and key in self._seen and len(key) > 12:
+        if key and key in self._seen and len(key) > 12 and not in_code and not _MAY_REPEAT.search(piece):
             return  # a small model can loop and say the same sentence again (mostly in Telugu)
         self._seen.add(key)
         if piece:
@@ -117,6 +126,8 @@ class LiveReply:
         for m in _BOUNDARY.finditer(self._buffer):
             if not _LETTER.search(self._buffer[start:m.end()]):
                 continue  # "1. " or "2." alone is a list number, not a sentence
+            if open_formula(self._buffer[start:m.end()]):
+                continue  # half a matrix is no use to anyone (seen on the laptop, 30 Dec 2026)
             self._pass_on(self._buffer[start:m.end()])
             start = m.end()
         self._buffer = self._buffer[start:]

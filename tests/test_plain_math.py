@@ -15,7 +15,7 @@ from app.tools.plain_math import PlainMath, contradicts, looks_like_maths, plain
     (r"$\frac{1}{2}$ or $\frac{a+b}{c}$", "1/2 or (a+b)/c"),
     (r"$x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}$", "x = (-b ± √(b² - 4ac))/(2a)"),
     (r"$\sqrt{2}$, $\sqrt[3]{x}$", "√2, ∛x"),
-    (r"$\begin{pmatrix} 3 & 1 \\ 1 & 3 \end{pmatrix}\begin{pmatrix} x \\ y \end{pmatrix}$", "[3 1; 1 3][x; y]"),
+    (r"$\begin{pmatrix} 3 & 1 \\ 1 & 3 \end{pmatrix}\begin{pmatrix} x \\ y \end{pmatrix}$", "[3, 1; 1, 3][x; y]"),
     (r"$a \times b \leq c \neq \infty$", "a × b ≤ c ≠ ∞"),
     (r"$e^{-x}$ and $A^T$ and $x^{n+1}$", "e⁻ˣ and Aᵀ and xⁿ⁺¹"),
     (r"$2^{\alpha/2}$", "2^(α/2)"),
@@ -24,6 +24,8 @@ from app.tools.plain_math import PlainMath, contradicts, looks_like_maths, plain
     (r"$\sin\theta + \log x$", "sin θ + log x"),
     (r"so \lambda = 4 without dollar signs", "so λ = 4 without dollar signs"),
     ("$$\nx^2 = 4\n$$", "x² = 4"),
+    ("$$\n\\begin{bmatrix}\n1 & 2 \\\\\n3 & 4\n\\end{bmatrix}\n\\begin{bmatrix}\nx \\\\ y\n\\end{bmatrix}\n=\n0\n$$", "[1, 2; 3, 4] [x; y] = 0"),
+    ("$$\n6 - 2x = 2\nx = 2\n$$", "6 - 2x = 2\nx = 2"),
     ("2^10 is 1024", "2¹⁰ is 1024"),
     (r"$\mathbb{R}^n$, $x_{max}$", "ℝⁿ, xₘₐₓ"),
 ])

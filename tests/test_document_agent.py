@@ -334,3 +334,16 @@ def test_put_that_letter_in_a_pdf_saves_only_the_letter(home):
         "Sure! Here it is:\n\n---\n\nDear Ravi,\n\nCome on Sunday.\n\nYours,\nVishnu\n\n---\n\nYou can change the day.")]})
     ask(graph, "put that in a markdown file")
     assert (out / "mds" / "dinner.md").read_text().strip() == "Dear Ravi,\n\nCome on Sunday.\n\nYours,  \nVishnu"
+
+
+def test_converting_a_file_never_writes_a_new_text(tmp_path):
+    """The real model once parsed "convert notes.md to a Word document" as a new text: it would have been made up."""
+    guard = PathGuard(tmp_path / "ws", [])
+    (tmp_path / "ws").mkdir(exist_ok=True)
+    tools = DocumentTools(guard, AuditLog(tmp_path / "a.jsonl"), tmp_path / "ws/generated_documents")
+    (tmp_path / "ws/notes.md").write_text("# Notes\n\nBuy 12 lamps.")
+    agent = DocumentAgent(tools, parser=lambda m: DocRequest(action="write", format="docx", source="new", path="notes.md", title="", filename=""),
+                          text_writer=lambda m: "made up", table_writer=lambda m: None, answerer=lambda m: "")
+    for asked, source in (("Convert notes.md to a Word document", "file"), ("turn notes.md into a pdf", "file"),
+                          ("write a new report like notes.md as a pdf", "new")):
+        assert agent.parse_request({"messages": [HumanMessage(asked)]}).source == source, asked

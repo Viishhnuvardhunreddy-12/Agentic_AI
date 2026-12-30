@@ -36,7 +36,6 @@ from app.memory.memory_requests import parse_facts
 from app.memory.memory_store import MemoryStore
 from app.security.audit import AuditLog
 from app.security.injection import clean_untrusted
-from app.tools.plain_math import plain_math
 from app.tools.web_tools import Page, SafeFetcher, SearchResult, SearxClient, WebError
 
 log = logging.getLogger(__name__)
@@ -60,8 +59,9 @@ updated date means the page (a wiki, for example) was edited since, so it can ho
 Cite every fact with its source number in square brackets, like [1] or [2][3].
 Write in the language of the question. Match the length to the question: a simple fact (a
 time, a date, a number, a name, a yes or no) gets one or two sentences; only a request to
-explain, compare or summarise gets a few short paragraphs. Never add background the user
-didn't ask for. Write plain text without markdown or emojis, because the answer may be read aloud. Do not list the sources at the end: the app adds them.
+explain, compare, list or summarise gets a structured answer in Markdown: one sentence with the
+answer first, then short ## headings with - bullet points or short paragraphs under them, or a
+| table | to compare things. Never add background the user didn't ask for. No emojis. Do not list the sources at the end: the app adds them.
 If the user also asks for the answer to be saved in a file (a PDF, a Word file, ...), ignore
 that part: the app saves it for you. Never mention files, PDFs or saving in your answer."""
 
@@ -69,8 +69,8 @@ that part: the app saves it for you. Never mention files, PDFs or saving in your
 # Added when the answer will be saved as a document ("...and put it in a PDF"): the normal
 # length rule keeps chat answers short, but a one-paragraph PDF read like a wall of text.
 DOCUMENT_STYLE = """This answer will be saved as a document. Give a complete overview of the topic
-in 3 to 6 short paragraphs separated by blank lines, one aspect per paragraph (for example what it
-is, key facts, causes or how it works, what is being done, the current situation). Write about the
+in 3 to 6 short sections, one aspect each (for example what it is, key facts, causes or how it works,
+what is being done, the current situation): a short ## heading and one short paragraph or a few - bullet points. Write about the
 topic itself, not about the sources or the research. Still cite every fact."""
 
 
@@ -303,6 +303,19 @@ def split_long_paragraphs(text: str, per_paragraph: int = 4) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
+def without_empty_headings(text: str) -> str:
+    """A heading with nothing below it: its sentences were left out by the checks."""
+    lines = text.split("\n")
+    kept = []
+    for i, line in enumerate(lines):
+        if re.match(r"\s*#{1,6}\s", line):
+            after = next((ln for ln in lines[i + 1:] if ln.strip()), "")
+            if not after or re.match(r"\s*#{1," + str(len(line.split()[0])) + r"}\s", after):
+                continue
+        kept.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+
+
 def drop_task_talk(answer: str) -> tuple[str, list[str]]:
     """Sentences where the model talks about not being able to make files or folders."""
     return drop_sentences(answer, lambda s: bool(_ABOUT_TASK.search(s) and _CANT.search(s)))
@@ -523,7 +536,7 @@ class ResearchAgent:
         if not answer:
             answer = ("The pages I found don't give a clear answer that I can back up with their "
                       "own dates and numbers, so please check the sources below yourself.")
-        answer = split_long_paragraphs(plain_math(answer, asked))
+        answer = split_long_paragraphs(without_empty_headings(answer))
         answer, cited = check_citations(answer, len(sources))
         shown = cited or list(range(1, len(sources) + 1))
         lines = [source_line(k, sources[k - 1][0], sources[k - 1][1]) for k in shown]

@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from app.tools.plain_math import plain_math
 from app.voice import VoiceError
 
 log = logging.getLogger(__name__)
@@ -43,10 +44,12 @@ def speakable(text: str, max_chars: int = 700, language: str = "en") -> str:
     """The part of a reply worth hearing."""
     text = re.split(r"\n\s*Sources:\s*\n", text, maxsplit=1)[0]   # research source list
     text = re.sub(r"\(Note:[^)]*\)", "", text)
+    text = re.sub(r"```.*?(?:```|\Z)", "", text, flags=re.S)       # code and tables are for the eye
+    text = plain_math(re.sub(r"(?m)^\s*\|.*$", "", text))
     text = re.sub(r"https?://\S+", "", text)
     text = re.sub(r"^/open \S+$", "", text, flags=re.M)            # how to open a found conversation
     text = re.sub(r"\[\d{1,2}\]", "", text)                        # citations
-    text = re.sub(r"^\s*#+\s*", "", text, flags=re.M)               # headings
+    text = re.sub(r"(?m)^\s*#+\s*(.*?)[.:]?\s*$", r"\1.", text)     # a heading is a sentence of its own
     text = re.sub(r"^\s*[-*•]\s+", "", text, flags=re.M)            # bullets
     text = re.sub(r"[*_`|]+", " ", text)
     text = re.sub("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]", "", text)  # emojis

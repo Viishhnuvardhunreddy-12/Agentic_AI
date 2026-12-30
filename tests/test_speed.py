@@ -26,11 +26,11 @@ from app.tools.web_tools import SafeFetcher, extract_main_text
 
 def test_every_model_call_has_an_output_cap_and_the_model_stays_loaded():
     s = Settings(_env_file=None)
-    assert (s.chat_max_tokens, s.router_max_tokens) == (512, 120)
-    assert s.chat_writing_max_tokens == 1200  # emails/letters, e.g. in Hindi (more tokens per word)
+    assert (s.chat_max_tokens, s.router_max_tokens) == (1200, 120)
+    assert s.chat_writing_max_tokens == 1600  # emails/letters, e.g. in Hindi (more tokens per word)
     assert s.keep_alive == "30m"
     model = make_chat_model(s, max_tokens=s.chat_max_tokens)
-    assert model.num_predict == 512 and any(isinstance(c, ModelCallLogger) for c in model.callbacks)
+    assert model.num_predict == 1200 and any(isinstance(c, ModelCallLogger) for c in model.callbacks)
 
 
 def test_main_builds_capped_models():

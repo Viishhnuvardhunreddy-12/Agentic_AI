@@ -65,6 +65,7 @@ def build_graph(
     router_context_messages: int = 4,
     reply_stream: "ReplyStream | None" = None,
     chat_writing_max_tokens: int | None = None,
+    history_tokens: int = 4500,
     telugu: "SecondModel | None" = None,
 ) -> CompiledStateGraph:
     nodes = build_nodes(
@@ -73,6 +74,7 @@ def build_graph(
         max_history_messages=max_history_messages,
         router_context_messages=router_context_messages,
         reply_stream=reply_stream,  # the chat answer, sentence by sentence (CLI, later the web UI)
+        history_tokens=history_tokens,
         writing_max_tokens=chat_writing_max_tokens,  # an email or letter, e.g. in Hindi
         facts=memory_agent.store.prompt if memory_agent is not None else None,
         fill=memory_agent.store.fill if memory_agent is not None else None,
@@ -93,6 +95,8 @@ def build_graph(
             decided = memory_agent.route(state)
         if decided is None and clock_agent is not None:
             decided = clock_agent.route(state)
+        if decided is None and picture_agent is not None:
+            decided = picture_agent.maths_follow_up(state)
         if decided is None:  # file management, "search ...", conversions and sums
             decided = code_route(text, earlier, after_doc)
         if decided is None and picture_agent is not None:  # "and how much was the milk?"

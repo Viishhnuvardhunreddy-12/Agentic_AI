@@ -2,7 +2,18 @@
 // page from the blocks, as text, never as HTML), so tests/test_web_format.py can run it in Node.
 
 // ---------------------------------------------------------------- inside a line
-const INLINE = /\*\*([^*\n]+)\*\*|`([^`\n]+)`|(https?:\/\/[^\s<>"]+)|\[(\d{1,2})\]|\[([^\[\]\n]{2,60})\](?!\()/g;
+const INLINE = new RegExp([
+  /`([^`\n]+)`/, /\$\$([^$]+)\$\$/, /\\\[(.+?)\\\]/, /\\\((.+?)\\\)/, /(?<!\$)\$(?!\$)([^$\n]+?)\$(?![\d$])/,
+  /\*\*((?:[^*\n]|\*(?!\*))+)\*\*/, /(?<![\w*])\*(?![\s*])([^*\n]+?)(?<!\s)\*(?![\w*])/,
+  /(https?:\/\/[^\s<>"]+)/, /\[(\d{1,2})\]/, /\[([^\[\]\n]{2,60})\](?!\()/,
+].map((r) => r.source).join("|"), "g");
+
+/** Between two $ signs: a formula, or money ("$5 and the other $10")? The same rule as is_formula in plain_math.py. */
+function isFormula(inside) {
+  if (/^\s/.test(inside) !== /\s$/.test(inside)) return /[\\^_=]/.test(inside);
+  inside = inside.trim();
+  return /[\\^_={}<>]|^\p{L}'?$|^[A-Za-z0-9]+\s*[-+*/]\s*[A-Za-z0-9]+$|^[A-Za-z]\([^)]*\)$|^-?\d+(?:\.\d+)?$|^\(.*\)$/u.test(inside);
+}
 
 function trimUrl(url) {
   // "https://a.example/x_(1)," -> without the comma; a closing bracket only when it was opened
@@ -14,7 +25,7 @@ function trimUrl(url) {
   }
 }
 
-/** Text, **bold**, `code`, web links, [1] citations and, in letters, [blanks to fill in]. */
+/** Text, **bold**, *italic*, `code`, formulas, web links, [1] citations and, in letters, [blanks to fill in]. */
 export function parseInline(text, { blanks = false } = {}) {
   const parts = [];
   let done = 0;
@@ -24,9 +35,14 @@ export function parseInline(text, { blanks = false } = {}) {
     done = from + length;
   };
   for (const m of text.matchAll(INLINE)) {
-    const [whole, bold, code, link, cite, blank] = m;
-    if (bold) add(m.index, { type: "b", text: bold }, whole.length);
-    else if (code) add(m.index, { type: "code", text: code }, whole.length);
+    const [whole, code, block, block2, formula, dollars, bold, italic, link, cite, blank] = m;
+    if (code) add(m.index, { type: "code", text: code }, whole.length);
+    else if (block ?? block2) add(m.index, { type: "math", tex: tidyTex(block ?? block2), display: true }, whole.length);
+    else if (formula) add(m.index, { type: "math", tex: formula.trim(), display: false }, whole.length);
+    else if (dollars) {
+      if (isFormula(dollars)) add(m.index, { type: "math", tex: dollars.trim(), display: false }, whole.length);
+    } else if (bold) add(m.index, { type: "b", text: bold }, whole.length);
+    else if (italic) add(m.index, { type: "i", text: italic }, whole.length);
     else if (cite) add(m.index, { type: "cite", n: Number(cite) }, whole.length);
     else if (link) {
       const url = trimUrl(link);
@@ -35,6 +51,57 @@ export function parseInline(text, { blanks = false } = {}) {
   }
   if (done < text.length) parts.push({ type: "text", text: text.slice(done) });
   return parts;
+}
+
+/** The lines of a calculation are meant as lines, but LaTeX puts them all in one. */
+function tidyTex(tex) {
+  tex = tex.trim();
+  if (/\\begin\{(?:aligned|align|gathered|cases|array|split)/.test(tex)) return tex;
+  const outside = tex.replace(/\\begin\{(\w+\*?)\}[\s\S]*?\\end\{\1\}/g, "");
+  if (outside.includes("&")) return `\\begin{aligned}\n${tex}\n\\end{aligned}`;
+  if (outside.includes("\\\\")) return `\\begin{gathered}\n${tex}\n\\end{gathered}`;
+  const lines = tex.split("\n").map((l) => l.trim()).filter(Boolean);
+  const whole = (l) => /=|\\(?:Rightarrow|implies|approx|to|rightarrow|le|ge|leq|geq|neq)\b|[<>⇒≈≤≥→]/.test(l) && !/[=+\-*/({,]$/.test(l)
+    && !/\\(?:begin|end)\{/.test(l);
+  return lines.length > 1 && lines.every(whole) ? inLine(lines) : tex;
+}
+
+/** Where a formula has its "=", outside of brackets such as \\sum_{i=1}; -1 for none. */
+function equalsAt(tex) {
+  for (let i = 0, depth = 0; i < tex.length; i += 1) {
+    if (tex[i] === "{") depth += 1;
+    else if (tex[i] === "}") depth -= 1;
+    else if (tex[i] === "=" && !depth && tex[i - 1] !== "\\") return i;
+  }
+  return -1;
+}
+
+/** The lines of one calculation below each other, in line at the "=". */
+function inLine(lines) {
+  const at = lines.map(equalsAt);
+  const kind = at.every((i) => i >= 0) ? "aligned" : "gathered";
+  const shown = kind === "aligned" ? lines.map((l, i) => `${l.slice(0, at[i])}&${l.slice(at[i])}`) : lines;
+  return `\\begin{${kind}}\n${shown.join(" \\\\[0.4em]\n")}\n\\end{${kind}}`;
+}
+
+/** Formulas right below each other are one calculation: "$$x = 6/2$$ $$x = 3$$". */
+function joinFormulas(blocks) {
+  const out = [];
+  const simple = (b) => b?.type === "math" && !/\\begin\{|\\\\/.test(b.tex) && equalsAt(b.tex) >= 0;
+  for (let i = 0; i < blocks.length; ) {
+    let end = i;
+    while (simple(blocks[end])) end += 1;
+    if (end - i > 1) out.push({ type: "math", tex: inLine(blocks.slice(i, end).map((b) => b.tex)) });
+    else out.push(blocks[i]);
+    i = Math.max(end, i + 1);
+  }
+  return out;
+}
+
+/** A reply as plain text, for pasting where nothing can be formatted. */
+export function withoutMarks(text) {
+  return text.replace(/^[ \t]*#{1,6}[ \t]+/gm, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/`([^`\n]+)`/g, "$1")
+    .replace(/(?<![\w*])\*(?![\s*])([^*\n]+?)(?<!\s)\*(?![\w*])/g, "$1").replace(/^```.*\n?/gm, "");
 }
 
 // ---------------------------------------------------------------- paragraphs, lists, tables
@@ -53,6 +120,61 @@ function foundChat(lines) {
   return { type: "chat", title: head?.[1] ?? "", date: head?.[2] ?? "", answer: answer.slice(11), id: open[1] };
 }
 
+const STEP = /^\**\s*Step (\d{1,2})\s*[:.)\u2013-]\s*(.+?)\s*:?\s*\**\s*:?$/i;
+const ANSWER = /^\*\*((?:final\s+)?(?:answer|result)|उत्तर|సమాధానం|జవాబు)\s*:?\s*\*\*\s*(:?)\s*/i;
+const indentOf = (line) => /^\s*/.exec(line.replace(/\t/g, "    "))[0].length;
+
+function heading(text, level) {
+  text = text.replace(/\*\*/g, "").replace(/\s+#+$/, "").replace(/\s*:\s*$/, "").trim();  // a heading is bold already
+  const step = STEP.exec(text);
+  if (step) return { type: "h", level, step: Number(step[1]), text: step[2] };
+  const number = /^(\d{1,2})[.)]\s+(\S.*)$/.exec(text);
+  return number ? { type: "h", level, number: Number(number[1]), text: number[2] } : { type: "h", level, text };
+}
+
+/** The lines from `i` up to the end of a formula, or null when it has no end. */
+function mathBlock(lines, i) {
+  const open = /^\s*(\$\$|\\\[)/.exec(lines[i])?.[1];
+  if (!open) return null;
+  const close = open === "$$" ? "$$" : "\\]";
+  let tex = lines[i].trim().slice(2);
+  for (let end = i; ; ) {
+    const at = tex.indexOf(close);
+    if (at >= 0) return { tex: tidyTex(tex.slice(0, at)), rest: tex.slice(at + 2).trim(), end: end + 1 };
+    end += 1;
+    if (end >= lines.length) return null;
+    tex += `\n${lines[end]}`;
+  }
+}
+
+/** A list with everything that belongs to its items: more lines, formulas, lists inside the list. */
+function list(lines, i, kind) {
+  const base = indentOf(lines[i]);
+  const block = { type: kind, ...(kind === "ol" && { start: Number(LIST.ol.exec(lines[i])[1]) }), items: [] };
+  const isItem = (line) => LIST[kind].test(line) && indentOf(line) <= base + 1;
+  while (i < lines.length && isItem(lines[i])) {
+    const content = [LIST[kind].exec(lines[i]).at(-1)];
+    for (i += 1; i < lines.length && !isItem(lines[i]); i += 1) {
+      const line = lines[i];
+      if (line.trim()) {
+        // after an empty line, or for another kind of block, only what is indented belongs to the item
+        const after = !lines[i - 1].trim();
+        const other = LIST.ul.test(line) || LIST.ol.test(line) || /^\s*(?:#{1,6}\s|```|\$\$|\\\[|\|)/.test(line);
+        if ((after || other) && indentOf(line) <= base) break;
+      } else {
+        const next = lines.slice(i).find((l) => l.trim());
+        if (!next || (indentOf(next) <= base && !isItem(next))) break;
+      }
+      content.push(line);
+    }
+    const depth = Math.min(...content.slice(1).filter((l) => l.trim()).map(indentOf), 9);
+    const blocks = parseBlocks([content[0], ...content.slice(1).map((l) => l.replace(/\t/g, "    ").slice(Math.min(depth, indentOf(l))))].join("\n"));
+    const first = blocks[0]?.type === "p" ? blocks.shift().text : "";
+    block.items.push({ text: first, blocks });
+  }
+  return [block, i];
+}
+
 function parseBlocks(text) {
   const lines = text.split("\n");
   const blocks = [];
@@ -60,20 +182,36 @@ function parseBlocks(text) {
   while (i < lines.length) {
     const line = lines[i];
     if (!line.trim() || RULE.test(line)) { i += 1; continue; }
-    if (/^\s*```/.test(line)) {
+    const fence = /^\s*```\s*([\w+#.-]*)/.exec(line);
+    if (fence) {
       const code = [];
-      for (i += 1; i < lines.length && !/^\s*```/.test(lines[i]); i += 1) code.push(lines[i]);
+      const depth = indentOf(line);
+      for (i += 1; i < lines.length && !/^\s*```/.test(lines[i]); i += 1) code.push(lines[i].slice(Math.min(depth, indentOf(lines[i]))));
       i += 1;
-      blocks.push({ type: "code", text: code.join("\n") });
+      blocks.push({ type: "code", lang: fence[1], text: code.join("\n") });
       continue;
     }
-    const heading = /^#{1,6}\s+(\S.*)$/.exec(line);
-    if (heading) { blocks.push({ type: "h", text: heading[1] }); i += 1; continue; }
+    const math = mathBlock(lines, i);
+    if (math) {
+      blocks.push({ type: "math", tex: math.tex });
+      i = math.end;
+      if (math.rest) lines.splice(i, 0, math.rest);
+      continue;
+    }
+    if (/^\s*(?:\$\$|\\\[)\s*$/.test(line)) { i += 1; continue; }  // a formula that was cut off: its text stays
+    const head = /^\s{0,3}(#{1,6})\s+(\S.*)$/.exec(line);
+    if (head) { blocks.push(heading(head[2].trim(), Math.min(4, Math.max(2, head[1].length)))); i += 1; continue; }
     if (line.includes("|") && isRule(lines[i + 1])) {
       const rows = [];
       const head = cells(line);
       for (i += 2; i < lines.length && lines[i].includes("|"); i += 1) rows.push(cells(lines[i]));
       blocks.push({ type: "table", head, rows });
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      const quote = [];
+      for (; i < lines.length && /^\s*>/.test(lines[i]); i += 1) quote.push(lines[i].replace(/^\s*>\s?/, ""));
+      blocks.push({ type: "quote", blocks: parseBlocks(quote.join("\n")) });
       continue;
     }
     let end = i;
@@ -82,17 +220,43 @@ function parseBlocks(text) {
     if (chat) { blocks.push(chat); i = end; continue; }
     const kind = LIST.ol.test(line) ? "ol" : LIST.ul.test(line) ? "ul" : "";
     if (kind) {
-      const block = { type: kind, ...(kind === "ol" && { start: Number(LIST.ol.exec(line)[1]) }), items: [] };
-      for (; i < end && LIST[kind].test(lines[i]); i += 1) block.items.push(LIST[kind].exec(lines[i]).at(-1));
+      const [block, next] = list(lines, i, kind);
       blocks.push(block);
+      i = next;
+      continue;
+    }
+    // a line that is only bold, or "Step 2: Solve it", is a heading
+    if ((/^\s*\*\*[^*]{2,90}\*\*:?\s*$/.test(line) && !ANSWER.test(line.trim())) || (STEP.test(line.trim()) && line.trim().length <= 90 && !/[.!?]$/.test(line.trim()))) {
+      blocks.push(heading(line.trim().replace(/:$/, ""), STEP.test(line.trim()) ? 2 : 3));
+      i += 1;
       continue;
     }
     const start = i;
-    const special = (l) => LIST.ul.test(l) || LIST.ol.test(l) || /^#{1,6}\s+\S/.test(l) || /^\s*```/.test(l);
+    const special = (l) => LIST.ul.test(l) || LIST.ol.test(l) || /^\s{0,3}#{1,6}\s+\S/.test(l) || /^\s*(?:```|\$\$|\\\[|>)/.test(l) || ANSWER.test(l.trim())
+      || (STEP.test(l.trim()) && l.trim().length <= 90 && !/[.!?]$/.test(l.trim()));
     for (i += 1; i < end && !special(lines[i]) && !isRule(lines[i + 1]); i += 1);
-    blocks.push({ type: "p", text: lines.slice(start, i).join("\n").trim() });
+    const said = lines.slice(start, i).map((l) => l.replace(/\s+$/, "")).join("\n").trim();
+    const formulas = said.split("\n").map((l) => /^\$([^$]+)\$$/.exec(l.trim())?.[1].trim());
+    if (formulas.every((f) => f && isFormula(f) && equalsAt(f) >= 0)) {
+      blocks.push({ type: "math", tex: formulas.length > 1 ? inLine(formulas) : formulas[0] });
+      continue;
+    }
+    const answer = ANSWER.exec(said);
+    if (answer && (answer[2] || /:\s*\*\*/.test(answer[0]))) {
+      const label = answer[1].charAt(0).toUpperCase() + answer[1].slice(1).toLowerCase();
+      const block = { type: "answer", label, text: said.slice(answer[0].length), blocks: [] };
+      while (i < lines.length && !lines[i].trim()) i += 1;
+      const result = mathBlock(lines, i);
+      if (result && !block.text) {
+        block.blocks.push({ type: "math", tex: result.tex });
+        i = result.end;
+      }
+      blocks.push(block);
+      continue;
+    }
+    blocks.push({ type: "p", text: said });
   }
-  return blocks;
+  return joinFormulas(blocks);
 }
 
 // ---------------------------------------------------------------- letters
@@ -108,7 +272,7 @@ function parseLetter(text) {
   if (!subject && !(greeting && blanksIn(text).length)) return null;
   const start = Math.min(subject?.index ?? Infinity, greeting?.index ?? Infinity);
   // "--- letter --- You can replace [Name] with ...": the advice is not part of the letter
-  const [letter, ...after] = text.slice(start).split(/\n\s*(?:-{3,}|\*{3,})\s*(?:\n|$)/).map((part) => part.trim());
+  const [letter, ...after] = text.slice(start).split(/\n\s*(?:-{3,}|\*{3,})\s*(?:\n|$)|\n\s*\n(?=[*_(]*Note:)/).map((part) => part.trim());
   const first = subject?.index === start;  // "To, ... Subject: ..." keeps its own order
   const body = first ? letter.slice(subject[0].length) : letter;
   if (!body.trim()) return null;

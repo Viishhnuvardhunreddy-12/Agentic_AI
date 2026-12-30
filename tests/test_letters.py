@@ -145,3 +145,9 @@ def test_only_the_letter_goes_into_the_file():
     assert letter_part("Here is your email:\n\nDear Ravi,\n\nHello.") == "Dear Ravi,\n\nHello."
     for text in ("RAM is memory.", "One.\n\n---\n\nTwo.", "Dear Ravi,\n\nHello."):
         assert letter_part(text) == text
+
+
+def test_a_note_below_the_letter_is_not_part_of_it():
+    from app.tools.letters import letter_part
+    letter = "Subject: Leave\n\nDear [Manager's Name],\n\nI need two days off.\n\nBest regards,\nVishnu"
+    assert letter_part(letter + "\n\n*Note: Replace [Manager's Name] and other details.*") == letter

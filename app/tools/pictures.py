@@ -120,9 +120,10 @@ def for_model(path: Path) -> str:
 
 
 # ---------------------------------------------------------------- in the conversation
-def picture_message(text: str, name: str, read: str | None = None, *, id: str | None = None) -> HumanMessage:
-    """The user's message with its picture and, once it was read, the text in it."""
-    extra = {"picture": name} | ({} if read is None else {"picture_text": read})
+def picture_message(text: str, name: str, read: str | None = None, *, id: str | None = None, copied: bool = False) -> HumanMessage:
+    """The user's message with its picture and, once it was read, the text in it. `copied`: a page of maths,
+    copied by the picture model."""
+    extra: dict = {"picture": name} | ({} if read is None else {"picture_text": read}) | ({"picture_copied": True} if copied else {})
     return HumanMessage(text, additional_kwargs=extra, id=id)
 
 
@@ -134,6 +135,10 @@ def picture_of(message: AnyMessage) -> str:
 def text_of(message: AnyMessage) -> str | None:
     """The text read in it; None when it wasn't read (yet)."""
     return message.additional_kwargs.get("picture_text")
+
+
+def was_copied(message: AnyMessage) -> bool:
+    return bool(message.additional_kwargs.get("picture_copied"))
 
 
 def pictures_in(messages: Sequence[AnyMessage]) -> list[str]:
@@ -178,13 +183,26 @@ def _words(text: str) -> set[str]:
     return {w for w in _WORD.findall(text.lower()) if len(w) >= 3 and w not in _COMMON}
 
 
+# "solve step by step", "explain in detail", "continue": an instruction without a topic of its own
+_INSTRUCTION = re.compile(r"^\W*(?:(?:please|pls|now|ok(?:ay)?|then|and|so|can|could|you)\s+)*(?:solve|explain|simplify|continue|go\s+on|show|derive|prove|"
+                          r"calculate|check|verify|describe|elaborate|more|again|step\s+by\s+step|why|how)\b", re.I)
+_NO_TOPIC = frozenset("a again all an and answer at by can clear clearly complete continue could derive describe detail detailed details each elaborate "
+                      "every everything exactly explain for full fully go good how in me more now ok okay on one please pls prove question show simple "
+                      "simplify simply so solution solve step steps that the then this verify way whole why with working write you calculate check".split())
+
+
+def _instruction_only(question: str) -> bool:
+    return bool(_INSTRUCTION.search(question)) and not re.search(r"\d", question) and all(
+        w in _NO_TOPIC for w in re.findall(r"[^\W\d_]+", question.lower()))
+
+
 def is_about_picture(question: str, seen: str, just_before: bool) -> bool:
     """`seen`: the picture's text and what was said about it; `just_before`: the last answer was about it."""
     if _ELSEWHERE.search(question):
         return False
     if _PICTURE.search(question):
         return True
-    if just_before and _REFERS.search(question):
+    if just_before and (_REFERS.search(question) or _instruction_only(question)):
         return True
     known = _words(seen) - {"the", "and", "for", "you", "are", "was", "has", "not", "can", "how", "who", "why"}
     shared = sum(w in known or best_match(w, known) is not None for w in _words(question))

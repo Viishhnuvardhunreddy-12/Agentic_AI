@@ -139,12 +139,12 @@ def test_notes_are_not_shown_to_a_model_or_saved():
 
 
 def test_a_live_explanation_also_brings_the_text(tmp_path, capsys):
-    from tests.test_picture_agent import COPIED, GARBLED, READABLE
+    from tests.test_picture_agent import COPIED, GARBLED
     kit = Kit(tmp_path, Eyes(COPIED), Reader(GARBLED))
     runner = TurnRunner(kit.graph, kit.stream)
     got = list(runner.send("t", "explain this", kit.store.add(png())))
     end = next(e for e in got if e["type"] == "reply_end")
-    assert end["picture_text"] == READABLE and [e for e in got if e["type"] == "part"] and not [e for e in got if e["type"] == "reply"]
+    assert end["picture_text"] == COPIED and end["plain"] == "It is about eigenvalues. So λ = 4 and λ = 2." and [e for e in got if e["type"] == "part"] and not [e for e in got if e["type"] == "reply"]
 
 
 def test_the_terminal_prints_the_text_after_a_live_explanation(tmp_path, capsys):

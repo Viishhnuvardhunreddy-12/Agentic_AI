@@ -155,7 +155,8 @@ Structured output with Ollama (lessons from Stage 5):
 - Approval prompt accepts only explicit y/n; typeahead is flushed first (a pasted blank line
   once cancelled a plan). Never put a model call in an approval or execute node: on resume
   LangGraph re-runs the interrupted node from the start.
-- Reply style: plain text, no emojis (replies are spoken).
+- Reply style: no emojis; a simple question gets one or two sentences, longer answers are structured ("Structured
+  answers" below).
 
 ## Documents (Stage 5, as built)
 
@@ -379,7 +380,7 @@ Structured output with Ollama (lessons from Stage 5):
   tokenizer needs several times more tokens for Telugu/Hindi than for English, so every cap
   allows less text in those languages. Ctrl+C in the CLI didn't stop Ollama's generation, so the
   GPU stayed busy (fixed for chat answers, below).
-- Every model call now has a cap (`num_predict`): chat 512, router 120, file-agent tool call 512,
+- Every model call now has a cap (`num_predict`): chat 512 (1200 since 30 Dec), router 120, file-agent tool call 512,
   search query 60, document parse 300, research answer and documents 1500 (`ASSISTANT_*_MAX_TOKENS`).
   The router already parsed partial JSON cut inside `reason`. A cut before it is now saved by
   `salvage_route` (reads `"intent": "x"` from the text). A cut-off chat reply is trimmed to its
@@ -923,10 +924,33 @@ reportlab); new Ubuntu packages `tesseract-ocr tesseract-ocr-hin tesseract-ocr-t
   enlarged (`CLEAR_SIZE`), but alone it solved the page wrongly (λ = 0). So for a page of formulas (`looks_like_maths`): Gemma copies
   it (`COPY_PROMPT`), the copy replaces Tesseract's text, and qwen explains the copy step by step, live
   (`PictureAgent._explain`, `emit`). `contradicts` drops a sentence that gives a printed result the other sign.
-- `app/tools/plain_math.py`: LaTeX becomes signs ("$\lambda^2$" -> "λ²") in chat, picture, web and document texts, except in code
-  or when the user asks for LaTeX. "$5 and $10" stays.
+- `app/tools/plain_math.py`: LaTeX becomes signs ("$\lambda^2$" -> "λ²") for the terminal, the voice, PDF, Word and text files;
+  the page typesets it (next section). "$5 and $10" stays.
+- "solve step by step" (`_instruction_only`) right after a picture belongs to the picture. A chat from before holds "2Ax" as the
+  page's text: `was_copied` is false, so the page is copied again at the next question and the old answers are left out.
 - Known: handwriting is not read; Gemma can misread what a number belongs to ("for 1 kg" when the bill says 2 packets);
   one picture per message; the voice chat can only use a picture named in Downloads or Documents.
+
+## Structured answers (30 Dec 2026, 1310 tests)
+
+The user pasted a maths answer full of `$$`, `begin{bmatrix}` and missing lines, cut off in the middle: "make sure that i will
+give the users to structured output. with good formatting." Design: `docs/superpowers/specs/2026-12-30-structured-answers-design.md`.
+
+- **A reply keeps its structure (Markdown, LaTeX); each place shows it in its own way**: the page typesets it, `TerminalText`
+  (signs, bold), `speakable` (signs, no code or tables), `for_document` (PDF, Word, text: signs; .md keeps LaTeX).
+- `LAYOUT` / `MATHS_LAYOUT` (`app/graph/layout.py`) are in every prompt that answers. Change the look of answers there, not
+  in single prompts. The real qwen follows them well (headings, `## Step 1:`, tables, `**Answer:**`); emails stay plain.
+- The cause of the broken formulas was our own code: the live answer was cut line by line, each line changed alone, and the
+  filter for repeated sentences dropped `\begin{bmatrix}` and `=`. Now `LiveReply` holds an unfinished formula back
+  (`open_formula`) and formulas, tables, code and list items may repeat. Spaces at the start of a line stay (code!).
+- `TidyMath`: one way to write formulas ($...$, $$...$$), nothing else is changed.
+- Page: `format.js` parses headings with numbers, nested lists, formulas, code, quotes and `**Answer:**`; formulas below each
+  other are lined up at the "=". `render.js` draws them with **KaTeX 0.19.5** (MIT; `app/api/static/katex/`, 570 KB with 20 fonts,
+  from the npm package, checksum verified; only the links to the .woff/.ttf copies of the fonts were removed from its CSS).
+  It builds its elements itself (no innerHTML, no eval), so the CSP stays. To update: same files from a new npm package.
+- Copy: formatted text (Word, email) plus plain text; `plain` in the API is the reply with signs. Ctrl+C on a selection gives LaTeX.
+- Caps: chat 1200, written texts and maths 1600 tokens. Therefore `fit_history` (`app/graph/history.py`) cuts the conversation to
+  what fits into the context; without it Ollama would cut the prompt itself.
 
 ## Testing with the real model in a cloud session
 
@@ -944,7 +968,8 @@ app/
   config.py            settings via pydantic-settings (.env)
   main.py              entry point (CLI first, API later)
   graph/               state.py, nodes.py, routing.py, search_need.py, app_lines.py, loops.py, telugu.py,
-                       workflow.py
+                       layout.py, history.py, workflow.py
+  terminal_text.py     a reply in the terminal
   agents/              supervisor and specialist subgraphs
   tools/               document, letters, pdf_fonts, sheet_edits, web, clock, fuzzy, pictures, ocr, text_table,
                        plain_math
@@ -954,7 +979,7 @@ app/
                        conversations.py
   voice/               speech_to_text.py, text_to_speech.py, voice_interface.py
   api/                 web UI (Stage 8): server.py, turns.py, static/ (index.html, app.js, render.js,
-                       format.js, style.css, icon.svg, fonts/)
+                       format.js, style.css, icon.svg, fonts/, katex/)
   web.py               starts the web UI: python -m app.web
   sort_documents.py    one-time: old documents into the type folders (asks y/n)
 benchmarks/            model benchmark (stdlib only)
@@ -990,6 +1015,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | No made-up "Saved ..." lines, letters as files, loop guard | built 29 Dec 2026 (1018 tests), checked with the real model in the cloud; laptop check next |
 | + | Telugu by a second model (Gemma 4 E2B) | done: laptop 29 Dec 3/3, 40 tokens/s, 95% on the graphics card |
 | + | Questions about pictures (Tesseract + Gemma 4) | built 29 Dec 2026; laptop 30 Dec: picture_check 4/4, about 1 s per answer; a maths page was explained wrongly, fixed the same day (1251 tests, right with the real models in the cloud); next: that page again, real camera photos |
+| + | Structured answers: layout rules, KaTeX, whole formulas, longer answers | built 30 Dec 2026 (1310 tests), checked with the real models in the cloud; laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

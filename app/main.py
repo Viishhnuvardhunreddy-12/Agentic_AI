@@ -48,6 +48,8 @@ from app.security.permissions import PathGuard, PermissionDenied
 from app.tools.document_tools import TYPE_FOLDERS, DocumentTools
 from app.tools.ocr import TextReader
 from app.tools.pictures import PictureStore, text_of
+from app.tools.plain_math import plain_math
+from app.terminal_text import TerminalText
 from app.timing import describe_steps, take_steps
 from app.tools.web_tools import SafeFetcher, SearxClient
 
@@ -267,6 +269,8 @@ class Assistant:
             router_context_messages=s.router_context_messages,
             reply_stream=reply_stream,
             chat_writing_max_tokens=s.chat_writing_max_tokens,
+            # what is left of the context next to the system prompt (about 2,000) and the answer
+            history_tokens=max(1000, s.num_ctx - s.chat_writing_max_tokens - 2000),
             telugu=self.telugu,
         )
 
@@ -383,9 +387,10 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
     every other reply. Research and document steps print progress notes while they work."""
     shown: list[str] = []
     parts: list[str] = []  # live pieces of the current graph call
+    readable = TerminalText(bold=sys.stdout.isatty())  # formulas as signs, headings in bold
 
     def on_piece(piece: str) -> None:
-        print(piece if parts else f"assistant> {piece}", end="", flush=True)
+        print(("" if parts else "assistant> ") + readable(piece), end="", flush=True)
         parts.append(piece)
         if on_part:
             on_part(piece)
@@ -416,10 +421,10 @@ def run_turn(graph, payload, config: dict, debug: bool, *,
                 print()  # end the live line
                 parts.clear()
             else:
-                print(f"assistant> {reply}")
+                print(f"assistant> {TerminalText(bold=sys.stdout.isatty())(reply)}")
             if text_of(message):  # to compare the answer with
                 print("  text in the picture:")
-                print("\n".join(f"    {line}" for line in text_of(message).splitlines()))
+                print("\n".join(f"    {line}" for line in plain_math(text_of(message)).splitlines()))
             if on_reply and not live_one:
                 on_reply(reply)
 

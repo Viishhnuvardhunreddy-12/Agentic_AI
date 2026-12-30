@@ -7,7 +7,7 @@ import io
 import pytest
 from docx import Document
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from openpyxl import load_workbook
 from PIL import Image
@@ -407,7 +407,6 @@ def test_plain_messages_are_untouched(kit):
 # ---------------------------------------------------------------- maths
 GARBLED = "6x+2y =2Ax,\nThis is an eigenvalue problem. A solution\nneeds (3 - A)? - 1=0.\nA=4:y=x,\tAz=2:y=-x"
 COPIED = "$6x + 2y = 2\\lambda x$\n$(3-\\lambda)^2 - 1 = 0$\n$\\lambda = 4: y = x$, $\\lambda = 2: y = -x$"
-READABLE = "6x + 2y = 2λx\n(3-λ)² - 1 = 0\nλ = 4: y = x, λ = 2: y = -x"
 
 
 def test_a_page_of_maths_is_copied_by_the_eyes_and_explained_by_the_first_model(kit):
@@ -415,10 +414,10 @@ def test_a_page_of_maths_is_copied_by_the_eyes_and_explained_by_the_first_model(
     k, notes, parts = kit(COPIED, reader=Reader(GARBLED, 87)), [], []
     k.stream.progress_listener, k.stream.listener = notes.append, parts.append
     reply = k.ask("explain me about this", picture=True)
-    assert reply == "It is about eigenvalues. So λ = 4 and λ = 2." == "".join(parts).strip()  # live, and readable
-    assert text_of(k.state["messages"][-1]) == READABLE  # what the page shows to compare
+    assert reply == "It is about eigenvalues. So $\\lambda = 4$ and $\\lambda = 2$." == "".join(parts).strip()  # live
+    assert text_of(k.state["messages"][-1]) == COPIED  # what the page shows to compare
     page = str(SEEN[-1][-1].content)
-    assert READABLE in page and "2Ax" not in page and page.endswith("Question: explain me about this")
+    assert COPIED in page and "2Ax" not in page and page.endswith("Question: explain me about this")
     assert notes == ["Reading the text in the picture", "Copying the formulas with gemma4:e2b-it-qat", "Explaining it"]
 
 
@@ -433,7 +432,7 @@ def test_a_later_question_about_the_maths(kit):
     k = kit(COPIED, reader=Reader(GARBLED))
     k.ask("explain this", picture=True)
     k.ask("why is y = -x there?")
-    assert len(k.eyes.seen) == 1 and READABLE in str(SEEN[-1][-1].content) and "eigenvalues" in str(SEEN[-1][1:])
+    assert len(k.eyes.seen) == 1 and COPIED in SEEN[-1][-1].content and "eigenvalues" in str(SEEN[-1][1:])
 
 
 def test_without_the_picture_model_formulas_come_with_a_warning(kit):
@@ -455,7 +454,7 @@ def test_numbers_only_the_copy_has_are_pointed_out(kit):
 def test_maths_in_telugu_is_explained_by_the_telugu_model(kit):
     k = kit(COPIED, "ఇది ఒక సమస్య.", reader=Reader(GARBLED))
     assert k.ask("explain this in telugu", picture=True) == "ఇది ఒక సమస్య."
-    assert READABLE in str(k.eyes.seen[1][-1].content) and not SEEN
+    assert COPIED in k.eyes.seen[1][-1].content and not SEEN
 
 
 def test_a_file_from_maths_gets_the_copied_formulas(kit):
@@ -463,3 +462,34 @@ def test_a_file_from_maths_gets_the_copied_formulas(kit):
     k.format = "txt"
     k.ask("save this as a text file", picture=True)
     assert "2λx" in next((k.guard.workspace / "generated_documents/texts").iterdir()).read_text()
+
+
+@pytest.mark.parametrize("question", ["solve step by step", "please explain in detail", "explain it more", "continue", "solve again with all steps",
+                                      "show the full solution"])
+def test_an_instruction_alone_is_about_the_picture(kit, question):
+    """Laptop, 30 Dec 2026: "solve step by step" after a picture went to the normal chat."""
+    k = kit(COPIED, reader=Reader(GARBLED))
+    k.ask("explain this", picture=True)
+    k.ask(question)
+    assert not k.routed and COPIED in SEEN[-1][-1].content
+
+
+@pytest.mark.parametrize("question", ["solve 2x + 3 = 7", "explain photosynthesis step by step", "show me a poem"])
+def test_an_instruction_with_its_own_topic_is_not(kit, question):
+    k = kit(COPIED, reader=Reader(GARBLED))
+    k.ask("explain this", picture=True)
+    k.ask(question)
+    assert len(SEEN) == 2 and COPIED not in SEEN[-1][-1].content
+
+
+def test_maths_that_was_read_wrongly_before_is_read_again(kit):
+    """A chat from before 30 Dec 2026 holds "2Ax" for 2λx: a later question copies the page properly."""
+    k = kit(COPIED, reader=Reader(GARBLED))
+    name = k.store.add(png())
+    old = [picture_message("explain this", name, GARBLED, id="old"), AIMessage("The equations are 6x+2y=2Ax.", additional_kwargs={"picture": name})]
+    k.graph.update_state({"configurable": {"thread_id": "t"}}, {"messages": old})
+    k.ask("solve step by step")
+    assert text_of(k.state["messages"][0]) == COPIED and k.state["messages"][0].content == "explain this"
+    assert "2Ax" not in str(SEEN[-1]) and len(k.state["messages"]) == 4
+    k.ask("explain it again")
+    assert len(k.eyes.seen) == 1  # copied once

@@ -46,10 +46,10 @@ def test_lists_headings_code_and_tables():
     got = js("parseReply", "## Steps\n1. Open it\n2. Read it\n\n- one\n* two\n\n```python\nx = 1\n\ny = 2\n```\n\n"
                            "| Name | Marks |\n|---|---|\n| Ravi | 96 |")
     assert got == [
-        {"type": "h", "text": "Steps"},
-        {"type": "ol", "start": 1, "items": ["Open it", "Read it"]},
-        {"type": "ul", "items": ["one", "two"]},
-        {"type": "code", "text": "x = 1\n\ny = 2"},
+        {"type": "h", "level": 2, "text": "Steps"},
+        {"type": "ol", "start": 1, "items": [{"text": "Open it", "blocks": []}, {"text": "Read it", "blocks": []}]},
+        {"type": "ul", "items": [{"text": "one", "blocks": []}, {"text": "two", "blocks": []}]},
+        {"type": "code", "lang": "python", "text": "x = 1\n\ny = 2"},
         {"type": "table", "head": ["Name", "Marks"], "rows": [["Ravi", "96"]]},
     ]
 
@@ -294,3 +294,99 @@ def test_the_notes_below_an_answer_about_a_picture():
 def test_a_picture_in_the_activity_list():
     assert js("describeEvent", {"event": "picture_read", "words": 12})["detail"] == "12 words of text in it"
     assert js("describeEvent", {"event": "picture_read", "words": 0})["detail"] == "No text found in it"
+
+
+# ---------------------------------------------------------------- structured answers (30 Dec 2026)
+def test_formulas_on_their_own_and_in_a_sentence():
+    text = "We get $x^2$ and \\(y\\):\n\n$$\n\\begin{bmatrix}\n1 & 2 \\\\\n3 & 4\n\\end{bmatrix}\n$$\n\nSo $ x = 2 $. \\[ z = 1 \\]"
+    blocks = js("parseReply", text)
+    assert [b["type"] for b in blocks] == ["p", "math", "p"]
+    assert blocks[1]["tex"] == "\\begin{bmatrix}\n1 & 2 \\\\\n3 & 4\n\\end{bmatrix}"
+    assert js("parseInline", blocks[0]["text"]) == [
+        {"type": "text", "text": "We get "}, {"type": "math", "tex": "x^2", "display": False}, {"type": "text", "text": " and "},
+        {"type": "math", "tex": "y", "display": False}, {"type": "text", "text": ":"}]
+    assert [p for p in js("parseInline", blocks[2]["text"]) if p["type"] == "math"] == [
+        {"type": "math", "tex": "x = 2", "display": False}, {"type": "math", "tex": "z = 1", "display": True}]
+
+
+def test_lines_that_are_only_formulas_are_a_calculation():
+    assert js("parseReply", "$3 - x = 1$\n$ x = 2 $") == [
+        {"type": "math", "tex": "\\begin{aligned}\n3 - x &= 1 \\\\[0.4em]\nx &= 2\n\\end{aligned}"}]
+    assert js("parseReply", "$x$ is 2.\n$y = 3$")[0]["type"] == "p"
+
+
+def test_money_and_code_are_no_formulas():
+    assert [p["type"] for p in js("parseInline", "it is $ 4 $ or $ f(x, y) $")] == ["text", "math", "text", "math"]
+    for text in ("It costs $ 5 and $ 10.", "It costs $5 and the other $10.", "US$ 20 and $30", "between $5-$10", "`$x$` is code"):
+        assert "math" not in [p["type"] for p in js("parseInline", text)], text
+
+
+def test_lines_of_a_calculation_stay_lines():
+    """The model writes them below each other without LaTeX line breaks; LaTeX would put them in one line."""
+    got = js("parseReply", "$$\n6 - 2x = 2\nx = 2\n$$")[0]["tex"]
+    assert got == "\\begin{aligned}\n6 - 2x &= 2 \\\\[0.4em]\nx &= 2\n\\end{aligned}"  # in line at the "="
+    got = js("parseReply", "$$x = \\frac{7 + 5}{4}$$  \n$$x = 3$$\n\n$$\\sum_{i=1}^n i$$")
+    assert got == [{"type": "math", "tex": "\\begin{aligned}\nx &= \\frac{7 + 5}{4} \\\\[0.4em]\nx &= 3\n\\end{aligned}"},
+                   {"type": "math", "tex": "\\sum_{i=1}^n i"}]
+    assert js("parseReply", "$$\na &= b \\\\\n&= c\n$$")[0]["tex"] == "\\begin{aligned}\na &= b \\\\\n&= c\n\\end{aligned}"
+    assert js("parseReply", "$$\nx =\n\\frac{1}{2}\n$$")[0]["tex"] == "x =\n\\frac{1}{2}"  # one formula over two lines
+
+
+def test_steps_and_heading_levels():
+    got = js("parseReply", "## Step 1: Set it up\nWhy.\n\n**Step 2: Solve it**\n\nStep 3: Check it\nIt fits.\n\n### More\n\n**Only bold**")
+    assert got == [{"type": "h", "level": 2, "step": 1, "text": "Set it up"}, {"type": "p", "text": "Why."},
+                   {"type": "h", "level": 2, "step": 2, "text": "Solve it"}, {"type": "h", "level": 2, "step": 3, "text": "Check it"},
+                   {"type": "p", "text": "It fits."}, {"type": "h", "level": 3, "text": "More"},
+                   {"type": "h", "level": 3, "text": "Only bold"}]
+    assert js("parseReply", "**Example usage:**\n- a")[0] == {"type": "h", "level": 3, "text": "Example usage"}
+
+
+def test_lists_inside_lists_and_formulas_in_a_step():
+    text = ("1. **Start**: take it\n   $$\n   x = 1\n   $$\n\n2. Then:\n   - one\n   - two\n     more\n3. End\n\nText after.")
+    got = js("parseReply", text)
+    assert [b["type"] for b in got] == ["ol", "p"]
+    first, second, third = got[0]["items"]
+    assert first == {"text": "**Start**: take it", "blocks": [{"type": "math", "tex": "x = 1"}]}
+    assert second["blocks"][0]["items"][1]["text"] == "two\nmore" and third == {"text": "End", "blocks": []}
+
+
+def test_numbering_goes_on_after_a_formula():
+    got = js("parseReply", "1. First\n\n$$x = 1$$\n\n2. Second")
+    assert [(b["type"], b.get("start")) for b in got] == [("ol", 1), ("math", None), ("ol", 2)]
+
+
+def test_the_answer_stands_out():
+    got = js("parseReply", "So.\n\n**Answer:** $x = 3$ or $x = 0.5$")
+    assert got[1] == {"type": "answer", "label": "Answer", "text": "$x = 3$ or $x = 0.5$", "blocks": []}
+    got = js("parseReply", "**Final Answer:**\n$$x = 3$$\n\nBye.")
+    assert got[0] == {"type": "answer", "label": "Final answer", "text": "", "blocks": [{"type": "math", "tex": "x = 3"}]}
+    assert js("parseReply", "**Answer** the phone.")[0]["type"] == "p"
+
+
+def test_bold_italic_and_quotes():
+    assert js("parseInline", "a *b* and **c $x$** 5 * 3 * 2") == [
+        {"type": "text", "text": "a "}, {"type": "i", "text": "b"}, {"type": "text", "text": " and "}, {"type": "b", "text": "c $x$"},
+        {"type": "text", "text": " 5 * 3 * 2"}]
+    assert js("parseReply", "> said\n> twice")[0] == {"type": "quote", "blocks": [{"type": "p", "text": "said\ntwice"}]}
+
+
+def test_a_formula_that_was_cut_off_shows_as_text():
+    assert js("parseReply", "So:\n$$\nx = 1 +") == [{"type": "p", "text": "So:"}, {"type": "p", "text": "x = 1 +"}]
+
+
+def test_the_real_answer_of_the_model():
+    """Written by the laptop's model with the new prompt."""
+    text = ("## Step 1: Identify the quadratic equation  \nThe given equation is:  \n$$ 2x^2 - 7x + 3 = 0 $$  \nThis is in the form "
+            "$ ax^2 + bx + c = 0 $, where:  \n- $ a = 2 $  \n- $ b = -7 $  \n\n**Answer:** $ x = 3 $ or $ x = 0.5 $")
+    assert [b["type"] for b in js("parseReply", text)] == ["h", "p", "math", "p", "ul", "answer"]
+
+
+def test_plain_text_for_copying():
+    got = js("withoutMarks", "## Step 1: Do it\n**Bold** and `code` and *this*\n- item\n\n[1] stays, 5 * 3 * 2")
+    assert got == "Step 1: Do it\nBold and code and this\n- item\n\n[1] stays, 5 * 3 * 2"
+
+
+def test_numbered_headings_and_advice_below_a_letter():
+    assert js("parseReply", "### 1. **Speed**\nTCP is slower.")[0] == {"type": "h", "level": 3, "number": 1, "text": "Speed"}
+    got = js("parseReply", EMAIL + "\n\n*Note: Replace [Your Name] with yours.*")
+    assert got[0]["type"] == "letter" and "Note" not in got[0]["text"] and got[1]["type"] == "p"

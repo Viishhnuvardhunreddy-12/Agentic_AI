@@ -89,7 +89,7 @@ def test_speakable_drops_sources_links_and_markup():
     text = ("## Answer\n\nGemini 4 has **four** models [1][2]. See https://x.org now.\n\n"
             "Sources:\n[1] A - https://a.org\n[2] B - https://b.org")
     said = speakable(text)
-    assert said == "Answer Gemini 4 has four models . See now."
+    assert said == "Answer. Gemini 4 has four models . See now."
     long = "This is one sentence. " * 60
     cut = speakable(long, max_chars=100)
     assert cut.endswith("The rest is on the screen.") and len(cut) < 140

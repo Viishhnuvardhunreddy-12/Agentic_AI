@@ -915,7 +915,9 @@ reportlab); new Ubuntu packages `tesseract-ocr tesseract-ocr-hin tesseract-ocr-t
   can't be checked. A new note below an answer goes into `NOTE_STARTS` (and `PICTURE_NOTE` in format.js; a test checks it).
 - Web: `picture` in the message JSON is the file in base64 (no multipart package needed). CSP: `img-src 'self' blob:`
   only for the preview.
-- Laptop check: `python -m benchmarks.picture_check` (also with a file and a question of your own).
+- Laptop check: `python -m benchmarks.picture_check` (also with a file and a question of your own). Laptop, 30 Dec 2026:
+  4/4, first answer 17.6 s (the model loads), then 0.6-1.3 s, 96% on the graphics card. Tesseract left out "SAI" of
+  "SRI SAI STORES" there. Real camera photos: still to try.
 - Known: handwriting is not read; Gemma can misread what a number belongs to ("for 1 kg" when the bill says 2 packets);
   one picture per message; the voice chat can only use a picture named in Downloads or Documents.
 
@@ -979,7 +981,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Web page redesign: letters with blanks, documents view, steps, light and dark | built 29 Dec 2026 (811 tests); laptop 29 Dec: the page and the email letter work with the real model |
 | + | No made-up "Saved ..." lines, letters as files, loop guard | built 29 Dec 2026 (1018 tests), checked with the real model in the cloud; laptop check next |
 | + | Telugu by a second model (Gemma 4 E2B) | done: laptop 29 Dec 3/3, 40 tokens/s, 95% on the graphics card |
-| + | Questions about pictures (Tesseract + Gemma 4) | built 29 Dec 2026 (1193 tests), checked with the real models in the cloud; laptop: `benchmarks.picture_check` next |
+| + | Questions about pictures (Tesseract + Gemma 4) | built 29 Dec 2026 (1193 tests); laptop 30 Dec: picture_check 4/4, about 1 s per answer; real camera photos next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

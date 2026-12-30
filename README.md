@@ -39,7 +39,7 @@ says so in one sentence instead.
 | + | Memory: facts you ask it to remember, search in old chats, delete a chat | 🧪 built (29 Dec 2026); laptop check next |
 | + | Web page redesign: emails with fill-in blanks, a documents view, live steps, light and dark | 🧪 built (29 Dec 2026); laptop check next |
 | + | Telugu by a second local model (Gemma 4 E2B) | ✅ done: laptop 3/3, about 40 tokens/s, 95% on the graphics card |
-| + | Questions about pictures (Tesseract reads the text, Gemma 4 looks) | 🧪 built (29 Dec 2026); laptop check next |
+| + | Questions about pictures (Tesseract reads the text, Gemma 4 looks) | ✅ built (29 Dec 2026); laptop check 4/4, about 1 s per answer |
 | 10 | OpenShell / NemoClaw sandboxing | ⏳ |
 
 ## Documentation

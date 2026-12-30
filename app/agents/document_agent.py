@@ -58,6 +58,7 @@ from app.tools.document_tools import (
     first_table,
     human_size,
 )
+from app.tools.file_requests import only_a_title, requested_formats, saves_previous_answer
 from app.tools.letters import (is_letter_request, keep_lines, letter_part, looks_like_letter, tidy_letter,
                                without_file_words, without_notes)
 from app.tools.pictures import picture_asked_about, picture_of, text_of, with_picture_text
@@ -480,6 +481,7 @@ class DocumentAgent:
         self.tools = tools
         self._last_saved: Path | None = None
         self._path_note = ""  # "I took 'x' to mean 'y'." for this request
+        self._new_text = ""  # the text written for this request, for all its formats
         self.guard = tools.guard
         self.audit = tools.audit
         self.parse = parser
@@ -579,6 +581,12 @@ class DocumentAgent:
                 log.error("Document request parsing failed: %s", exc)
                 return self._reply("I couldn't reach the local model to understand that. Is Ollama running?")
         asked = str(recent[-1].content) if recent else ""
+        if parsed_here and previous_text is None and req.action != "update" and not req.path.strip() \
+                and asks_for_file(asked) and saves_previous_answer(asked) and any(last_turn(state["messages"][:-1])):
+            req.action, req.source = "write", "previous_reply"  # "put this in a pdf": the answer above, word for word
+        elif parsed_here and req.action == "read" and not req.path.strip() and requested_formats(asked) \
+                and any(last_turn(state["messages"][:-1])):
+            req.action, req.source = "write", "new"  # "translate this and save it as a pdf": no file to read
         if parsed_here and (req.action == "not_document" or (
                 req.action == "write" and req.source == "new" and not asks_for_file(asked))):
             # not a document task after all ("write an email" without asking for a file):
@@ -601,12 +609,18 @@ class DocumentAgent:
                 return self._reply(self._read(req, thread, asked))
             if req.action == "write":
                 self._last_saved = None
-                text = self._write(req, recent, state["messages"], thread, previous_text)
+                self._new_text = ""
+                formats = requested_formats(asked)
+                if req.format not in WRITABLE or len(formats) > 1:  # "a document and a pdf": both
+                    formats = formats or ["docx"]
+                else:
+                    formats = [req.format]
+                texts = [self._write(req.model_copy(update={"format": fmt}), recent, state["messages"], thread, previous_text)
+                         for fmt in formats]
                 if self._last_saved is not None:
-                    asked = str(recent[-1].content) if recent else ""
                     note = folder_note(asked, self.guard.display(self._last_saved.parent))
-                    text = f"{text}\n{note}" if note else text
-                return self._reply(text)
+                    texts[-1] += f"\n{note}" if note else ""
+                return {"messages": [AIMessage(text) for text in texts]}  # a reply, and a card on the page, for each file
             if req.action == "update":
                 return self._update(req, recent, state["messages"], thread, previous_text)
             return self._reply("I couldn't work out that document request.")  # handed over above
@@ -700,8 +714,10 @@ class DocumentAgent:
             return self._write_table_from_model(req, recent, **common)
         else:
             tell(self.progress, f"Writing the {fmt.upper()} document")
-            md = self._write_new_text(req, recent)
+            md = self._new_text = self._new_text or self._write_new_text(req, recent)  # once for all formats
             letter = is_letter_request(str(recent[-1].content) if recent else "")
+            if not letter and looks_like_letter(md):  # "translate this to English and save it": still a letter
+                letter, md = True, keep_lines(md)
             path = self.tools.write_markdown_doc(fmt, self.fill(md), **common, add_title=not letter)
             check = self.telugu.note() if self.telugu is not None else CHECK_TELUGU
             if check and mostly_telugu(md):
@@ -741,7 +757,7 @@ class DocumentAgent:
             md = _clean_markdown(self.write_text([system, *conversation, HumanMessage(request)]))
             md = without_notes(without_fake_lines(md))
             md = tidy_letter(md) if letter else md
-            if md.strip():
+            if md.strip() and not only_a_title(md, req.title):  # seen on the laptop: a PDF with nothing but its title
                 return WeekdayFixer(asked, laptop_now().date())(md)
             log.warning("The model wrote no document text")
         raise DocumentError("I couldn't write the text this time, so I didn't make a file. Please try again.")

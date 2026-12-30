@@ -174,9 +174,15 @@ _REFERS = re.compile(r"\b(?:it|its|this|that|these|those|they|them|there|here|he
                      r"(?<!\w)(?:यह|ये|इस|इसमें|इसका|इसकी|इसके|ఈ|ఇది|ఇవి|ఇందులో|దీని|దీనిలో|దీన్ని)(?![\w\u0900-\u0D7F])", re.I)
 _ELSEWHERE = re.compile(r"\b(?:weather|forecast|news|latest|search|google|online|internet|web)\b", re.I)
 _WORD = re.compile(r"[^\W\d_](?:[^\W\d_]|[\u0900-\u0D7F])+")
-_COMMON = frozenset("about again also answer been before better does each explain from give good have help just know like make many "
-                    "more most much need only other please question some tell than thank thanks then time very want well were what "
-                    "when where which will with work would write your".split())
+_COMMON = frozenset("about above add after again all also and another answer any are ask back because been before below best better both bring but "
+                    "can change chat check could create data did different does doing done each email end every example explain few file files find "
+                    "first follow for from full get give given goes good got had has have help here how into its just keep know last left let letter "
+                    "like line list long look made make many may mean means message more most much must name need new next not now number off once "
+                    "one only open other our out over own page part pdf place please point put question read right said same save say second see "
+                    "send set should show side simple some start step steps such sure take tell text than thank thanks that the them then there "
+                    "these they thing this those three through time too two under until use used using value values very want was way well were "
+                    "what when where which while who why will with without word work would write yes you your document documents following "
+                    "solve solution explains".split())
 
 
 def _words(text: str) -> set[str]:
@@ -204,9 +210,10 @@ def is_about_picture(question: str, seen: str, just_before: bool) -> bool:
         return True
     if just_before and (_REFERS.search(question) or _instruction_only(question)):
         return True
-    known = _words(seen) - {"the", "and", "for", "you", "are", "was", "has", "not", "can", "how", "who", "why"}
-    shared = sum(w in known or best_match(w, known) is not None for w in _words(question))
-    return shared >= (1 if just_before else 2)  # "what do the rice and the oil cost together?" also works later
+    known = _words(seen)
+    if not just_before:  # everyday words ("this", "put", "both") once brought an old picture back below a letter
+        return len(_words(question) & known) >= 2  # "what do the rice and the oil cost together?" still works later
+    return any(w in known or best_match(w, known) is not None for w in _words(question))
 
 
 def last_picture(messages: Sequence[AnyMessage]) -> int | None:

@@ -493,3 +493,28 @@ def test_maths_that_was_read_wrongly_before_is_read_again(kit):
     assert "2Ax" not in str(SEEN[-1]) and len(k.state["messages"]) == 4
     k.ask("explain it again")
     assert len(k.eyes.seen) == 1  # copied once
+
+
+# ---------------------------------------------------------------- an incomplete copy (30 Dec 2026)
+WORDS = "6x+2y =2Ax,\nHalve both equations and write them as one matrix equation\nThis is an eigenvalue problem. A solution other than zero\nneeds (3 - A)? - 1=0."
+WHOLE = ("$6x + 2y = 2\\lambda x$\nHalve both equations and write them as one matrix equation\nThis is an eigenvalue problem. A solution other than "
+         "zero needs $(3-\\lambda)^2 - 1 = 0$.")
+
+
+def test_a_copy_that_misses_most_of_the_page_is_made_again(kit):
+    """On the laptop a copy held two lines ("2Ax") of a page with ten."""
+    k = kit("$6x + 2y = 2A x$", WHOLE, reader=Reader(WORDS))
+    k.ask("explain this", picture=True)
+    assert text_of(k.state["messages"][-1]) == WHOLE and len(k.eyes.seen) == 2
+
+
+def test_when_the_second_copy_is_no_better_the_reply_says_so(kit):
+    k = kit("$6x + 2y = 2A x$", "$x = 1$", reader=Reader(WORDS))
+    assert "compare the formulas" in k.ask("explain this", picture=True) and len(k.eyes.seen) == 2
+    kept = text_of(k.state["messages"][-1])  # the formulas and the sentences: nothing of the page is lost
+    assert "$6x + 2y = 2A x$" in kept and "This is an eigenvalue problem." in kept
+
+
+def test_a_page_with_formulas_only_is_copied_once(kit):
+    k = kit(COPIED, reader=Reader("6x+2y=2Ax\n2x+6y=2Ay"))
+    assert "compare" not in k.ask("explain this", picture=True) and len(k.eyes.seen) == 1

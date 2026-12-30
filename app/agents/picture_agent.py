@@ -222,7 +222,12 @@ class PictureAgent:
         if not copied and looks_like_maths(text or "", question) and self.eyes.ready():
             # also for a chat from before 30 Dec 2026, which still holds "2Ax" for 2λx
             page = self._copy(path)
-            unsure = not page or not _long_numbers(page) <= _long_numbers(text)
+            if page and not _has_the_words(page, text):  # seen on the laptop: two lines of a page with ten
+                again = self._copy(path)
+                page = again if _has_the_words(again, text) or len(again) > len(page) else page
+            unsure = not page or not _has_the_words(page, text) or not _long_numbers(page) <= _long_numbers(text)
+            if page and not _has_the_words(page, text):
+                page = f"{page}\n\n{text}"[:MAX_TEXT]  # the formulas, and the sentences the text reader found
             if page:
                 cleaned = clean_untrusted(page)
                 text, copied, warned = cleaned.text, True, warned or cleaned.changed
@@ -377,6 +382,12 @@ def _said(context: Sequence[AnyMessage]) -> list[AnyMessage]:
 def _long_numbers(text: str | None) -> set[str]:
     """Numbers of two and more digits: the text reader gets these right also between formulas."""
     return set(re.findall(r"\d{2,}", re.sub(r"[{}^_\\ ]", " ", text or "")))
+
+
+def _has_the_words(copy: str, read: str | None) -> bool:
+    """Does a copied page have most of the ordinary words the text reader found? It reads those well."""
+    words = set(re.findall(r"[a-z]{4,}", (read or "").lower()))
+    return len(words) < 8 or len(words & set(re.findall(r"[a-z]{4,}", copy.lower()))) >= 0.6 * len(words)
 
 
 def _last_question(state: dict) -> HumanMessage | None:

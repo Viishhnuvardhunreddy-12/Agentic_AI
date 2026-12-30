@@ -656,6 +656,7 @@ Agentic_AI/
 │   │   ├── document_tools.py  DocumentTools: capped readers, Markdown parser, PDF/DOCX/MD/TXT/XLSX
 │   │   │                      writers, type folders, find_document()
 │   │   ├── pdf_fonts.py       fonts per script (DejaVu, Noto Devanagari/Telugu), HarfBuzz shaping
+│   │   ├── file_requests.py   which formats a message asks for; whether it only wants the answer above saved
 │   │   ├── pictures.py        PictureStore: checks and keeps pictures; finds one by name
 │   │   ├── ocr.py             TextReader: the text in a picture (Tesseract)
 │   │   ├── text_table.py      the table in that text, for Excel, Word and PDF
@@ -695,7 +696,7 @@ Agentic_AI/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         real router on 31 prompts + 22 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     1311 unit tests, fake models, no Ollama needed
+├── tests/                     1351 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -753,6 +754,7 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_app_lines.py`, `test_letters.py`, `test_loops.py` | The app's "Saved ..." lines never reach a writing model and never come from one; letters saved as files look like letters and keep their lines; a text that repeats itself is stopped and not saved |
 | `test_weekdays.py` | "Friday, 30 December 2026" becomes the coming Friday when you said Friday; a right date is never changed |
 | `test_ocr.py`, `test_pictures.py`, `test_text_table.py` | The text of a picture row by row (tilted and dark ones too, with the real Tesseract when installed); only pixels are kept; other files refused; found by name only in the allowed folders |
+| `test_save_as_files.py` | "Put this in a document and a pdf": the answer above word for word, a file for each format; no document with only a title; an old picture stays out of it |
 | `test_structured.py` | A formula over several lines arrives whole; code and tables keep their lines; what the terminal, the voice and documents make of it; the conversation is cut to what fits |
 | `test_plain_math.py` | Formulas become readable, money and code stay; a page of maths is recognised, a bill or a program isn't; wrong signs |
 | `test_picture_agent.py`, `test_web_pictures.py` | Numbers that aren't in the text are left out; follow-up questions; files and letters from a picture; what happens without Gemma or Tesseract; sending, showing and deleting pictures on the web page |

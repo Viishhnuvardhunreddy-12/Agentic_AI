@@ -953,6 +953,22 @@ give the users to structured output. with good formatting." Design: `docs/superp
 - Caps: chat 1200, written texts and maths 1600 tokens. Therefore `fit_history` (`app/graph/history.py`) cuts the conversation to
   what fits into the context; without it Ollama would cut the prompt itself.
 
+## Saving an answer as files (30 Dec 2026, 1351 tests)
+
+Laptop: after a Telugu letter, "put this document and pdf and give me both the files" made one PDF with nothing but its title,
+and the page showed the text of an old maths picture below it. Reproduced with the real model: it parsed `source: new`, one format.
+
+- `app/tools/file_requests.py` decides from the words: `saves_previous_answer` (every word is about saving, or "save/put/give me
+  this") -> `previous_reply`, word for word, whatever the model parsed; `requested_formats` -> all formats that stand together
+  ("a document and a pdf"), a reply (and a card) for each. A new text for two formats is written once.
+- `only_a_title`: a text that only repeats its title is asked for again, else no file is made.
+- "translate this and save it as a pdf" was parsed as `read` without a file: now a new text (the model sees the answer above).
+- An old picture came back because of "this", "put", "both": later than right after an answer about it, two shared words must
+  be real ones (`_COMMON` holds the everyday words) and match exactly.
+- `_has_the_words`: a copied maths page that lacks most of the ordinary words Tesseract read is copied again; if that doesn't
+  help, both texts are kept and the reply asks to compare. The laptop showed "2A" for 2λ in such a two-line copy; in the cloud
+  Gemma copied λ right 10/10 at every size, so the cause of the "A" is still open: the user's original picture is needed.
+
 ## Testing with the real model in a cloud session
 
 Fake models missed all of the above. The laptop's exact model is on Docker Hub (allowed there):
@@ -972,8 +988,8 @@ app/
                        layout.py, history.py, workflow.py
   terminal_text.py     a reply in the terminal
   agents/              supervisor and specialist subgraphs
-  tools/               document, letters, pdf_fonts, sheet_edits, web, clock, fuzzy, pictures, ocr, text_table,
-                       plain_math
+  tools/               document, file_requests, letters, pdf_fonts, sheet_edits, web, clock, fuzzy, pictures, ocr,
+                       text_table, plain_math
                        (pure Python, validated; ocr calls the program tesseract with fixed arguments)
   security/            permissions.py, approvals.py, audit.py
   memory/              checkpointer.py, memory_requests.py, memory_store.py, promises.py,
@@ -1017,6 +1033,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Telugu by a second model (Gemma 4 E2B) | done: laptop 29 Dec 3/3, 40 tokens/s, 95% on the graphics card |
 | + | Questions about pictures (Tesseract + Gemma 4) | built 29 Dec 2026; laptop 30 Dec: picture_check 4/4, about 1 s per answer; a maths page was explained wrongly, fixed the same day (1251 tests, right with the real models in the cloud); next: that page again, real camera photos |
 | + | Structured answers: layout rules, KaTeX, whole formulas, longer answers | built 30 Dec 2026 (1311 tests), checked with the real models in the cloud; laptop check next |
+| + | Saving an answer: word for word, in several formats at once | built 30 Dec 2026 (1351 tests), checked with the real models in the cloud; laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

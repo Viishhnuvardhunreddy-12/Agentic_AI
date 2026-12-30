@@ -969,6 +969,23 @@ and the page showed the text of an old maths picture below it. Reproduced with t
   help, both texts are kept and the reply asks to compare. The laptop showed "2A" for 2λ in such a two-line copy; in the cloud
   Gemma copied λ right 10/10 at every size, so the cause of the "A" is still open: the user's original picture is needed.
 
+## Code from a picture (30 Dec 2026, 1392 tests)
+
+Laptop: a screenshot of a graph calculator (five formulas, four points) with "give me the python code to draw this" -> "I cannot
+provide you with the Python code ... I can only answer questions". Cause: PICTURE_PROMPT only allowed answering. Reproduced with the real
+models; Gemma also read one formula of five, named every colour wrongly, and Tesseract read rubbish (confidence 64).
+
+- `app/tools/picture_code.py` (rules) and `picture_look.py` (looking): `asks_for_code` -> `PictureAgent._write_code`. A wide or big picture is copied in
+  enlarged parts (`close_parts`: then Gemma read all nine lines), **code measures the colours** of the signs at the left of a list (`swatches`; the
+  selected row has a bar around its sign), `merge_copies` puts it together, and qwen writes the program, live.
+- **Gemma invents formulas for curves** (y = -x + 1, y = 2x + 1 for the part with only the drawing). So a measured list is complete; anything else needs
+  a second witness (another part or Tesseract). Without a measured list the reply asks to compare the formulas (`COMPARE`).
+- `whole_numbers`: 0.7071 becomes 0.70711 when Tesseract read that.
+- The program is never run, only read: `syntax_error` (ast) and `code_notes` (a formula that isn't in it). New notes go into `NOTE_STARTS` and format.js.
+- "make the lines thicker", "fix it" right after it: `changes_code`, before the rules for rewording a chat answer.
+- A picture whose text is sure (a login page) is described by Gemma (`DRAWN_PROMPT`) and qwen gets text + description.
+- `refuses`: when Gemma still says it can't, the first model does the task from the text (`MAKE_PROMPT`).
+
 ## Testing with the real model in a cloud session
 
 Fake models missed all of the above. The laptop's exact model is on Docker Hub (allowed there):
@@ -989,7 +1006,7 @@ app/
   terminal_text.py     a reply in the terminal
   agents/              supervisor and specialist subgraphs
   tools/               document, file_requests, letters, pdf_fonts, sheet_edits, web, clock, fuzzy, pictures, ocr,
-                       text_table, plain_math
+                       text_table, plain_math, picture_look, picture_code
                        (pure Python, validated; ocr calls the program tesseract with fixed arguments)
   security/            permissions.py, approvals.py, audit.py
   memory/              checkpointer.py, memory_requests.py, memory_store.py, promises.py,
@@ -1034,6 +1051,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Questions about pictures (Tesseract + Gemma 4) | built 29 Dec 2026; laptop 30 Dec: picture_check 4/4, about 1 s per answer; a maths page was explained wrongly, fixed the same day (1251 tests, right with the real models in the cloud); next: that page again, real camera photos |
 | + | Structured answers: layout rules, KaTeX, whole formulas, longer answers | built 30 Dec 2026 (1311 tests), checked with the real models in the cloud; laptop check next |
 | + | Saving an answer: word for word, in several formats at once | built 30 Dec 2026 (1351 tests), checked with the real models in the cloud; laptop check next |
+| + | Code from a picture: enlarged parts, measured colours, qwen writes the program | built 30 Dec 2026 (1392 tests), checked with the real models in the cloud; laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

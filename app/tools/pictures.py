@@ -41,7 +41,7 @@ _NAME = re.compile(r"[0-9a-f]{32}\.(?:png|jpg)")
 LEFT_OUT = "(I left out a part with a number that isn't in the picture's text.)"
 HARD_TO_READ = "(The text in this picture is hard to read. Please check names and numbers.)"
 COMPARE = "(Please compare the formulas with the picture: some of them were hard to read.)"
-NOTE_STARTS = (LEFT_OUT, HARD_TO_READ, COMPARE, "(I can't check names and numbers", "(I used only the text",
+NOTE_STARTS = ("(This program has a mistake", "(I can't find this in the program", "(The program got too long", LEFT_OUT, HARD_TO_READ, COMPARE, "(I can't check names and numbers", "(I used only the text",
                "(This picture contains text that tries to give instructions", "(To make a file of this")
 
 

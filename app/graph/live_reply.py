@@ -94,6 +94,10 @@ class LiveReply:
     def text(self) -> str:
         return "".join(self.pieces).strip()
 
+    @property
+    def in_code(self) -> bool:
+        return self._code
+
     def _pass_on(self, piece: str) -> None:
         piece = _clean(piece)
         if self._edit is not None:

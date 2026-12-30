@@ -49,10 +49,10 @@ HOW_TO_DELETE = ("To delete a conversation, point at it in the list on the web p
 
 # "what is my manager's name", "who is my manager", "mera naam kya hai"
 _WHO_AM_I = re.compile(r"^\s*(?:do\s+you\s+know\s+)?who\s+(?:am\s+i|i\s+am)\s*[?.!]*\s*$", re.I)
-_ASKS_FACT = re.compile(r"^\s*(?:(?:do\s+you\s+(?:know|remember)|tell\s+me)\s+)?(?:(?:what(?:['’]s|\s+is|\s+are)|"
-                        r"who(?:['’]s|\s+is|\s+are))\s+)?(?:my|mera|meri)\s+(?P<label>[\w'’ -]{1,50}?)"
-                        r"(?:\s+is|\s+(?:kya|kaun)\s+hai)?\s*[?.!]*\s*$", re.I)
-_A_QUESTION = re.compile(r"\?|\b(?:what|who|know|remember|tell|kya|kaun)\b", re.I)  # "my name" alone isn't one
+_ASKS_FACT = re.compile(r"^\s*(?:(?:(?:(?:do|can|could)\s+)?(?:yo)?u\s+(?:still\s+)?(?:know|remember|tell\s+me)|tell\s+me|pls\s+tell\s+me)\s+)?"
+                        r"(?:(?:wh?at(?:['’]?s|\s+is|\s+are|\s+r)?|who(?:['’]?s|\s+is|\s+are)?)\s+)?(?:my|mera|meri)\s+(?P<label>[\w'’ -]{1,50}?)"
+                        r"(?:\s+is|\s+(?:kya|kaun)\s+(?:hai|h))?(?:\s+again)?\s*[?.!]*\s*$", re.I)
+_A_QUESTION = re.compile(r"\?|\b(?:wh?ats?|whos?|know|remember|tell|kya|kaun)\b", re.I)  # "my name" alone isn't one
 _ASKED = re.compile(r"^I don't have your (?P<label>.+) saved\.")
 # a one-word answer to "who is my manager?" is a name, unless it is one of these
 _NOT_AN_ANSWER = frozenset("yes no nah nope ok okay nothing none cancel stop skip later why what how who when where "

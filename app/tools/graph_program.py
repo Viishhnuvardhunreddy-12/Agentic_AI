@@ -330,7 +330,8 @@ def _python(node: Node, names: dict[str, str]) -> tuple[str, int]:
     return _binary(kind, a, b)
 
 
-def _c(node: Node, names: dict[str, str]) -> tuple[str, int]:
+def _c(node: Node, names: dict[str, str], maths: str = "") -> tuple[str, int]:
+    """C; with `maths` = "Math." also Java and JavaScript."""
     kind = node[0]
     if kind == "num":
         return node[1] if "." in node[1] else f"{node[1]}.0", 5  # 1/2 would be 0 in C
@@ -339,15 +340,15 @@ def _c(node: Node, names: dict[str, str]) -> tuple[str, int]:
     if kind == "const":
         return ("3.14159265358979" if node[1] == "pi" else "2.71828182845905"), 5
     if kind == "neg":
-        return "-" + _in(_c(node[1], names), 2), 1
+        return "-" + _in(_c(node[1], names, maths), 2), 1
     if kind == "fn":
-        name = {"ln": "log", "log": "log10", "abs": "fabs", "arcsin": "asin", "arccos": "acos", "arctan": "atan"}.get(node[1], node[1])
-        return f"{name}({_c(node[2], names)[0]})", 5
-    a, b = _c(node[1], names), _c(node[2], names)
+        name = maths + {"ln": "log", "log": "log10", "abs": "abs" if maths else "fabs", "arcsin": "asin", "arccos": "acos", "arctan": "atan"}.get(node[1], node[1])
+        return f"{name}({_c(node[2], names, maths)[0]})", 5
+    a, b = _c(node[1], names, maths), _c(node[2], names, maths)
     if kind == "^":
         if node[1][0] == "var" and node[2] in (("num", "2"), ("num", "3")):
             return "*".join([a[0]] * int(node[2][1])), 2
-        return f"pow({a[0]}, {b[0]})", 5
+        return f"{maths}pow({a[0]}, {b[0]})", 5
     return _binary(kind, a, b)
 
 
@@ -365,7 +366,7 @@ def _binary(sign: str, a: tuple[str, int], b: tuple[str, int]) -> tuple[str, int
 _SPARE = ("blue", "red", "green", "purple", "orange", "black")
 
 
-LANGUAGES = ("Python", "C", "C++")
+LANGUAGES = ("Python", "C", "C++", "Java", "JavaScript", "HTML")
 
 
 @dataclass(frozen=True)
@@ -376,18 +377,18 @@ class Look:
 
 def look_of(program: str) -> Look | None:
     """The look of a program from here, None for another program."""
-    limit = re.search(r"^(?:#define )?LIMIT(?: =)? ([\d.]+)", program, re.M)
-    width = re.search(r"^(?:#define )?WIDTH(?: =)? ([\d.]+)", program, re.M)
+    limit, width = (re.search(rf"^(?:#define |\s*(?:static final double|const) )?{name}(?: =)? ([\d.]+)", program, re.M) for name in ("LIMIT", "WIDTH"))
     return Look(float(limit[1]), float(width[1])) if limit and width else None
 
 
 def graph_program(items: Sequence[Item], language: str, look: Look = Look()) -> str:
-    """A complete program in Python, C or C++ that draws the items; "" for another language."""
+    """A complete program that draws the items in one of LANGUAGES; "" for another language."""
     if not items or language not in LANGUAGES:
         return ""
     coloured = [(item, item.colour or _SPARE[i % len(_SPARE)]) for i, item in enumerate(items)]
-    limit = f"{look.limit or view(items):g}"
-    return _python_program(coloured, limit, f"{look.width:g}") if language == "Python" else _c_program(coloured, limit, f"{look.width:g}")
+    limit, width = f"{look.limit or view(items):g}", f"{look.width:g}"
+    build = {"Python": _python_program, "Java": _java_program, "JavaScript": _html_program, "HTML": _html_program}.get(language, _c_program)
+    return build(coloured, limit, width)
 
 
 def _python_program(items: Sequence[tuple[Item, str]], limit: str, width: str) -> str:
@@ -541,3 +542,150 @@ def _c_program(items: Sequence[tuple[Item, str]], limit: str, width: str) -> str
     return (_C_START % (_c_number(limit), limit, limit, f"{_grid_step(float(limit)):.2f}", _c_number(width)) + "\n".join(formulas) + ("\n" if formulas else "") + _C_PLACE
             + (_C_CURVE if "curve" in kinds else "") + (_C_FUNCTION if "function" in kinds else "") + (_C_POINT if "point" in kinds else "")
             + _C_MAIN + "\n".join([*draw, *(["", "    /* the formulas */", *legend] if legend else [])]) + "\n" + _C_END)
+
+
+# ---------------------------------------------------------------- short programs: a pixel is coloured where a formula changes its sign
+_JAVA = """import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.util.function.DoubleBinaryOperator;
+import javax.imageio.ImageIO;
+
+public class Graph {
+    static final int SIZE = 800;         // width and height of the picture
+    static final double LIMIT = @LIMIT@;  // the axes go from -@LIMIT@ to @LIMIT@
+    static final double WIDTH = @WIDTH@;  // thickness of the curves
+    static final double GRID = @GRID@;    // distance of the grid lines
+
+    static int px(double x) { return (int) Math.round((x + LIMIT) / (2 * LIMIT) * SIZE); }
+    static int py(double y) { return (int) Math.round((LIMIT - y) / (2 * LIMIT) * SIZE); }
+
+    /** Draws the curve where f(x, y) is 0: f has another sign on each side of it. */
+    static void draw(Graphics2D g, DoubleBinaryOperator f, Color colour) {
+        g.setColor(colour);
+        double step = 2 * LIMIT / SIZE;
+        int size = Math.max(1, (int) Math.round(WIDTH));
+        for (int i = 0; i < SIZE; i++) {
+            for (int j = 0; j < SIZE; j++) {
+                double x = -LIMIT + i * step, y = LIMIT - j * step;
+                double here = f.applyAsDouble(x, y), right = f.applyAsDouble(x + step, y), below = f.applyAsDouble(x, y - step);
+                if (changes(here, right) || changes(here, below)) {
+                    g.fillOval(i - size / 2, j - size / 2, size, size);
+                }
+            }
+        }
+    }
+
+    static boolean changes(double a, double b) {
+        return (a < 0) != (b < 0) && Math.abs(a - b) < 20 * LIMIT * LIMIT;  // a big jump is a gap in the curve
+    }
+
+    public static void main(String[] args) throws Exception {
+        BufferedImage image = new BufferedImage(SIZE, SIZE, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, SIZE, SIZE);
+        for (int i = (int) (-LIMIT / GRID); i <= LIMIT / GRID; i++) {
+            g.setColor(i == 0 ? Color.BLACK : Color.LIGHT_GRAY);
+            g.drawLine(px(i * GRID), 0, px(i * GRID), SIZE);
+            g.drawLine(0, py(i * GRID), SIZE, py(i * GRID));
+            g.drawString(String.valueOf(i * GRID), px(i * GRID) + 4, py(0) + 15);
+            g.drawString(String.valueOf(i * GRID), px(0) + 4, py(i * GRID) - 4);
+        }
+
+@DRAW@
+        ImageIO.write(image, "png", new File("graph.png"));
+        System.out.println("The drawing is in graph.png");
+    }
+}
+"""
+_HTML = """<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Graph</title>
+<canvas id="graph" width="800" height="800"></canvas>
+<script>
+const LIMIT = @LIMIT@;  // the axes go from -@LIMIT@ to @LIMIT@
+const WIDTH = @WIDTH@;  // thickness of the curves
+const GRID = @GRID@;    // distance of the grid lines
+const canvas = document.getElementById("graph");
+const SIZE = canvas.width;
+const g = canvas.getContext("2d");
+const px = x => (x + LIMIT) / (2 * LIMIT) * SIZE;
+const py = y => (LIMIT - y) / (2 * LIMIT) * SIZE;
+
+// draws the curve where f(x, y) is 0: f has another sign on each side of it
+function draw(f, colour) {
+  const step = 2 * LIMIT / SIZE;
+  const changes = (a, b) => (a < 0) !== (b < 0) && Math.abs(a - b) < 20 * LIMIT * LIMIT;  // a big jump is a gap in the curve
+  g.fillStyle = colour;
+  for (let i = 0; i < SIZE; i++) {
+    for (let j = 0; j < SIZE; j++) {
+      const x = -LIMIT + i * step, y = LIMIT - j * step, here = f(x, y);
+      if (changes(here, f(x + step, y)) || changes(here, f(x, y - step))) {
+        g.fillRect(i - WIDTH / 2, j - WIDTH / 2, WIDTH, WIDTH);
+      }
+    }
+  }
+}
+
+g.font = "14px sans-serif";
+for (let i = Math.ceil(-LIMIT / GRID); i <= LIMIT / GRID; i++) {
+  g.fillStyle = g.strokeStyle = i === 0 ? "black" : "lightgray";
+  g.beginPath();
+  g.moveTo(px(i * GRID), 0);
+  g.lineTo(px(i * GRID), SIZE);
+  g.moveTo(0, py(i * GRID));
+  g.lineTo(SIZE, py(i * GRID));
+  g.stroke();
+  g.fillStyle = "gray";
+  g.fillText(i * GRID, px(i * GRID) + 4, py(0) + 16);
+  g.fillText(i * GRID, px(0) + 4, py(i * GRID) - 4);
+}
+
+@DRAW@
+</script>
+</html>
+"""
+
+
+def _filled(template: str, limit: str, width: str, draw: Sequence[str]) -> str:
+    grid = f"{_grid_step(float(limit)):g}"
+    return template.replace("@LIMIT@", limit).replace("@WIDTH@", width).replace("@GRID@", grid).replace("@DRAW@", "\n".join(draw))
+
+
+def _zero(item: Item) -> str:
+    """The formula as something that is 0 on the curve."""
+    tree = item.tree if item.kind == "curve" else ("-", ("var", "y"), item.tree)
+    return _c(tree, {"x": "x", "y": "y"}, "Math.")[0]
+
+
+def _java_program(items: Sequence[tuple[Item, str]], limit: str, width: str) -> str:
+    known = {"red", "blue", "green", "orange", "pink", "yellow", "cyan", "black"}
+    draw, row = [], 0
+    for item, colour in items:
+        name = json.dumps(item.shown, ensure_ascii=False)
+        paint = f"Color.{colour.upper()}" if colour in known else "new Color(128, 0, 128)"
+        if colour == "green":
+            paint = "new Color(0, 128, 0)"
+        if item.kind == "point":
+            x, y = item.point
+            draw += [f"        g.setColor({paint});", f"        g.fillOval(px({x}) - 5, py({y}) - 5, 10, 10);", f"        g.drawString({name}, px({x}) + 9, py({y}) - 9);"]
+        else:
+            row += 1
+            draw += [f"        draw(g, (x, y) -> {_zero(item)}, {paint});  // {item.shown}", f"        g.drawString({name}, 14, {8 + 20 * row});"]
+    return _filled(_JAVA, limit, width, [*draw, ""])
+
+
+def _html_program(items: Sequence[tuple[Item, str]], limit: str, width: str) -> str:
+    draw, row = [], 0
+    for item, colour in items:
+        name = json.dumps(item.shown, ensure_ascii=False)
+        if item.kind == "point":
+            x, y = item.point
+            draw += [f'g.fillStyle = "{colour}";', f"g.fillRect(px({x}) - 5, py({y}) - 5, 10, 10);", f"g.fillText({name}, px({x}) + 9, py({y}) - 9);"]
+        else:
+            row += 1
+            draw += [f'draw((x, y) => {_zero(item)}, "{colour}");  // {item.shown}', f"g.fillText({name}, 14, {8 + 20 * row});"]
+    return _filled(_HTML, limit, width, draw)

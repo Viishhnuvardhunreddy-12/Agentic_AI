@@ -21,14 +21,17 @@ documents. Pick exactly one intent:
   unit conversions (temperature, distance, weight, time), definitions and explanations of things
   that don't change, follow-ups about an earlier answer ("convert that to Celsius", "explain it
   simply", "translate it to Hindi"), and writing an email, letter, leave application, message or
-  reply for the user (it is shown in the chat). Anything the other intents don't cover. No tools.
+  reply for the user (it is shown in the chat). Everything about programming: writing, fixing,
+  explaining or converting code, queries, commands and error messages in any language. Plans, lists,
+  ideas, tips, recipes, health, study and career advice. Anything the other intents don't cover. No tools.
 - research: ONLY when the answer depends on facts that change or that general knowledge can't
-  give (current weather, news, prices, exchange rates, scores, latest versions or releases), or
+  give (current weather, news, prices, exchange rates, scores, latest versions or releases, who
+  holds an office now), or
   when the user asks to search, look up or research something.
 - document: create, read, summarize or change a document FILE (PDF, Word/DOCX, Markdown/MD, TXT,
   Excel/XLSX spreadsheet) from content the user gave or that is already in the conversation.
   Only when the user asks for a file or a format ("as a PDF", "in Word", "save it", a report, a
-  spreadsheet) or names an existing document.
+  spreadsheet) or names an existing document. Code, a plan, a list or a text without such a word is chat.
 - multi_step: needs the web AND a document, e.g. research then write a report, or search the web
   then save a summary file.
 Rules:
@@ -241,11 +244,19 @@ def code_route(text: str, has_earlier_answer: bool = False, after_document: bool
     return None
 
 
-def upgrade_route(decision: dict, state: AssistantState) -> dict:
-    """Code correction of the router model's choice for the last user message:
-    research + a document format -> multi_step."""
+# something new is to be written; "read ..." and "summarise my resume" stay with the document agent, which looks for the file
+_NEW_TEXT = re.compile(r"\b(?:write|make|create|generate|prepare|give|build|design|plan|draft|develop|need|want)\b", re.I)
+
+
+def upgrade_route(decision: dict, state: AssistantState, after_document: bool = False) -> dict:
+    """Code correction of the router model's choice for the last user message: research + a document format -> multi_step; a
+    document although no file is asked for ("make a html page", "write unit tests") -> chat. The document agent would hand
+    that over anyway, but only after a slow step."""
     last = next((m for m in reversed(state.get("messages", [])) if isinstance(m, HumanMessage)), None)
     text = str(last.content) if last is not None else ""
+    if (decision.get("intent") == "document" and not after_document and _NEW_TEXT.search(text) and not asks_for_file(text)
+            and not wants_a_file(text)):
+        return {**decision, "intent": "chat", "route_reason": f"{decision.get('route_reason', '')} (code: no file is asked for)".strip()}
     if decision.get("intent") == "research" and _DOCUMENT_WORDS.search(text):
         reason = f"{decision.get('route_reason', '')} (code: it also asks for a document, so multi_step)"
         return {**decision, "intent": "multi_step", "route_reason": reason.strip()}

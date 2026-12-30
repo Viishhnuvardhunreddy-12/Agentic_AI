@@ -224,6 +224,24 @@ def _place_in_words(text: str, marker: str) -> str:
     return ""
 
 
+# "aaj date kya hai", "abhi kitne baje hai", "time entha ayindi": Hindi and Telugu typed in English letters
+_ROMAN_TIME = frozenset("time samay samayam baje baja baj waqt wakt gantalu gantala".split())
+_ROMAN_DATE = frozenset("date tarikh tareekh taarikh taareekh din vaar thedi tedi roju".split())
+_ROMAN_ASK = frozenset("kya kitne kitna kitni kaunsa kaunsi konsa konsi kaun kon batao btao bata btado bolo boliye entha enta enti emiti em cheppu cheppandi".split())
+_ROMAN_FILL = frozenset("abhi aaj ab hai h he hain hua huwa hui ho raha rha rahi gaya gya gaye gye ki ka ke ko mein me in the now right please pls bhai yaar bro de do dena mujhe "
+                        "zara jara sa si is ippudu eppudu eroju ee ivala ayindi ayyindi avutondi current sahi exact what ist".split())
+
+
+def _roman_question(text: str) -> ClockQuestion | None:
+    words = re.findall(r"[a-z]+", text.lower())
+    if len(words) > 10 or not _ROMAN_ASK & set(words) or not (_ROMAN_TIME | _ROMAN_DATE) & set(words):
+        return None
+    place = " ".join(w for w in words if w not in _ROMAN_TIME | _ROMAN_DATE | _ROMAN_ASK | _ROMAN_FILL)
+    if place and match_place(place) is None:
+        return None  # "exam ki date kya hai" is about something else
+    return ClockQuestion("en", "time" if _ROMAN_TIME & set(words) else "date", place)
+
+
 def parse_clock_question(text: str) -> ClockQuestion | None:
     """A ClockQuestion if the message asks for the time or date, else None."""
     t = re.sub(r"\s+", " ", text).strip()
@@ -242,7 +260,10 @@ def parse_clock_question(text: str) -> ClockQuestion | None:
         else:
             m = _EN_ASK.search(t)
             if not m:
-                return None
+                q = _roman_question(t)
+                if q is not None and q.place and (found := match_place(q.place)):
+                    q.place, q.zones = found
+                return q
             wants = next(g for g in (m.group("w1"), m.group("w2"), m.group("w3"), m.group("w4"),
                                      m.group("w5"), "time") if g)
             wants = "date" if re.search(r"\b(?:day|date)\b", m.group(0), re.I) else wants.lower()

@@ -33,9 +33,10 @@ from langgraph.graph.state import CompiledStateGraph
 
 from langchain_core.messages import AIMessage, HumanMessage
 
+from app.graph.focus import CURRENT, GENERAL, Judge
 from app.graph.nodes import Router, build_nodes
 from app.graph.routing import code_route, file_management_reply, route_after_supervisor, upgrade_route
-from app.graph.search_need import previous_turn_saved_a_document, skip_needless_research
+from app.graph.search_need import may_change, previous_turn_saved_a_document, rewrites, skip_needless_research, stands_alone
 from app.graph.state import INTENTS, AssistantState
 from app.timing import timed
 
@@ -67,6 +68,7 @@ def build_graph(
     chat_writing_max_tokens: int | None = None,
     history_tokens: int = 4500,
     telugu: "SecondModel | None" = None,
+    need_judge: Judge | None = None,
 ) -> CompiledStateGraph:
     nodes = build_nodes(
         chat_model,
@@ -95,18 +97,22 @@ def build_graph(
             decided = memory_agent.route(state)
         if decided is None and clock_agent is not None:
             decided = clock_agent.route(state)
-        if decided is None and picture_agent is not None:
-            decided = picture_agent.maths_follow_up(state)
+        if decided is None and picture_agent is not None:  # "and how much was the milk?"; a new subject goes on below
+            decided = picture_agent.follow_up(state)
         if decided is None:  # file management, "search ...", conversions and sums
             decided = code_route(text, earlier, after_doc)
-        if decided is None and picture_agent is not None:  # "and how much was the milk?"
-            decided = picture_agent.follow_up(state)
         if decided is None:
             decided = model_router(state)
-            if multi_step_agent is not None:
-                decided = upgrade_route(decided, state)
+            if multi_step_agent is not None or decided["intent"] == "document":
+                decided = upgrade_route(decided, state, after_doc)
             # the model said research for a sum, a conversion or a follow-up on an earlier answer
             decided = skip_needless_research(decided, text, earlier, after_doc)
+            if decided["intent"] == "research" and need_judge is not None and (not earlier or stands_alone(text)) and need_judge(text) == GENERAL:
+                decided = {"intent": "chat", "route_reason": f"{decided.get('route_reason', '')} (asked again: general knowledge)"}
+            elif decided["intent"] == "chat" and need_judge is not None and may_change(text) and stands_alone(text) and need_judge(text) == CURRENT:
+                decided = {"intent": "research", "route_reason": f"{decided.get('route_reason', '')} (asked again: it changes with time)"}
+            if decided["intent"] == "chat" and after_doc and rewrites(text):
+                decided = {"intent": "document", "route_reason": "the document that was just made, in other words"}
         # never left over from a past turn
         return {**decided, "followup": decided.get("followup"), "handoff": None}
 

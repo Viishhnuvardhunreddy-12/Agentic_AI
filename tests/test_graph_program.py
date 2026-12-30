@@ -99,6 +99,55 @@ def test_a_gap_is_not_bridged(tmp_path):
     assert all(abs(x * y - 1) < 0.1 for x, y in paths["red"] if abs(y) < limit)
 
 
+# ---------------------------------------------------------------- Java and the browser
+CURVES = {"red": lambda x, y: x * x + 2 * y * y - 10, "green": lambda x, y: x * x + y * y - 9, "blue": lambda x, y: y - (11 * x**3 - 2 * x + 1.9)}
+
+
+def on_the_curves(pixels, limit=4, size=800):
+    """Each coloured pixel is next to a place where its formula is 0."""
+    near = 3 * 2 * limit / size
+    for colour, places in pixels.items():
+        f = CURVES[colour]
+        assert len(places) > 300, colour
+        for i, j in places[::7]:
+            x, y = -limit + i * 2 * limit / size, limit - j * 2 * limit / size
+            around = [f(x + a * near, y + b * near) for a in (-1, 0, 1) for b in (-1, 0, 1)]
+            assert min(around) <= 0 <= max(around), (colour, x, y)
+    for colour in ("red", "green"):  # all the way round
+        assert {(i > size / 2, j > size / 2) for i, j in pixels[colour]} == {(a, b) for a in (True, False) for b in (True, False)}
+
+
+def test_the_java_program_draws_the_laptop_graph(tmp_path):
+    if not shutil.which("javac"):
+        pytest.skip("no java")
+    (tmp_path / "Graph.java").write_text(graph_program(read_graph(LAPTOP + "\n(1, 1) (purple)\n$y = \\sin(x)$"), "Java"), encoding="utf-8")
+    subprocess.run(["javac", "-encoding", "utf-8", "Graph.java"], check=True, cwd=tmp_path, capture_output=True)
+    subprocess.run(["java", "-Djava.awt.headless=true", "Graph"], check=True, cwd=tmp_path, capture_output=True, timeout=60)
+    from PIL import Image
+    im = Image.open(tmp_path / "graph.png").convert("RGB")
+    want = {(255, 0, 0): "red", (0, 128, 0): "green"}
+    pixels = {"red": [], "green": []}
+    for j in range(100, 800):  # below the names of the formulas
+        for i in range(800):
+            if (name := want.get(im.getpixel((i, j)))):
+                pixels[name].append((i, j))
+    on_the_curves(pixels)
+
+
+def test_the_browser_program_draws_the_laptop_graph(tmp_path):
+    if not shutil.which("node"):
+        pytest.skip("no node")
+    import json
+    page = graph_program(read_graph(LAPTOP + "\n(1, 1) (purple)"), "JavaScript")
+    script = re.search(r"<script>(.*)</script>", page, re.S)[1]
+    fake = """const seen = {}; const ctx = new Proxy({}, {get: (t, k) => k in t ? t[k] : k === "fillRect" ? (x, y) => (seen[t.fillStyle] ??= []).push([x, y]) : () => {},
+      set: (t, k, v) => (t[k] = v, true)}); const document = {getElementById: () => ({width: 800, height: 800, getContext: () => ctx})};"""
+    out = subprocess.run(["node", "-e", fake + script + "; console.log(JSON.stringify(seen))"], check=True, capture_output=True, text=True, timeout=30)
+    seen = json.loads(out.stdout)
+    on_the_curves({c: [(x + 1.25, y + 1.25) for x, y in seen[c]] for c in ("red", "green", "blue")})
+    assert len(seen["purple"]) == 1
+
+
 # ---------------------------------------------------------------- Python
 class Axes:
     def __init__(self):
@@ -139,7 +188,7 @@ def test_nothing_from_the_picture_can_break_out_of_the_program():
     assert read_item('y = x"); system("ls') is None and read_item("y = x */ int") is None
 
 
-@pytest.mark.parametrize("language", ["Python", "C", "C++"])
+@pytest.mark.parametrize("language", ["Python", "C", "C++", "Java", "HTML"])
 def test_the_look_can_be_changed_and_is_found_again(language):
     items = read_graph(LAPTOP)
     plain, changed = graph_program(items, language), graph_program(items, language, Look(limit=7.5, width=4.0))
@@ -156,4 +205,4 @@ def test_a_changed_c_program_still_compiles(tmp_path):
 
 
 def test_only_languages_it_knows():
-    assert graph_program(read_graph(LAPTOP), "Java") == ""
+    assert graph_program(read_graph(LAPTOP), "COBOL") == ""

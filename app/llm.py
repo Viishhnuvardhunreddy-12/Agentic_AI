@@ -23,6 +23,13 @@ def installed_models(settings: Settings) -> set[str]:
         return {m["name"] for m in json.loads(resp.read()).get("models", [])}
 
 
+def loaded_models(settings: Settings) -> set[str]:
+    """The names of the models that are in memory now."""
+    url = settings.ollama_base_url.rstrip("/") + "/api/ps"
+    with urllib.request.urlopen(url, timeout=2) as resp:
+        return {m["name"] for m in json.loads(resp.read()).get("models", [])}
+
+
 def check_ollama(settings: Settings) -> None:
     """Fail early with a helpful message if Ollama is down or the model isn't pulled."""
     try:

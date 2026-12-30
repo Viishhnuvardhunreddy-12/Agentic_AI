@@ -31,12 +31,14 @@ from langchain_core.runnables import RunnableConfig
 
 from app.agents.research_agent import drop_sentences
 from app.graph.app_lines import claims_a_file, without_app_notes
+from app.graph.focus import LAST_ANSWER, NEW_TOPIC, PICTURE, Judge, focus_question
 from app.graph.history import fit_history
 from app.graph.layout import MATHS_LAYOUT, TidyMath
 from app.graph.live_reply import Listener, LiveReply, tell
 from app.graph.loops import WentInCircles, stream_text
 from app.graph.nodes import with_output_cap
 from app.graph.routing import asks_to_search, is_file_management, is_writing_request, wants_a_file
+from app.graph.search_need import is_rewording
 from app.graph.telugu import in_telugu, wants_telugu
 from app.security.audit import AuditLog
 from app.security.injection import clean_untrusted
@@ -44,8 +46,8 @@ from app.security.permissions import PathGuard, PermissionDenied
 from app.tools import ocr
 from app.timing import was_cut_off
 from app.tools.graph_check import best_readings, find_axes
-from app.tools.graph_program import LANGUAGES, Look, graph_program, look_of, read_graph
-from app.tools.picture_code import (asks_for_code, changes_code, code_notes, formula_lines, is_measured, merge_copies, program_language,
+from app.tools.graph_program import Look, graph_program, look_of, read_graph
+from app.tools.picture_code import (asks_for_code, changes_code, code_notes, formula_lines, is_about_code, is_measured, merge_copies, program_language,
                                     program_reply, refuses, syntax_error, wanted_language, whole_numbers, wished_look,
                                     without_counting)
 from app.tools.picture_look import close_parts, list_crops, open_picture, part_for_model, swatches
@@ -60,6 +62,7 @@ log = logging.getLogger(__name__)
 MAX_TEXT = 4000        # characters of a picture's text that are kept
 UNSURE = 75            # reading confidence below which the reply asks the user to check
 CODE_TOKENS = 2400     # a program in C is longer than any other answer
+FAR = 4                # questions about other things after which an old picture isn't expected any more
 CONTEXT_MESSAGES = 6   # earlier questions about the same picture
 
 Model = Callable[[Sequence[AnyMessage]], str]
@@ -104,7 +107,7 @@ GRAPH_PROMPT = (
     "equal axes, a grid, and the axes through the origin. ")
 CORRECT_PROMPT = (
     "Between <correct_program> and </correct_program> stands a program that draws the picture correctly. Use it: keep its formulas, its calculations "
-    "and its colours, and change only what the task asks for. ")
+    "and its colours, and change only what the task asks for. When it is in another language than the task wants, translate it line by line, completely. ")
 CODE_LAYOUT = (
     "Answer in this order: one sentence on what the program does, the program in one ``` code block with the name of its language, then one sentence on "
     "how to run it, with the packages to install. Nothing else. No emojis.")
@@ -165,17 +168,18 @@ def _close(value: float, results: list[float]) -> bool:
     return any(abs(value - r) < 0.006 for r in results)
 
 
+_THE_PICTURE = re.compile(r"\b(?:the|this|that|above|given|attached|my|uploaded|previous|same)\s+(?:\w+\s+){0,2}?(?:picture|image|photo|screen\s?shot|pic)\b", re.I)
 _WANTS_TEXT = re.compile(r"\b(?:extract|copy|transcribe|type\s+out|read\s+out|give\s+me|get|show\s+me)\s+(?:\w+\s+){0,3}?text\b", re.I)
 
 
 # ---------------------------------------------------------------- the agent
 class PictureAgent:
     def __init__(self, store: PictureStore, audit: AuditLog, guard: PathGuard, reader: ocr.TextReader, eyes: Eyes, *,
-                 look: Model, from_text: Model, teacher: BaseChatModel | None = None) -> None:
+                 look: Model, from_text: Model, teacher: BaseChatModel | None = None, judge: Judge | None = None) -> None:
         """`look`: the model that sees; `from_text`: the first model, when the other isn't there; `teacher`: the
-        first model with room for a longer answer, to explain a page of maths (shown while it is written)."""
+        first model with room for a longer answer, to explain a page of maths (shown while it is written); `judge`: says what a later message is about."""
         self.store, self.audit, self.guard, self.reader, self.eyes = store, audit, guard, reader, eyes
-        self._look, self._from_text, self._teacher = look, from_text, teacher
+        self._look, self._from_text, self._teacher, self._judge = look, from_text, teacher, judge
         self.progress: Listener | None = None
         self.emit: Listener | None = None  # gets a live explanation sentence by sentence
 
@@ -192,30 +196,58 @@ class PictureAgent:
             return _to("a picture file is named")
         return None
 
-    def maths_follow_up(self, state: dict) -> dict | None:
-        """"Explain it more" about a page of maths: asked before the rules for rewording a chat answer, because
-        only this agent has the page and the teacher for it."""
-        messages = state.get("messages", [])
-        text = str(messages[-1].content) if messages else ""
-        if self._changes_code(messages) and not is_file_management(text) and not asks_to_search(text):
-            return _to("a change to the program made from the picture")
-        about = picture_asked_about(messages) if len(messages) > 1 else None
-        if about is None or not looks_like_maths(text_of(about) or "") or is_file_management(text) or asks_to_search(text) \
-                or is_writing_request(text):
-            return None
-        return self.follow_up(state)
+    def about(self, messages: Sequence[AnyMessage]) -> str:
+        """What the newest message is about: "picture", "last_answer" or "new_topic". Code decides what is certain, then the model is
+        asked; when that fails, the words decide."""
+        text = str(messages[-1].content)
+        at = last_picture(messages[:-1])
+        if at is None:
+            return NEW_TOPIC
+        if self._same_drawing(messages):
+            return LAST_ANSWER
+        if _THE_PICTURE.search(text) and not asks_for_code(text):
+            return PICTURE
+        in_words = picture_asked_about(messages) is not None
+        last_look = max((i for i, m in enumerate(messages[:-1]) if is_picture_answer(m)), default=at)
+        if sum(isinstance(m, HumanMessage) for m in messages[last_look + 1:-1]) > FAR and not in_words:
+            return NEW_TOPIC  # long ago: not worth a question for every message
+        said = self._judge(focus_question(messages, text_of(messages[at]) or "")) if self._judge is not None else ""
+        log.info("The message is about: %s", said or "(asked the words)")
+        return said or (PICTURE if in_words else LAST_ANSWER if self._changes_code(messages) and changes_code(text) else NEW_TOPIC)
+
+    @staticmethod
+    def _same_drawing(messages: Sequence[AnyMessage]) -> bool:
+        """"Now in python", "make the lines thicker" right after a program made from a picture: nothing but what code can do."""
+        last = str(messages[-2].content)
+        return is_picture_answer(messages[-2]) and "```" in last and wished_look(str(messages[-1].content), look_of(last) or Look()) is not None
 
     @staticmethod
     def _changes_code(messages: Sequence[AnyMessage]) -> bool:
-        """"Make the lines thicker" right after a program made from a picture."""
+        """"Make the lines thicker" right after a program made from a picture (for a message that is about it)."""
+        text = str(messages[-1].content)
         return len(messages) > 1 and is_picture_answer(messages[-2]) and "```" in str(messages[-2].content) and not picture_of(messages[-1]) \
-            and any(asks(str(messages[-1].content)) for asks in (changes_code, asks_for_code, wanted_language))
+            and not is_about_code(text) and any(asks(text) for asks in (changes_code, asks_for_code, wanted_language))
 
     def follow_up(self, state: dict) -> dict | None:
-        """A later question about a picture in this conversation."""
+        """A later message in a conversation with a picture. None: it has nothing to do with it, and any other part may answer."""
         messages = state.get("messages", [])
-        if wants_a_file(str(messages[-1].content)) or picture_asked_about(messages) is None:
+        text = str(messages[-1].content) if messages else ""
+        at = last_picture(messages[:-1])
+        if at is None or is_file_management(text) or asks_to_search(text):
             return None
+        about, just_before = self.about(messages), is_picture_answer(messages[-2])
+        if about == NEW_TOPIC or about == LAST_ANSWER and not just_before:
+            return None
+        read = text_of(messages[at]) or ""
+        if wants_a_file(text):
+            return {"intent": "document", "route_reason": "a file from the picture or the answer about it"}
+        if is_writing_request(text) and read:  # "write a complaint about this bill": the chat gets the text of the picture
+            return {"intent": "chat", "route_reason": "a text about the picture"}
+        if about == LAST_ANSWER and "```" in str(messages[-2].content) and not self._same_drawing(messages):
+            # "add a title", "explain the code", "use a loop": the chat has the program, and it can also answer when this was misjudged
+            return {"intent": "chat", "route_reason": "the last program"}
+        if about == LAST_ANSWER and read and is_rewording(text) and not looks_like_maths(read):
+            return {"intent": "chat", "route_reason": "the answer about the picture in other words"}
         return _to("a question about the picture in this conversation")
 
     @staticmethod
@@ -384,17 +416,16 @@ class PictureAgent:
         gets that program. The code is checked by reading it; it is never run."""
         items = read_graph(page)
         last = str(context[-1].content) if context else ""
-        before, asked = program_language(last), ""
+        before = program_language(last)
         language = wanted_language(question) or before or ("Python" if items else "")
-        if items and language not in LANGUAGES:
-            language, asked = "Python", language
         look = look_of(last) or Look()
         # a small change starts from the last program: only when nothing in that is from the first model
         fresh = bool(wanted_language(question)) or asks_for_code(question) or not before or graph_program(items, before, look) in last
         wish = wished_look(question, look) if fresh else None
         if wish is not None and (program := graph_program(items, language, wish)):
-            return None, program_reply(program, language, items, asked), ""
-        base = "" if before == language else graph_program(items, language, look)
+            return None, program_reply(program, language, items), ""
+        # Go, C#, Rust ...: the short program is easy to translate; the long one for C went wrong (30 Dec 2026)
+        base = "" if before == language else graph_program(items, language, look) or graph_program(items, "Java", look)
         prompt = CODE_PROMPT + (CORRECT_PROMPT if base else GRAPH_PROMPT if looks_like_maths(page) and language in ("", "Python") else "") + CODE_LAYOUT
         task = as_data(page, MAX_TEXT) + (f"\n\n<drawn_in_picture>\n{drawn}\n</drawn_in_picture>" if drawn else "")
         task += (f"\n\n<correct_program>\n{base}</correct_program>" if base else "") + f"\n\nTask: {question}"

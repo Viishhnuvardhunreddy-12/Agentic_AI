@@ -35,11 +35,12 @@ from app.agents.multi_step_agent import MultiStepAgent
 from app.agents.picture_agent import PictureAgent
 from app.agents.research_agent import ResearchAgent, make_llm_answerer, make_llm_query_maker
 from app.config import Settings, get_settings
+from app.graph.focus import make_judge, make_need_judge
 from app.graph.live_reply import ReplyStream
 from app.graph.nodes import make_llm_router
 from app.graph.telugu import SecondModel, by_language
 from app.graph.workflow import build_graph
-from app.llm import OllamaUnavailable, check_ollama, installed_models, make_chat_model
+from app.llm import OllamaUnavailable, check_ollama, installed_models, loaded_models, make_chat_model
 from app.memory.checkpointer import list_threads, sqlite_checkpointer
 from app.memory.conversations import Conversation, delete_conversation, load_conversations
 from app.memory.memory_store import MemoryStore
@@ -217,6 +218,15 @@ def build_research_agent(settings: Settings, audit: AuditLog, memory: MemoryStor
     )
 
 
+def loaded_model(settings: Settings):
+    """The model for a short question with one word as the answer: whichever is in memory, because a switch takes seconds."""
+    try:
+        name = settings.picture_model if settings.picture_model in loaded_models(settings) else None
+    except OSError:
+        name = None
+    return make_chat_model(settings, model=name, temperature=0.0, max_tokens=20)
+
+
 def build_picture_agent(settings: Settings, guard: PathGuard, audit: AuditLog, store: PictureStore) -> PictureAgent:
     eyes = SecondModel(settings.picture_model, lambda: installed_models(settings),
                        lambda **kw: make_chat_model(settings, temperature=0.1, **kw))
@@ -227,7 +237,8 @@ def build_picture_agent(settings: Settings, guard: PathGuard, audit: AuditLog, s
 
     return PictureAgent(store, audit, guard, TextReader(), eyes, look=look, from_text=make_llm_text_writer(
         make_chat_model(settings, temperature=0.1, max_tokens=limit)),
-        teacher=make_chat_model(settings, temperature=0.1, max_tokens=settings.chat_writing_max_tokens))
+        teacher=make_chat_model(settings, temperature=0.1, max_tokens=settings.chat_writing_max_tokens),
+        judge=make_judge(lambda: loaded_model(settings)))
 
 
 @dataclass
@@ -273,6 +284,7 @@ class Assistant:
             # what is left of the context next to the system prompt (about 2,000) and the answer
             history_tokens=max(1000, s.num_ctx - s.chat_writing_max_tokens - 2000),
             telugu=self.telugu,
+            need_judge=make_need_judge(lambda: loaded_model(s)),
         )
 
 

@@ -998,14 +998,32 @@ count, so the measured list was thrown away; the picture model goes on counting 
   The tests compile and run the C program and compare the drawn points with the formulas.
 - `PictureAgent._write_code`: a plain request (`only_the_drawing`) in one of these languages -> that program, no model. `wished_look`: thicker or
   thinner lines, other axes, zoom are changed by code too, starting from the last program (`look_of`). Other wishes ("a title") -> qwen gets the
-  correct program (`<correct_program>`) to change. Other languages -> an honest sentence and the Python program: qwen's Java was broken and unfinished
-  although it had the correct C program to translate. `wanted_language` ("c" only next to code/program/write).
+  correct program (`<correct_program>`) to change. Other languages: see the next section. `wanted_language` ("c" only next to code/program/write).
 - `app/tools/graph_check.py`: **the drawing decides which reading is right**. Gemma misreads differently for each cut (√(x² + 2y²) = 10, x⁵ for x³, y'' for y), no
   cut is always right. The right formulas pass through the pixels of their colour, all at one scale. First reading confirmed -> done; else `list_crops`
   are read and the best reading of each row is taken; still not confirmed -> `COMPARE`. Pure Python, about a second.
 - Only the part with the list is looked at once it is measured (faster, and nothing is invented for the drawing).
 - `without_counting`, `keeps_counting`: numbers along an axis are left out, and the model is stopped when it counts on.
 - Known: the check needs both axes in the picture and the same scale on both; inequalities, sliders (a, b) and domains {0<x<2} go to the model.
+
+## Any request, any time: what is a message about? (30 Dec 2026, @@N@@ tests)
+
+Laptop: after a graph picture, "give me the java code for the printing fibonacci series" got "I cannot provide a Java code ... unrelated to the picture",
+Python and the graph's notes; "can you give me the same code in c" got the graph's C program. The user: "it has to work for all the real world tasks".
+Cause: keyword rules, and in doubt the picture. On 111 requests in 11 situations the app sent 76 to the right place.
+
+- **`app/graph/focus.py`: short questions to the model, each about one thing, one word as the answer.** `make_judge`: is the message about the picture, the
+  last answer or a new topic (70/71 with qwen, 70/71 with Gemma; so `loaded_model` asks the one in memory). `make_need_judge`: before a search the user
+  didn't ask for, does it need today's internet (the router also wanted to search for the capital of France). No answer -> the word rules.
+- **In doubt the chat**: it has the whole conversation, the last program and the picture's text, so a misjudged message still gets a good answer. The picture
+  agent only gets what is certainly its job (`PictureAgent.follow_up`; `_same_drawing` for what code does alone). Don't widen it again.
+- Router: programming, plans, lists and advice are chat; `upgrade_route`: "document" without a word for a file is chat; after a saved document
+  "make it shorter" (`rewrites`) changes the document.
+- Chat prompt: programs in exactly the language that was named, "the same in C" = the last program. `PROGRAM_ROOM`: more tokens for programs.
+- **Test like this, not with single sentences**: `python -m benchmarks.real_world` (requests in 11 situations -> who gets them, with the real model). Write new
+  cases before a fix, and let someone who hasn't seen the rules write a second set.
+- Graph programs: also Java and JavaScript/HTML by code (a pixel is coloured where a formula changes its sign); Go, C#, Rust ... are translated by
+  qwen from the short Java program.
 
 ## Testing with the real model in a cloud session
 
@@ -1022,7 +1040,7 @@ prompt or in what the model sees works. (registry.ollama.ai and huggingface.co a
 app/
   config.py            settings via pydantic-settings (.env)
   main.py              entry point (CLI first, API later)
-  graph/               state.py, nodes.py, routing.py, search_need.py, app_lines.py, loops.py, telugu.py,
+  graph/               state.py, nodes.py, routing.py, focus.py, search_need.py, app_lines.py, loops.py, telugu.py,
                        layout.py, history.py, workflow.py
   terminal_text.py     a reply in the terminal
   agents/              supervisor and specialist subgraphs
@@ -1074,6 +1092,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Saving an answer: word for word, in several formats at once | built 30 Dec 2026 (1351 tests), checked with the real models in the cloud; laptop check next |
 | + | Code from a picture: enlarged parts, measured colours, qwen writes the program | built 30 Dec 2026 (1392 tests), checked with the real models in the cloud; laptop check next |
 | + | Programs for graphs written by code (Python, C, C++), formulas checked against the drawing | built 30 Dec 2026 (1503 tests), both laptop pictures right with the real models in the cloud, C program compiled and run; laptop check next |
+| + | Any request: the model says what a message is about, in doubt the chat; real-world test set | built 30 Dec 2026 (@@N@@ tests); own set 76 -> @@D@@ of 111, hidden set @@H@@ of 170, with the real models in the cloud; laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

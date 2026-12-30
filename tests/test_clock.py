@@ -262,3 +262,17 @@ def test_research_gets_only_the_weather_question(tmp_path):
     assert "time" not in seen[0].split("user:")[-1].lower()           # the query maker saw only the weather
     assert "Question: What is the weather in London?" in seen[1]
     assert out["followup"] is None
+
+
+@pytest.mark.parametrize("text, wants", [
+    ("aaj date kya hai", "date"), ("abhi time kya hua hai", "time"), ("kitne baje hai", "time"), ("aaj kaunsa din hai", "date"), ("newyork me abhi time kya hai", "time"),
+    ("time entha ayindi", "time"), ("eroju date enti", "date"), ("london mein abhi kitne baje hain", "time")])
+def test_hindi_and_telugu_in_english_letters(text, wants):
+    q = parse_clock_question(text)
+    assert q is not None and q.wants == wants and bool(q.zones) == bool(q.place)
+
+
+@pytest.mark.parametrize("text", ["exam ki date kya hai", "aaj ka din kaisa tha", "date night ke liye kya pehnu", "interview ka time kya hai", "meeting kitne baje hai",
+                                  "din me kitna pani pina chahiye", "time kya cheez hai physics me"])
+def test_other_questions_with_time_words(text):
+    assert parse_clock_question(text) is None

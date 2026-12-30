@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from PIL import Image, ImageDraw
 
 from app.tools.graph_program import Look, look_of
-from app.tools.picture_code import asks_for_code, code_notes, merge_copies, refuses, wanted_language, whole_numbers, wished_look, without_counting
+from app.tools.picture_code import asks_for_code, code_notes, merge_copies, only_the_drawing, refuses, wanted_language, whole_numbers, wished_look, without_counting
 from app.tools.picture_look import close_parts, colour_name, swatches
 from app.tools.pictures import picture_of, text_of
 from tests.test_graph_check import CIRCLE, ELLIPSE, drawing
@@ -230,14 +230,14 @@ def test_a_wish_goes_to_the_model_with_a_correct_program(kit):
     assert "ax.contour(X, Y, 3*X**2 + 2*X*Y + 3*Y**2 - 4" in prompt and "dashed lines" in prompt.rsplit("Task:", 1)[1]
 
 
-def test_other_languages_get_an_honest_answer(kit):
-    """The real model's Java was broken and unfinished, although it had a correct C program to translate (30 Dec 2026)."""
-    k = kit(PANEL)
-    reply = ask(k, "give me the java code to draw this", graph())
-    assert reply.startswith("I can't write this reliably in Java, only in Python, C and C++. So here it is in Python.") and "```python" in reply and not SEEN
+def test_other_languages_get_a_correct_program_to_translate(kit):
+    k = kit(PANEL, code="```go\npackage main\n```")
+    assert ask(k, "give me the golang code to draw this", graph()).startswith("```go")
+    prompt = SEEN[-1][-1].content
+    assert "public class Graph" in prompt and "3.0*x*x + 2.0*x*y + 3.0*y*y - 4.0" in prompt and prompt.endswith("Write the program in Go.")
 
 
-@pytest.mark.parametrize("language", ["python", "c"])
+@pytest.mark.parametrize("language", ["python", "c", "java", "html"])
 def test_simple_changes_are_made_by_code(kit, language):
     k = kit(PANEL)
     ask(k, f"give me the {language} code to draw this", graph())
@@ -275,10 +275,17 @@ def test_formulas_without_a_measured_list_should_be_compared(kit):
 
 
 def test_later_changes_to_the_code(kit):
+    """The chat has the program and the text of the picture, and it can also answer when this was misjudged."""
     k = kit(PANEL, MIDDLE, RIGHT)
     ask(k, "give me the python code to draw this", graph())
-    assert ask(k, "make the lines thicker and add a title") == CODE
-    assert len(k.eyes.seen) == 1 and "import numpy" in str(SEEN[-1][1:-1]) and SEEN[-1][-1].content.endswith("Task: make the lines thicker and add a title\nWrite the program in Python.")
+    assert ask(k, "make the lines thicker and add a title") == "chat answer" and k.state["intent"] == "chat"
+    assert len(k.eyes.seen) == 1 and "import numpy" in str(SEEN[-1]) and "$3x^2 + 2xy + 3y^2 = 4$ (green)" in str(SEEN[-1]).replace("\\\\", "\\")
+
+
+@pytest.mark.parametrize("text, only", [("give me the pyhton code", True), ("draw this", True), ("how do i compile it", False), ("use of pointers in c", False),
+                                        ("the java code for the printing fibonacci series", False), ("plot a sine wave", False)])
+def test_what_is_only_the_drawing(text, only):
+    assert only_the_drawing(text) is only
 
 
 def test_code_with_a_mistake_is_not_passed_off_as_right(kit):

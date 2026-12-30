@@ -26,6 +26,7 @@ from app.graph.telugu import SecondModel, in_telugu, wants_telugu
 from app.memory.memory_requests import only_facts
 from app.memory.promises import NOT_SAVED_NOTE, promises_to_remember
 from app.tools.clock import Now, laptop_now, now_line
+from app.tools.picture_code import asks_for_code
 from app.tools.pictures import with_picture_text
 from app.tools.weekdays import WeekdayFixer
 from app.graph.state import AssistantState
@@ -62,6 +63,10 @@ CHAT_SYSTEM_PROMPT = (
     "Ask one short question only when you really cannot tell what is wanted; never reply that "
     "you can't understand or hear the user. "
     "Be concise and friendly. " + LAYOUT + " "
+    "Programming: write the program in exactly the language the user names, or the language of the program you are talking about, else "
+    "Python. Give one complete program that runs as it is, with its imports and a small example, in one code block with the name of the "
+    "language, then one sentence on how to run it. For 'the same in C' or 'now in Java', rewrite the last program in this conversation in that "
+    "language. When the user shows code or an error, say what is wrong and give the corrected code. "
     "Do maths and unit conversions yourself, without the web. "
     "When the number is already in the conversation, for example a temperature from an earlier "
     "search ('give me that in celsius'), use it instead of asking for a search. Answer in one "
@@ -135,6 +140,9 @@ def drop_repeats(text: str) -> str:
             kept.append(sent)
         lines.append(" ".join(kept))
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+PROGRAM_ROOM = 800  # tokens a program may take more than another long answer; the older conversation gives them up
 
 
 def with_output_cap(model: BaseChatModel, max_tokens: int) -> BaseChatModel:
@@ -237,11 +245,14 @@ def build_nodes(
         return {"intent": decision.intent, "route_reason": decision.reason}
 
     def chat(state: AssistantState) -> dict[str, Any]:
-        history = fit_history(state["messages"][-max_history_messages:], history_tokens)
+        text = str(state["messages"][-1].content)
+        before = next((str(m.content) for m in reversed(state["messages"][:-1]) if isinstance(m, AIMessage)), "")
+        program = asks_for_code(text) or "```" in before  # a program is longer than any other answer, and half of one is useless
+        history = fit_history(state["messages"][-max_history_messages:], max(1000, history_tokens - (PROGRAM_ROOM if program else 0)))
         model = chat_model
         writing = state.get("handoff") == "chat" or _wants_written_text(history)
-        if writing_max_tokens and writing:
-            model = with_output_cap(chat_model, writing_max_tokens)
+        if writing_max_tokens and (writing or program):
+            model = with_output_cap(chat_model, writing_max_tokens + (PROGRAM_ROOM if program else 0))
         promised = claimed = False
         tidy = TidyMath(_last_text(history))  # formulas in one way, for the page
         right_day = WeekdayFixer(_last_text(history), now().date())  # "Friday, 30 December" on a Wednesday

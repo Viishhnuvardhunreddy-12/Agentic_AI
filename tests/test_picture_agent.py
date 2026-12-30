@@ -104,6 +104,7 @@ class Kit:
         self.teacher = Recording(responses=["It is about eigenvalues. So $\\lambda = 4$ and $\\lambda = 2$."] * 9)
         agent = PictureAgent(self.store, self.audit, self.guard, reader, eyes, look=eyes.look, from_text=first_model,
                              teacher=self.teacher)
+        self.agent = agent
         agent.progress, agent.emit = self.stream.progress, self.stream.emit
         self.graph = build_graph(self.chat, router, InMemorySaver(), picture_agent=agent, document_agent=documents,
                                  memory_agent=MemoryAgent(MemoryStore(tmp_path / "m.sqlite"), self.audit, tmp_path / "c.sqlite"),
@@ -113,6 +114,12 @@ class Kit:
         message = picture_message(text, self.store.add(png())) if picture else HumanMessage(text)
         self.state = self.graph.invoke({"messages": [message]}, {"configurable": {"thread_id": "t"}})
         return self.state["messages"][-1].content
+
+
+    def with_message(self, text):
+        """The state of this conversation with one more message."""
+        said = self.graph.get_state({"configurable": {"thread_id": "t"}}).values.get("messages", [])
+        return {"messages": [*said, HumanMessage(text)]}
 
 
 class Recording(FakeListChatModel):

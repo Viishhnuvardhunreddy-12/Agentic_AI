@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Sequence
 
 from app.tools.fuzzy import best_match
-from app.tools.graph_program import LANGUAGES, Item, Look, read_item
+from app.tools.graph_program import Item, Look, read_item
 from app.tools.plain_math import plain_math
 
 _LANGUAGE = (r"(?:python|matplotlib|numpy|plotly|html|css|java\s?script|js|java|type\s?script|react|c\+\+|cpp|c#|sql|matlab|php|bash|kotlin|swift|"
@@ -25,6 +25,11 @@ _WANTED = re.compile(
 _ABOUT_CODE = re.compile(r"^\W*(?:what|which|why|who|where|when|how\s+(?!can\s+i\s+draw)|does|do|is|are|explain|describe|summari[sz]e)\b|"
                          r"\b(?:summary|explanation|meaning|output)\s+of\b", re.I)
 _DOCUMENT = re.compile(r"\b(?:pdf|word\s+(?:file|document)|docx|excel|xlsx|spreadsheet)\b", re.I)
+
+
+def is_about_code(text: str) -> bool:
+    """"What does this code do?", "how do I run it": a question, not a wish for a program."""
+    return bool(_ABOUT_CODE.search(text))
 
 
 def asks_for_code(text: str) -> bool:
@@ -47,7 +52,7 @@ def wanted_language(text: str) -> str:
 def program_language(reply: str) -> str:
     """The language of the program in an answer."""
     m = _BLOCK.search(reply)
-    return "" if m is None else {"c": "C", "cpp": "C++", "c++": "C++"}.get(m[1].lower()) or wanted_language(m[1])
+    return "" if m is None else {"c": "C", "cpp": "C++", "c++": "C++", "cs": "C#", "go": "Go"}.get(m[1].lower()) or wanted_language(m[1])
 
 
 _ORDINARY = frozenset(
@@ -62,7 +67,11 @@ def only_the_drawing(question: str) -> bool:
     """True when the program should just draw what is in the picture: no other wish ("dashed lines", "with a title")."""
     words = re.findall(r"[^\W\d_]+", question.lower())
     known = [w for w in _ORDINARY if len(w) >= 4]
-    return not re.search(r"\d", question) and all(w in _ORDINARY or best_match(w, known) is not None for w in words)
+    def misspelt(word: str) -> bool:  # "pyhton"; but "pointers" isn't "points", and "compile" isn't "complete"
+        near = best_match(word, known, cutoff=0.83)
+        return near is not None and abs(len(near) - len(word)) <= 1
+
+    return not is_about_code(question) and not re.search(r"\d", question) and all(w in _ORDINARY or misspelt(w) for w in words)
 
 
 _RANGE = re.compile(r"(?:\b(?:from|between|range|of)\s+)*[-−–]\s*(\d+(?:\.\d+)?)\s*(?:to|until|till|and|\.\.+|,)\s*\+?(\d+(?:\.\d+)?)(?![\w.])", re.I)
@@ -253,17 +262,20 @@ _HOW = {
     "C": ("c", "graph.c", "gcc graph.c -o graph -lm && ./graph",
           "It writes the drawing into the file graph.svg, which opens in your browser. If gcc is missing: sudo apt install gcc"),
     "C++": ("cpp", "graph.cpp", "g++ graph.cpp -o graph && ./graph",
-            "It writes the drawing into the file graph.svg, which opens in your browser. If g++ is missing: sudo apt install g++")}
+            "It writes the drawing into the file graph.svg, which opens in your browser. If g++ is missing: sudo apt install g++"),
+    "Java": ("java", "Graph.java", "java Graph.java",
+             "It writes the drawing into the file graph.png. If java is missing: sudo apt install default-jdk"),
+    "JavaScript": ("html", "graph.html", "xdg-open graph.html", "It draws in the browser; nothing has to be installed."),
+    "HTML": ("html", "graph.html", "xdg-open graph.html", "It draws in the browser; nothing has to be installed.")}
 
 
-def program_reply(program: str, language: str, items: Sequence[Item], asked: str = "") -> str:
-    """The answer around a program from app.tools.graph_program. `asked`: the language the user wanted instead."""
-    instead = f"I can't write this reliably in {asked}, only in {', '.join(LANGUAGES[:-1])} and {LANGUAGES[-1]}. So here it is in {language}. " if asked else ""
+def program_reply(program: str, language: str, items: Sequence[Item]) -> str:
+    """The answer around a program from app.tools.graph_program."""
     fence, name, run, more = _HOW[language]
     curves, points = sum(i.kind != "point" for i in items), sum(i.kind == "point" for i in items)
     what = " and ".join(f"{n} {word}{'s' if n > 1 else ''}" for n, word in ((curves, "formula"), (points, "point")) if n)
     assumed = "".join(f" I read {i.shown} as y = {i.shown}." for i in items if i.assumed)
-    return (f"{instead}This {language} program draws the {what} from your picture.{assumed}\n\n```{fence}\n{program}```\n\n"
+    return (f"This {language} program draws the {what} from your picture.{assumed}\n\n```{fence}\n{program}```\n\n"
             f"Save it as {name} and run it with this command:\n\n```bash\n{run}\n```\n\n{more}")
 
 

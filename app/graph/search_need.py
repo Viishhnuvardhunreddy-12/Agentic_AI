@@ -104,6 +104,25 @@ def is_rewording(text: str) -> bool:
     return bool(_REWORK_EARLIER.search(text))
 
 
+def may_change(text: str) -> bool:
+    """Words of today ("current", "latest", "version", "price"): worth asking whether the web is needed."""
+    return bool(_LIVE.search(text) or re.search(r"\b(?:latest|newest|now|nowadays|recent(?:ly)?|new|aaj|abhi|20[2-9]\d)\b", text, re.I))
+
+
+def rewrites(text: str) -> bool:
+    """"Make it shorter", "in hindi": the text itself is to change, not to be explained."""
+    return is_rewording(text) and not re.search(r"\b(?:explain|summari[sz]e|what|why|how)\b", text, re.I)
+
+
+_POINTS_BACK = re.compile(r"\b(?:it|its|he|him|his|she|her|they|them|their|this|that|these|those|there|then|same|above|previous|also|too|more|else|again|another|"
+                          r"uska|uski|iska|iski|wo|woh|yeh)\b|^\W*(?:and|but|or|what\s+about|how\s+about|aur)\b", re.I)
+
+
+def stands_alone(text: str) -> bool:
+    """Can a message be understood without the ones before it? "How old is he" can't."""
+    return len(text.split()) >= 4 and not _POINTS_BACK.search(text)
+
+
 def _is_sum(text: str) -> bool:
     if _ARITHMETIC.search(text):
         return True

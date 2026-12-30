@@ -4,14 +4,18 @@ of its five formulas and couldn't name the colours."""
 from __future__ import annotations
 
 import io
+import math
 
 import pytest
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from PIL import Image, ImageDraw
 
-from app.tools.picture_code import asks_for_code, code_notes, merge_copies, refuses, whole_numbers
+from app.tools.graph_program import Look, look_of
+from app.tools.picture_code import asks_for_code, code_notes, merge_copies, refuses, wanted_language, whole_numbers, wished_look, without_counting
 from app.tools.picture_look import close_parts, colour_name, swatches
-from app.tools.pictures import text_of
+from app.tools.pictures import picture_of, text_of
+from tests.test_graph_check import CIRCLE, ELLIPSE, drawing
+from tests.test_graph_check import CUBIC as CUBIC_CURVE
 from tests.test_picture_agent import SEEN, Eyes, Kit, Reader
 
 PANEL = "$x^2 + y^2 = 1$\n$3x^2 + 2xy + 3y^2 = 2$\n$3x^2 + 2xy + 3y^2 = 4$\n$y = x$\n$y = -x$"
@@ -22,17 +26,27 @@ RGB = {"red": (220, 30, 30), "blue": (40, 90, 200), "green": (0, 150, 70), "purp
 CODE = "It draws the graph.\n\n```python\nimport numpy as np\n# x^2 + y^2 = 1\n# 3x^2 + 2xy + 3y^2 = 2\n# 3x^2 + 2xy + 3y^2 = 4\n# y = x\n# y = -x\n# (0.7071, -0.7071)\nprint(np.pi)\n```\n\nRun it with python."
 
 
-def graph(width=1300, height=600) -> Image.Image:
+def tilted(k):
+    """3x^2 + 2xy + 3y^2 = k"""
+    a, b = math.sqrt(k / 8), math.sqrt(k / 4)
+    return lambda t: (a * math.cos(t) + b * math.sin(t), a * math.cos(t) - b * math.sin(t))
+
+
+ROUND = 2 * math.pi
+LINES = [("purple", lambda t: (t, t), -4, 4), ("black", lambda t: (t, -t), -4, 4)]
+CURVES = [("red", lambda t: (math.cos(t), math.sin(t)), 0, ROUND), ("blue", tilted(2), 0, ROUND), ("green", tilted(4), 0, ROUND), *LINES]
+CUBIC_CURVES = [ELLIPSE, CUBIC_CURVE, CIRCLE, *LINES]
+
+
+def graph(curves=CURVES, scale=150) -> Image.Image:
     """Like a graph calculator: a list with a coloured sign for each formula, and the drawing."""
-    im = Image.new("RGB", (width, height), "white")
+    im = drawing(curves, scale, (1300, 600), (800, 300), left=300)
     d = ImageDraw.Draw(im)
     for i, colour in enumerate(COLOURS):
         y = 40 + i * 60
         d.ellipse((12, y - 11, 34, y + 11), fill=RGB[colour])
         for k in range(9):  # the text of the formula
             d.line((60 + k * 14, y - 6, 66 + k * 14, y + 6), fill="black", width=2)
-    d.line((500, height, 1200, 0), fill=RGB["purple"], width=3)
-    d.ellipse((750, 200, 950, 400), outline=RGB["red"], width=3)
     return im
 
 
@@ -111,10 +125,30 @@ def test_ordinary_text_keeps_its_lines():
     assert merge_copies(["Login\nEmail\nPassword 1", "Password 1\nSign in"], [[], []]) == "Login\nEmail\nPassword 1\nSign in"
 
 
+def test_a_formula_without_an_equals_sign_counts():
+    """The laptop: 11x^3 - 2x + 1.9 has none, so the colours were dropped and the axis numbers stayed."""
+    lines = merge_copies([CUBIC, "6\n5\n4\n3"], [list(COLOURS), []]).split("\n")
+    assert lines[1] == "$11x^3 - 2x + 1.9$ (blue)" and len(lines) == 5
+
+
+def test_counting_is_left_out():
+    """The model went on counting along the axis: 6, 5, 4, ... -179."""
+    assert without_counting("$y = x$\n" + "\n".join(map(str, range(6, -180, -1)))) == "$y = x$"
+    assert without_counting("Rice\n385\n296\n164\n112\n957") == "Rice\n385\n296\n164\n112\n957"
+
+
 # ---------------------------------------------------------------- what is asked
+@pytest.mark.parametrize("asked, language", [
+    ("give me the c code for the above image to plot", "C"), ("write it in c", "C"), ("c++ code", "C++"), ("cpp program please", "C++"), ("C# code", "C#"),
+    ("python code", "Python"), ("draw this with matplotlib", "Python"), ("html for this page", "HTML"), ("give me the javascript", "JavaScript"),
+    ("java program", "Java"), ("give me the code", ""), ("convert this to c", ""), ("what is vitamin c", "")])
+def test_which_language(asked, language):
+    assert wanted_language(asked) == language
+
+
 @pytest.mark.parametrize("asked, code", [
     ("give me the python code to draw this in the given image", True), ("write html for this login page", True), ("plot this in matplotlib", True),
-    ("convert this to java", True), ("can you make a script that does this", True), ("python code", True), ("what does this code do?", False),
+    ("convert this to java", True), ("give me the c code for the above image to plot", True), ("write this in c", True), ("convert this to c", False), ("can you make a script that does this", True), ("python code", True), ("what does this code do?", False),
     ("what is the bar code number", False), ("what is the total?", False), ("explain this", False), ("what is the pin code of the shop?", False)])
 def test_when_code_is_wanted(asked, code):
     assert asks_for_code(asked) is code
@@ -151,12 +185,88 @@ def test_the_laptop_request(kit):
     k, notes = kit(PANEL, MIDDLE, RIGHT), []
     k.stream.progress_listener = notes.append
     reply = ask(k, "give me the python code to draw this in the given image", graph())
-    assert reply == CODE and len(k.eyes.seen) == 3
+    assert "```python" in reply and reply.count("ax.contour(") == 3 and 'colors="green"' in reply and "python3 graph.py" in reply
+    assert len(k.eyes.seen) == 1 and not SEEN  # the list is complete: no look at the drawing, no second model
+    assert notes[-1] == "Looking closely at the picture" and "hard to read" not in reply
+    assert "$y = -x$ (black)" in text_of(k.state["messages"][-1])
+
+
+CUBIC = "$x^2 + 2y^2 = 10$\n$11x^3 - 2x + 1.9$\n$x^2 + y^2 = 9$\n$y = x$\n$y = -x$"
+
+
+@pytest.mark.parametrize("asked", ["give me the c code for the above image to plot", "write a C program for this graph", "code this in c", "c program bana do"])
+def test_c_is_c(kit, asked):
+    k = kit(CUBIC, *["6\n5\n4\n3\n2\n1\n0\n-1"] * 2)
+    reply = ask(k, asked, graph(CUBIC_CURVES, 60))
+    assert "```c\n#include" in reply and "gcc" in reply and "python" not in reply.lower() and not SEEN
+    assert "11x³ - 2x + 1.9" in reply and "as y = 11x³ - 2x + 1.9" in reply  # says how it was read
+    assert "$11x^3 - 2x + 1.9$ (blue)" in text_of(k.state["messages"][-1])
+
+
+WRONG = CUBIC.replace("$x^2 + 2y^2 = 10$", "$\\sqrt{x^2 + 2y^2} = 10$")  # the real model, 30 Dec 2026
+
+
+def test_a_misread_formula_is_read_again_and_the_drawing_decides(kit):
+    k = kit(WRONG, CUBIC.replace("x^3", "x^5"))
+    reply = ask(k, "give me the c code", graph(CUBIC_CURVES, 60))
+    assert len(k.eyes.seen) == 2 and "x² + 2y² = 10" in reply and "11x³" in reply and "√" not in reply and "compare" not in reply
+
+
+def test_what_the_drawing_does_not_confirm_is_said(kit):
+    k = kit(WRONG, WRONG, WRONG)
+    assert "Please compare the formulas" in ask(k, "give me the c code", graph(CUBIC_CURVES, 60)) and len(k.eyes.seen) == 3
+
+
+def test_the_same_graph_in_another_language(kit):
+    k = kit(PANEL)
+    ask(k, "give me the python code to draw this", graph())
+    assert "```cpp" in ask(k, "now in c++") and "```c\n" in ask(k, "I need the c code") and len(k.eyes.seen) == 1
+
+
+def test_a_wish_goes_to_the_model_with_a_correct_program(kit):
+    k = kit(PANEL)
+    assert ask(k, "give me the python code to draw this with dashed lines and a title", graph()) == CODE
     prompt = SEEN[-1][-1].content
-    assert "$3x^2 + 2xy + 3y^2 = 4$ (green)" in prompt and "ia." not in prompt  # the useless text of the reader is gone
-    assert "contour" in SEEN[-1][0].content and prompt.endswith("Task: give me the python code to draw this in the given image")
-    assert notes[-2:] == ["Looking closely at 3 parts of the picture", "Writing the code"]
-    assert "$y = -x$ (black)" in text_of(k.state["messages"][-1]) and "hard to read" not in reply
+    assert "ax.contour(X, Y, 3*X**2 + 2*X*Y + 3*Y**2 - 4" in prompt and "dashed lines" in prompt.rsplit("Task:", 1)[1]
+
+
+def test_other_languages_get_an_honest_answer(kit):
+    """The real model's Java was broken and unfinished, although it had a correct C program to translate (30 Dec 2026)."""
+    k = kit(PANEL)
+    reply = ask(k, "give me the java code to draw this", graph())
+    assert reply.startswith("I can't write this reliably in Java, only in Python, C and C++. So here it is in Python.") and "```python" in reply and not SEEN
+
+
+@pytest.mark.parametrize("language", ["python", "c"])
+def test_simple_changes_are_made_by_code(kit, language):
+    k = kit(PANEL)
+    ask(k, f"give me the {language} code to draw this", graph())
+    thick = ask(k, "make the lines thicker and draw the axes from -4 to 4")
+    assert look_of(thick) == Look(limit=4, width=4.5) and f"```{language}" in thick and not SEEN
+    assert look_of(ask(k, "zoom out please")) == Look(limit=8, width=4.5)  # the thicker lines stay
+    assert look_of(ask(k, "thinner lines")) == Look(limit=8, width=2.5) and len(k.eyes.seen) == 1
+
+
+@pytest.mark.parametrize("asked, look", [
+    ("draw this", Look()), ("make the lines a bit thicker", Look(width=4.5)), ("axes from -10 to 10", Look(limit=10)), ("x and y range -2.5 to 2.5", Look(limit=2.5)),
+    ("with thin lines", Look(width=1.4)), ("axes from 0 to 10", None), ("with a title", None), ("dashed lines", None), ("add y = x^2", None), ("fix it", None)])
+def test_what_code_can_change(asked, look):
+    assert wished_look(asked, Look()) == look
+
+
+def test_the_language_of_an_ordinary_program(kit):
+    k = kit("A form with two fields.", reader=Reader("Login\nEmail\nPassword", 95), code="```html\n<form></form>\n```")
+    ask(k, "write html for this login page", Image.new("RGB", (800, 700), "white"))
+    assert SEEN[-1][-1].content.endswith("Write the program in HTML.")
+
+
+def test_a_chat_with_a_badly_read_picture_is_read_again(kit):
+    k = kit(CUBIC)
+    from app.tools.pictures import picture_message
+    old = picture_message("give me the c code", k.store.add(png(graph(CUBIC_CURVES, 60))), "$x^2 + 2y^2 = 10$\n" + "\n".join(map(str, range(6, -60, -1))), copied=True)
+    k.graph.update_state({"configurable": {"thread_id": "t"}}, {"messages": [old, AIMessage("```python\n1\n```", additional_kwargs={"picture": picture_of(old)})]})
+    reply = ask(k, "give me the c code")
+    assert len(k.eyes.seen) == 1 and "11x³ - 2x + 1.9" in reply and 'blue' in reply
 
 
 def test_formulas_without_a_measured_list_should_be_compared(kit):
@@ -167,18 +277,18 @@ def test_formulas_without_a_measured_list_should_be_compared(kit):
 def test_later_changes_to_the_code(kit):
     k = kit(PANEL, MIDDLE, RIGHT)
     ask(k, "give me the python code to draw this", graph())
-    ask(k, "make the lines thicker")
-    assert len(k.eyes.seen) == 3 and "import numpy" in str(SEEN[-1][1:-1]) and SEEN[-1][-1].content.endswith("Task: make the lines thicker")
+    assert ask(k, "make the lines thicker and add a title") == CODE
+    assert len(k.eyes.seen) == 1 and "import numpy" in str(SEEN[-1][1:-1]) and SEEN[-1][-1].content.endswith("Task: make the lines thicker and add a title\nWrite the program in Python.")
 
 
 def test_code_with_a_mistake_is_not_passed_off_as_right(kit):
-    reply = ask(kit(PANEL, MIDDLE, RIGHT, code="Here:\n\n```python\nprint('a'\n```"), "give me the python code to draw this", graph())
+    reply = ask(kit(PANEL, MIDDLE, RIGHT, code="Here:\n\n```python\nprint('a'\n```"), "give me the python code to draw this with dashed lines and a title", graph())
     assert "mistake" in reply and "fix it" in reply
 
 
 def test_a_formula_that_was_forgotten_is_named(kit):
     reply = ask(kit(PANEL, MIDDLE, RIGHT, code=CODE.replace("# 3x^2 + 2xy + 3y^2 = 4\n", "").replace("# 3x^2 + 2xy + 3y^2 = 2\n", "")),
-                "give me the python code to draw this", graph())
+                "give me the python code to draw this with dashed lines and a title", graph())
     assert "3x² + 2xy + 3y² = 2" in reply and "add" in reply
 
 

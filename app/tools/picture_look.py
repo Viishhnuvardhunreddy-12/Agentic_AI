@@ -74,9 +74,25 @@ def _runs(there: list[bool], gap: int) -> list[tuple[int, int]]:
     return runs
 
 
-def swatches(im: Image.Image) -> list[str]:
+def swatches(im: Image.Image, least: int = MIN_ROWS) -> list[str]:
     """The colours of the signs at the left of a list (a graph calculator, a legend), from top to bottom; [] when there
-    is no such list."""
+    is no such list. `least`: how many signs make a list; one or two are only believed when they fit the formulas."""
+    return _signs(im, least)[0]
+
+
+def list_crops(im: Image.Image, width: int) -> list[Image.Image]:
+    """The list cut out more tightly, with and without its signs: the model reads each cut a little differently."""
+    colours, right, blobs = _signs(im, 1)
+    if not colours:
+        return []
+    row = max(b - a for a, b in blobs)
+    bottom, width = min(im.height, blobs[-1][1] + row), min(im.width, max(width, right + 20))
+    return [im.crop((0, 0, width, bottom)), im.crop((right + max(2, (right - 1) // 6), 0, width, bottom))]
+
+
+def _signs(im: Image.Image, least: int) -> tuple[list[str], int, list[tuple[int, int]]]:
+    """(the colours, where the column of signs ends, top and bottom of each)."""
+    nothing: tuple[list[str], int, list[tuple[int, int]]] = ([], 0, [])
     side = im.crop((0, 0, max(1, im.width // 4), im.height))
     w, h = side.size
     pixels = side.load()
@@ -84,16 +100,17 @@ def swatches(im: Image.Image) -> list[str]:
     colourful = [sum(1 for y in range(h) if names[y][x] not in ("", "black")) >= max(6, h // 40) for x in range(w)]
     columns = _runs(colourful, gap=2)
     if not columns:
-        return []
+        return nothing
     left, right = columns[0]  # the first column of signs; tick boxes further right don't count
     width = right - left
     filled = [sum(1 for x in range(left, right) if names[y][x]) >= 0.25 * width for y in range(h)]
     blobs = [(a, b) for a, b in _runs(filled, gap=max(2, width // 3)) if b - a >= max(4, width // 3)]
-    if len(blobs) < MIN_ROWS or max(b - a for a, b in blobs) > h / 4:
-        return []
+    if len(blobs) < least or max(b - a for a, b in blobs) > h / 4:
+        return nothing
     usual = sorted(b - a for a, b in blobs)[len(blobs) // 2]
     found = []
-    for a, b in blobs:
+    for top, bottom in blobs:
+        a, b = top, bottom
         bar = ""
         if b - a > 1.6 * usual:  # the selected row has a coloured bar around its sign
             bar = _count(names, a, a + 2, left, right).most_common(1)[0][0]
@@ -102,7 +119,7 @@ def swatches(im: Image.Image) -> list[str]:
         total = sum(seen.values())
         clear = [c for c, n in seen.most_common() if c not in ("black", bar) and n >= (0.2 if bar else 0.3) * total]
         found.append(clear[0] if clear else bar or "black")
-    return found if len(set(found)) > 1 else []
+    return (found, right, blobs) if len(set(found)) > 1 or least < MIN_ROWS else nothing
 
 
 def _count(names: list[list[str]], top: int, bottom: int, left: int, right: int) -> Counter:

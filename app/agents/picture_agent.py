@@ -8,7 +8,9 @@ text. The page shows the text next to the answer.
 A page of maths is different: Tesseract can't read formulas (it wrote 2Ax for 2λx), and Gemma reads them well but
 solves them badly. So Gemma copies the page, and the first model, which is better at maths, explains the copy
 (30 Dec 2026). The same for "give me the python code to draw this": Gemma copies enlarged parts, code measures the colours
-(app/tools/picture_look.py), and the first model writes the program from that. Gemma refused, and read one formula of five.
+(app/tools/picture_look.py). The program for a graph is written by code (app/tools/graph_program.py), because the first model draws it
+wrongly; that model writes the others, and changes them. Gemma misreads a formula now and then: the drawn curves decide
+(app/tools/graph_check.py).
 
 A picture is untrusted like a web page: its text is cleaned and marked as data, and this agent has no
 tools. "Make an Excel sheet from this bill" and "write a complaint about it" are handed to the document
@@ -33,6 +35,7 @@ from app.graph.history import fit_history
 from app.graph.layout import MATHS_LAYOUT, TidyMath
 from app.graph.live_reply import Listener, LiveReply, tell
 from app.graph.loops import WentInCircles, stream_text
+from app.graph.nodes import with_output_cap
 from app.graph.routing import asks_to_search, is_file_management, is_writing_request, wants_a_file
 from app.graph.telugu import in_telugu, wants_telugu
 from app.security.audit import AuditLog
@@ -40,8 +43,12 @@ from app.security.injection import clean_untrusted
 from app.security.permissions import PathGuard, PermissionDenied
 from app.tools import ocr
 from app.timing import was_cut_off
-from app.tools.picture_code import asks_for_code, changes_code, code_notes, merge_copies, refuses, syntax_error, whole_numbers
-from app.tools.picture_look import close_parts, open_picture, part_for_model, swatches
+from app.tools.graph_check import best_readings, find_axes
+from app.tools.graph_program import LANGUAGES, Look, graph_program, look_of, read_graph
+from app.tools.picture_code import (asks_for_code, changes_code, code_notes, formula_lines, is_measured, merge_copies, program_language,
+                                    program_reply, refuses, syntax_error, wanted_language, whole_numbers, wished_look,
+                                    without_counting)
+from app.tools.picture_look import close_parts, list_crops, open_picture, part_for_model, swatches
 from app.tools.pictures import (COMPARE, HARD_TO_READ, LEFT_OUT, PictureError, PictureStore, as_data, find_picture, for_model,
                                 is_picture_answer, last_picture, names_a_picture, picture_asked_about, picture_message, picture_of, read_picture_file,
                                 text_of, was_copied)
@@ -52,6 +59,7 @@ log = logging.getLogger(__name__)
 
 MAX_TEXT = 4000        # characters of a picture's text that are kept
 UNSURE = 75            # reading confidence below which the reply asks the user to check
+CODE_TOKENS = 2400     # a program in C is longer than any other answer
 CONTEXT_MESSAGES = 6   # earlier questions about the same picture
 
 Model = Callable[[Sequence[AnyMessage]], str]
@@ -94,6 +102,9 @@ GRAPH_PROMPT = (
     "Above the lines for each formula put a comment with the formula as it was read. In Python use numpy and matplotlib; draw an "
     "equation in x and y that isn't solved for y with ax.contour(X, Y, F, levels=[value], colors=...) on a meshgrid; mark and label points; "
     "equal axes, a grid, and the axes through the origin. ")
+CORRECT_PROMPT = (
+    "Between <correct_program> and </correct_program> stands a program that draws the picture correctly. Use it: keep its formulas, its calculations "
+    "and its colours, and change only what the task asks for. ")
 CODE_LAYOUT = (
     "Answer in this order: one sentence on what the program does, the program in one ``` code block with the name of its language, then one sentence on "
     "how to run it, with the packages to install. Nothing else. No emojis.")
@@ -198,7 +209,7 @@ class PictureAgent:
     def _changes_code(messages: Sequence[AnyMessage]) -> bool:
         """"Make the lines thicker" right after a program made from a picture."""
         return len(messages) > 1 and is_picture_answer(messages[-2]) and "```" in str(messages[-2].content) and not picture_of(messages[-1]) \
-            and (changes_code(str(messages[-1].content)) or asks_for_code(str(messages[-1].content)))
+            and any(asks(str(messages[-1].content)) for asks in (changes_code, asks_for_code, wanted_language))
 
     def follow_up(self, state: dict) -> dict | None:
         """A later question about a picture in this conversation."""
@@ -238,7 +249,7 @@ class PictureAgent:
             return {"messages": [AIMessage(str(exc) if not isinstance(exc, OSError) else "I couldn't open that picture.")]}
 
         read = None
-        warned = unsure = False
+        warned = unsure = renewed = False
         if text is None:  # not read yet
             if self.reader.available():
                 tell(self.progress, "Reading the text in the picture")
@@ -253,10 +264,12 @@ class PictureAgent:
                               language=read.language if read else "", confidence=read.confidence if read else 0)
         make_code = self._teacher is not None and (asks_for_code(question) or home is not asked and self._changes_code(messages))
         drawn = ""  # what the picture shows, for a program that builds it again
+        if make_code and copied and without_counting(text or "") != text:
+            copied, renewed = False, True  # read before 30 Dec 2026, with the numbers of the axes and without colours
         if make_code and not copied and self.eyes.ready():
             sure = read is not None and read.confidence >= UNSURE
-            page, drawn = self._look_closely(path, text or "", sure)
-            unsure = "=" in page and not re.search(r"\([a-z]+\)$", page, re.M)  # no measured list to hold on to
+            page, drawn, confirmed = self._look_closely(path, without_counting(text or ""), sure)
+            unsure = not confirmed and bool(read_graph(page) or "=" in page)
             if page:
                 cleaned = clean_untrusted(page)
                 text, copied, warned = cleaned.text, True, warned or cleaned.changed
@@ -274,7 +287,7 @@ class PictureAgent:
                 text, copied, warned = cleaned.text, True, warned or cleaned.changed
                 if home is not asked:
                     context = []  # the earlier answers used the wrong formulas
-        if home is asked or copied and not was_copied(home):
+        if home is asked or copied and (renewed or not was_copied(home)):
             update = [picture_message(str(home.content), name, text, id=home.id, copied=copied)]
         if text and home is asked and not make_code:
             if wants_a_file(question):
@@ -326,27 +339,70 @@ class PictureAgent:
             return ""
 
     # ------------------------------------------------------------ a program made from the picture
-    def _look_closely(self, path: Any, text: str, sure: bool) -> tuple[str, str]:
-        """(the text and formulas, what is drawn). A graph or small print is copied in enlarged parts, with colours measured by
+    def _look_closely(self, path: Any, text: str, sure: bool) -> tuple[str, str, bool]:
+        """(the text and formulas, what is drawn, True when the drawing confirms the formulas). A graph or small print is copied in enlarged parts, with colours measured by
         code; a picture whose text the reader is sure about (a login page) is described instead."""
         im = open_picture(path)
         parts = close_parts(im)
-        colours = [swatches(p) for p in parts or [im]]
-        if sure and not any(colours) and not looks_like_maths(text):
-            return text, self._see(DRAWN_PROMPT, "Describe the picture.", for_model(path), f"Looking at the picture with {self.eyes.name}")
-        if not parts:
-            return whole_numbers(merge_copies([self._copy(path)], colours), text) or text, ""
-        tell(self.progress, f"Looking closely at {len(parts)} parts of the picture")
-        page = merge_copies([self._see(COPY_PROMPT, "Copy this page.", part_for_model(p)) for p in parts], colours, text)
-        return whole_numbers(page, text)[:MAX_TEXT] or text, ""
+        if sure and not any(swatches(p) for p in parts or [im]) and not looks_like_maths(text):
+            return text, self._see(DRAWN_PROMPT, "Describe the picture.", for_model(path), f"Looking at the picture with {self.eyes.name}"), False
+        tell(self.progress, "Looking closely at the picture")
+        copies: list[str] = []
+        colours: list[list[str]] = []
+        for part in parts or [im]:
+            copies.append(self._copy_part(part))
+            colours.append(swatches(part, least=1))
+            if is_measured(copies[-1], colours[-1]):  # the list is complete; for the drawing itself the model only invents formulas
+                lines, confirmed = self._check_list(im, part, copies[-1], colours[-1], text)
+                return merge_copies(["\n".join(lines)], [colours[-1]])[:MAX_TEXT], "", confirmed
+        page = merge_copies(copies, colours, text)
+        return whole_numbers(page, text)[:MAX_TEXT] or text, "", False
 
-    def _write_code(self, question: str, page: str, drawn: str, context: list[AnyMessage]) -> tuple[LiveReply, str, str]:
-        """(the live answer, its text, notes). The code is checked by reading it; it is never run."""
-        prompt = CODE_PROMPT + (GRAPH_PROMPT if looks_like_maths(page) else "") + CODE_LAYOUT
-        task = as_data(page, MAX_TEXT) + (f"\n\n<drawn_in_picture>\n{drawn}\n</drawn_in_picture>" if drawn else "") + f"\n\nTask: {question}"
+    def _copy_part(self, part: Any) -> str:
+        return without_counting(self._see(COPY_PROMPT, "Copy this page.", part_for_model(part)))
+
+    def _check_list(self, im: Any, part: Any, copy: str, colours: list[str], text: str) -> tuple[list[str], bool]:
+        """(the formulas, True when each fits its curve in the drawing). When one doesn't, the list is read again in other cuts,
+        and the drawing chooses for each row."""
+        rows = [[(line, colour)] for line, colour in zip(formula_lines(whole_numbers(copy, text)), colours)]
+        lines, confirmed = best_readings(im, rows)
+        axes = None if confirmed else find_axes(im)
+        for crop in [] if axes is None else list_crops(part, axes[2]):
+            again = formula_lines(whole_numbers(self._copy_part(crop), text))
+            if len(again) != len(rows):
+                continue
+            for row, line, colour in zip(rows, again, colours):
+                row.append((line, colour))
+            lines, confirmed = best_readings(im, rows)
+            if confirmed:
+                break
+        log.info("Formulas of a graph: %d, the drawing %s them", len(lines), "confirms" if confirmed else "doesn't confirm")
+        return lines, confirmed
+
+    def _write_code(self, question: str, page: str, drawn: str, context: list[AnyMessage]) -> tuple[LiveReply | None, str, str]:
+        """(the live answer if there is one, its text, notes). A graph is drawn by a program from code; for other wishes the first model
+        gets that program. The code is checked by reading it; it is never run."""
+        items = read_graph(page)
+        last = str(context[-1].content) if context else ""
+        before, asked = program_language(last), ""
+        language = wanted_language(question) or before or ("Python" if items else "")
+        if items and language not in LANGUAGES:
+            language, asked = "Python", language
+        look = look_of(last) or Look()
+        # a small change starts from the last program: only when nothing in that is from the first model
+        fresh = bool(wanted_language(question)) or asks_for_code(question) or not before or graph_program(items, before, look) in last
+        wish = wished_look(question, look) if fresh else None
+        if wish is not None and (program := graph_program(items, language, wish)):
+            return None, program_reply(program, language, items, asked), ""
+        base = "" if before == language else graph_program(items, language, look)
+        prompt = CODE_PROMPT + (CORRECT_PROMPT if base else GRAPH_PROMPT if looks_like_maths(page) and language in ("", "Python") else "") + CODE_LAYOUT
+        task = as_data(page, MAX_TEXT) + (f"\n\n<drawn_in_picture>\n{drawn}\n</drawn_in_picture>" if drawn else "")
+        task += (f"\n\n<correct_program>\n{base}</correct_program>" if base else "") + f"\n\nTask: {question}"
+        if language:
+            task += f"\nWrite the program in {language}."
         if context and (wrong := syntax_error(str(context[-1].content))):
             task += f"\nPython says about your last program: {wrong}"
-        live, reply, note = self._write_live([], prompt, task, context, "Writing the code")
+        live, reply, note = self._write_live([], prompt, task, context, "Writing the code", room=CODE_TOKENS)
         if live.in_code:  # the end is missing
             live.add("```")
             return live, live.text, "(The program got too long, so its end is missing. Ask for a shorter one.)"
@@ -360,7 +416,7 @@ class PictureAgent:
         return live, reply or f"{NOT_SURE}\n\n{page}", note
 
     def _write_live(self, messages: Sequence[AnyMessage], prompt: str, task: str, context: list[AnyMessage], progress: str,
-                    page: str = "") -> tuple[LiveReply, str, str]:
+                    page: str = "", room: int = 0) -> tuple[LiveReply, str, str]:
         """The first model's answer, shown while it is written: (the live answer, its text, a note). Every sentence outside code is checked
         before it is shown."""
         sent = [SystemMessage(prompt), *(fit_history(_said(context), 2500) if context else []), HumanMessage(task)]
@@ -384,7 +440,7 @@ class PictureAgent:
                 live.finish()
             else:
                 cut_off = False
-                with closing(stream_text(self._teacher, sent)) as chunks:
+                with closing(stream_text(with_output_cap(self._teacher, room) if room else self._teacher, sent)) as chunks:
                     for chunk in chunks:
                         live.feed(str(chunk.content))
                         cut_off = cut_off or was_cut_off(chunk)

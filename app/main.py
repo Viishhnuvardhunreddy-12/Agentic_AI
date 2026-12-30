@@ -47,6 +47,7 @@ from app.security.audit import AuditLog
 from app.security.permissions import PathGuard, PermissionDenied
 from app.tools.document_tools import TYPE_FOLDERS, DocumentTools
 from app.tools.ocr import TextReader
+from app.tools.picture_code import keeps_counting
 from app.tools.pictures import PictureStore, text_of
 from app.tools.plain_math import plain_math
 from app.terminal_text import TerminalText
@@ -222,7 +223,7 @@ def build_picture_agent(settings: Settings, guard: PathGuard, audit: AuditLog, s
     limit = settings.picture_max_tokens
 
     def look(messages):  # made when needed: most sessions never use it
-        return make_llm_text_writer(eyes.model(max_tokens=limit))(messages)
+        return make_llm_text_writer(eyes.model(max_tokens=limit), keeps_counting)(messages)
 
     return PictureAgent(store, audit, guard, TextReader(), eyes, look=look, from_text=make_llm_text_writer(
         make_chat_model(settings, temperature=0.1, max_tokens=limit)),

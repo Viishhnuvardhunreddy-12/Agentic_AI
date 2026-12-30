@@ -9,15 +9,18 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 
+from app.tools.fuzzy import best_match
+from app.tools.graph_program import LANGUAGES, Item, Look, read_item
 from app.tools.plain_math import plain_math
 
-_LANGUAGE = (r"(?:python|matplotlib|numpy|plotly|html|css|java\s?script|js|java|type\s?script|react|c\+\+|c#|sql|matlab|php|bash|kotlin|swift|"
-             r"golang|rust)")
+_LANGUAGE = (r"(?:python|matplotlib|numpy|plotly|html|css|java\s?script|js|java|type\s?script|react|c\+\+|cpp|c#|sql|matlab|php|bash|kotlin|swift|"
+             r"golang|rust|c(?=\s+(?:code|program|language|script)))")
 _CODE = r"(?:" + _LANGUAGE + r"|(?<!bar )(?<!pin )(?<!zip )(?<!qr )(?<!area )(?<!coupon )(?<!promo )(?<!postal )(?<!ifsc )(?:code|script|program))"
 _WANTED = re.compile(
     r"\b(?:give|write|make|create|generate|build|convert|turn|translate|draw|plot|render|reproduce|recreate|need|want|provide|send|show\s+me|get)\b.*?"
     r"\b" + _CODE + r"(?!\w)|"
     r"^\W*(?:the\s+)?" + _LANGUAGE + r"\s+(?:code|script|program)\b|"
+    r"\b(?:write|code|program)\s+(?:it|this|that|the\s+\w+)?\s*in\s+c\b|"
     r"\b" + _CODE + r"\s+(?:likho|likh\s*do|bana\s*do|banao|do|dedo|rayi|ivvu)\b", re.I | re.S)
 _ABOUT_CODE = re.compile(r"^\W*(?:what|which|why|who|where|when|how\s+(?!can\s+i\s+draw)|does|do|is|are|explain|describe|summari[sz]e)\b|"
                          r"\b(?:summary|explanation|meaning|output)\s+of\b", re.I)
@@ -29,8 +32,60 @@ def asks_for_code(text: str) -> bool:
     return bool(_WANTED.search(text)) and not _ABOUT_CODE.search(text) and not _DOCUMENT.search(text)
 
 
+_NAMES = [(r"c\+\+|\bcpp\b|\bc\s?plus\s?plus\b", "C++"), (r"\bc#|\bc\s?sharp\b", "C#"), (r"\b(?:python|py|matplotlib|numpy|plotly)\b", "Python"),
+          (r"\b(?:java\s?script|js|canvas)\b", "JavaScript"), (r"\btype\s?script\b", "TypeScript"), (r"\breact\b", "React"), (r"\bjava\b", "Java"),
+          (r"\bhtml\b", "HTML"), (r"\bcss\b", "CSS"), (r"\bsql\b", "SQL"), (r"\bmatlab\b", "MATLAB"), (r"\bphp\b", "PHP"), (r"\bbash\b", "Bash"),
+          (r"\bkotlin\b", "Kotlin"), (r"\bswift\b", "Swift"), (r"\bgolang\b", "Go"), (r"\brust\b", "Rust"),
+          (r"\bc\s+(?:code|program|language|script)\b|\b(?:write|code|program)\s+(?:it|this|that|the\s+\w+)?\s*in\s+c\b|\bcode\b.*\bin\s+c\b", "C")]
+
+
+def wanted_language(text: str) -> str:
+    """The programming language a message names, "" for none. "C" alone could be Celsius or a vitamin."""
+    return next((name for pattern, name in _NAMES if re.search(pattern, text, re.I)), "")
+
+
+def program_language(reply: str) -> str:
+    """The language of the program in an answer."""
+    m = _BLOCK.search(reply)
+    return "" if m is None else {"c": "C", "cpp": "C++", "c++": "C++"}.get(m[1].lower()) or wanted_language(m[1])
+
+
+_ORDINARY = frozenset(
+    "a above all an and any as attached axes axis below by c can chart code colors colours complete copy could cpp create curve curves do draw drawing drawn draws "
+    "equation equations exact exactly existing figure following for formula formulas from full functions generate get give given graph graphs have here how i image images "
+    "in into is it its language lines make matplotlib me my need now numpy of on our photo pic picture please plot plots plotted plotting pls points program provide "
+    "python recreate render reproduce same script see send share show shown so that the their then there these this to turn us use used using want what which "
+    "will with work working would write you your likho do dedo bana banao".split())
+
+
+def only_the_drawing(question: str) -> bool:
+    """True when the program should just draw what is in the picture: no other wish ("dashed lines", "with a title")."""
+    words = re.findall(r"[^\W\d_]+", question.lower())
+    known = [w for w in _ORDINARY if len(w) >= 4]
+    return not re.search(r"\d", question) and all(w in _ORDINARY or best_match(w, known) is not None for w in words)
+
+
+_RANGE = re.compile(r"(?:\b(?:from|between|range|of)\s+)*[-−–]\s*(\d+(?:\.\d+)?)\s*(?:to|until|till|and|\.\.+|,)\s*\+?(\d+(?:\.\d+)?)(?![\w.])", re.I)
+_LOOK_WORDS = re.compile(r"\b(?:x|y|a|bit|little|more|much|range|window|limits?|again|but|now|instead|line|bigger|the)\b", re.I)
+
+
+def wished_look(question: str, now: Look) -> Look | None:
+    """What code can change by itself: thicker or thinner lines, other axes. None when the user wishes something else too."""
+    limit, width, rest = now.limit, now.width, re.sub(r"(?<!\w)" + _LANGUAGE + r"(?!\w)", " ", question, flags=re.I)
+    if m := _RANGE.search(rest):
+        if float(m[1]) != float(m[2]) or not float(m[1]):
+            return None
+        limit, rest = float(m[1]), rest[:m.start()] + rest[m.end():]
+    for pattern, change in ((r"\b(?:thick(?:er)?|bold(?:er)?|wider)\b", 1.8), (r"\b(?:thin(?:ner)?)\b", 1 / 1.8)):
+        if re.search(pattern, rest, re.I):
+            width, rest = min(12.0, max(0.5, round(width * change, 1))), re.sub(pattern, " ", rest, flags=re.I)
+    if limit is not None and (m := re.search(r"\bzoom\s+(in|out)\b", rest, re.I)):
+        limit, rest = limit * (2 if m[1].lower() == "out" else 0.5), rest[:m.start()] + rest[m.end():]
+    return Look(limit, width) if only_the_drawing(_LOOK_WORDS.sub(" ", rest)) else None
+
+
 _CHANGE = re.compile(r"^\W*(?:(?:please|pls|now|ok(?:ay)?|then|and|also|can|could|you)\s+)*(?:make|change|add|remove|delete|use|fix|correct|repair|draw|put|"
-                     r"increase|decrease|rename|replace|set|show|hide|label|colou?r|move|shorten|continue)\b|"
+                     r"increase|decrease|rename|replace|set|show|hide|label|colou?r|move|shorten|continue|zoom|thick\w*|thin\w*|bold\w*|axes|with|without)\b|"
                      r"\b(?:error|traceback|exception|doesn'?t\s+(?:work|run)|not\s+(?:working|running))\b", re.I)
 
 
@@ -61,10 +116,57 @@ def _bare(formula: str) -> str:
     return re.sub(r"[\s$^*{}\\·×_]|\\left|\\right", "", text)
 
 
+_NUMBER_LINE = re.compile(r"[\s$]*([-−]?\d+(?:\.\d+)?)[\s$]*")
+
+
+def without_counting(text: str) -> str:
+    """Without the numbers along an axis: five and more lines with nothing but a number, always the same step apart. The
+    picture model sometimes goes on counting (from 6 to -179, 30 Dec 2026)."""
+    lines, kept, run = text.split("\n"), [], []
+
+    def close() -> None:
+        kept.extend([] if len(run) >= 5 else (line for line, _ in run))
+        run.clear()
+
+    for line in lines:
+        m = _NUMBER_LINE.fullmatch(line)
+        if m is None:
+            close()
+            kept.append(line)
+            continue
+        value = float(m[1].replace("−", "-"))
+        if len(run) >= 2 and abs((value - run[-1][1]) - (run[1][1] - run[0][1])) > 1e-6:
+            last = run[-1]
+            close()
+            if kept and kept[-1] == last[0]:
+                kept.pop()
+                run.append(last)
+        run.append((line, value))
+    close()
+    return "\n".join(kept).strip()
+
+
+def keeps_counting(text: str) -> bool:
+    """The end of a text is a long run of such numbers."""
+    tail = text.rstrip().rsplit("\n", 13)[1:-1]  # the last line may not be finished
+    return len(tail) == 12 and not without_counting("\n".join(tail))
+
+
+def formula_lines(copy: str) -> list[str]:
+    return [line for ln in copy.splitlines() if (line := ln.strip().removeprefix("- ").strip()) and _is_whole(line)]
+
+
+def is_measured(copy: str, colours: Sequence[str]) -> bool:
+    """A list with a coloured sign for each formula: then it is complete."""
+    return bool(colours) and len(formula_lines(copy)) == len(colours)
+
+
 def _is_whole(line: str) -> bool:
     """A complete equation or a point, not half of one from the edge of a part."""
+    if read_item(line) is not None:  # also "11x^3 - 2x + 1.9", which a graph calculator draws without "y ="
+        return True
     bare = _bare(line)
-    left, equals, right = bare.partition("=")
+    left, equals, right = re.sub(r"\\(?:leq?|geq?|lt|gt)|[<>≤≥]", "=", bare).partition("=")
     if equals:
         return bool(left and right) and left[0] not in "+)/" and right[-1] not in "+-(/="
     return bool(re.fullmatch(_POINT, bare))
@@ -87,11 +189,12 @@ def merge_copies(copies: Sequence[str], colours: Sequence[Sequence[str]], read: 
     invents formulas for curves (30 Dec 2026)."""
     parts = [[line.strip().removeprefix("- ").strip() for line in copy.splitlines() if line.strip()] for copy in copies]
     whole = [[line for line in lines if _is_whole(line)] for lines in parts]
-    if sum(map(len, whole)) < 3:
+    measured = [is_measured(copy, found) for copy, found in zip(copies, colours)]
+    others = [line for lines in parts for line in lines if not _is_whole(line) and len(line) > 2 and not _NUMBER_LINE.fullmatch(line)]
+    if not any(measured) and (not any(whole) or sum(map(len, whole)) < 3 and others):
         seen: set[str] = set()
         return "\n".join(line for lines in parts for line in lines if not (line.lower() in seen or seen.add(line.lower())))
     known = [_bare(line) for lines in whole for line in lines]
-    measured = [bool(lines) and len(found) == len(lines) for lines, found in zip(whole, colours)]
     seen_in = Counter(bare for lines in whole for bare in {_bare(line) for line in lines})
     reader = _bare(read)
     merged, there = [], set()
@@ -99,7 +202,8 @@ def merge_copies(copies: Sequence[str], colours: Sequence[Sequence[str]], read: 
         names = list(found) if is_list else [""] * len(lines)
         for line, colour in zip(lines, names):
             bare = _bare(line)
-            half = "=" in bare and any(k != bare and k.endswith(bare) and k[-len(bare) - 1] in "+-0123456789xyz)" for k in known)
+            half = any(k != bare and k.endswith(bare) and k[-len(bare) - 1] in "+-0123456789xyz)" for k in known) if "=" in bare else (
+                any(k != bare and k.startswith(bare) for k in known))
             witness = is_list or not any(measured) or seen_in[bare] > 1 or bare in reader
             if bare not in there and not half and witness:
                 there.add(bare)
@@ -141,6 +245,26 @@ def code_notes(reply: str, page: str) -> list[str]:
     if lost:
         notes.append(f"(I can't find this in the program: {'; '.join(lost)}. Say: add {lost[0]})")
     return notes
+
+
+# ---------------------------------------------------------------- the answer with a program written by code
+_HOW = {
+    "Python": ("python", "graph.py", "python3 graph.py", "It needs matplotlib. If that is missing: sudo apt install python3-matplotlib"),
+    "C": ("c", "graph.c", "gcc graph.c -o graph -lm && ./graph",
+          "It writes the drawing into the file graph.svg, which opens in your browser. If gcc is missing: sudo apt install gcc"),
+    "C++": ("cpp", "graph.cpp", "g++ graph.cpp -o graph && ./graph",
+            "It writes the drawing into the file graph.svg, which opens in your browser. If g++ is missing: sudo apt install g++")}
+
+
+def program_reply(program: str, language: str, items: Sequence[Item], asked: str = "") -> str:
+    """The answer around a program from app.tools.graph_program. `asked`: the language the user wanted instead."""
+    instead = f"I can't write this reliably in {asked}, only in {', '.join(LANGUAGES[:-1])} and {LANGUAGES[-1]}. So here it is in {language}. " if asked else ""
+    fence, name, run, more = _HOW[language]
+    curves, points = sum(i.kind != "point" for i in items), sum(i.kind == "point" for i in items)
+    what = " and ".join(f"{n} {word}{'s' if n > 1 else ''}" for n, word in ((curves, "formula"), (points, "point")) if n)
+    assumed = "".join(f" I read {i.shown} as y = {i.shown}." for i in items if i.assumed)
+    return (f"{instead}This {language} program draws the {what} from your picture.{assumed}\n\n```{fence}\n{program}```\n\n"
+            f"Save it as {name} and run it with this command:\n\n```bash\n{run}\n```\n\n{more}")
 
 
 def _bare_code(code: str) -> str:

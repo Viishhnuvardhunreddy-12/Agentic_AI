@@ -5,7 +5,7 @@ stopped while it is written, and never saved or shown."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing
 from typing import Any
 
@@ -59,8 +59,9 @@ def what_to_do(asked: str) -> str:
     return "Please ask again, perhaps for a shorter text."
 
 
-def stream_text(llm: BaseChatModel, messages: Sequence[AnyMessage]) -> Iterator[Any]:
-    """The model's chunks; raises WentInCircles as soon as it repeats itself (Ollama then stops too)."""
+def stream_text(llm: BaseChatModel, messages: Sequence[AnyMessage], also: Callable[[str], bool] | None = None) -> Iterator[Any]:
+    """The model's chunks; raises WentInCircles as soon as it repeats itself (Ollama then stops too). `also`: another sign
+    that the text went wrong; then the chunks just end."""
     text, checked = "", 0
     with closing(llm.stream(list(messages))) as chunks:
         for chunk in chunks:
@@ -69,4 +70,7 @@ def stream_text(llm: BaseChatModel, messages: Sequence[AnyMessage]) -> Iterator[
                 checked = len(text)
                 if goes_in_circles(text):
                     raise WentInCircles("The text went round in circles.")
+                if also is not None and also(text):
+                    yield chunk
+                    return
             yield chunk

@@ -263,9 +263,9 @@ def make_llm_sheet_editor(llm: BaseChatModel) -> SheetEditor:
     return _structured(llm, SheetEdits)
 
 
-def make_llm_text_writer(llm: BaseChatModel) -> TextWriter:
+def make_llm_text_writer(llm: BaseChatModel, also: Callable[[str], bool] | None = None) -> TextWriter:
     def call(messages: Sequence[AnyMessage]) -> str:
-        return "".join(str(chunk.content) for chunk in stream_text(llm, messages))  # stops a loop early
+        return "".join(str(chunk.content) for chunk in stream_text(llm, messages, also))  # stops a loop early
 
     return call
 

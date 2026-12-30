@@ -986,6 +986,27 @@ models; Gemma also read one formula of five, named every colour wrongly, and Tes
 - A picture whose text is sure (a login page) is described by Gemma (`DRAWN_PROMPT`) and qwen gets text + description.
 - `refuses`: when Gemma still says it can't, the first model does the task from the text (`MAKE_PROMPT`).
 
+### Programs for graphs are written by code (30 Dec 2026, 1503 tests)
+
+Laptop, second graph: "give me the c code for the above image to plot" gave Python, without the third formula, red and blue swapped, 11x³ - 2x + 1.9
+as vertical lines, and the "text in the picture" counted from 6 to -179; 49 s. Causes: no code looked at the language; a formula without "=" didn't
+count, so the measured list was thrown away; the picture model goes on counting along an axis. With perfect input qwen's C program was still wrong
+(a quarter of the circle, upside down).
+
+- `app/tools/graph_program.py`: a small formula reader (LaTeX -> tree; anything it doesn't know -> None) and builders for **Python (matplotlib) and C/C++
+  (standard library only, writes graph.svg)**. Programs come from the tree, never from the picture's text. `view` picks axes that show every curve.
+  The tests compile and run the C program and compare the drawn points with the formulas.
+- `PictureAgent._write_code`: a plain request (`only_the_drawing`) in one of these languages -> that program, no model. `wished_look`: thicker or
+  thinner lines, other axes, zoom are changed by code too, starting from the last program (`look_of`). Other wishes ("a title") -> qwen gets the
+  correct program (`<correct_program>`) to change. Other languages -> an honest sentence and the Python program: qwen's Java was broken and unfinished
+  although it had the correct C program to translate. `wanted_language` ("c" only next to code/program/write).
+- `app/tools/graph_check.py`: **the drawing decides which reading is right**. Gemma misreads differently for each cut (√(x² + 2y²) = 10, x⁵ for x³, y'' for y), no
+  cut is always right. The right formulas pass through the pixels of their colour, all at one scale. First reading confirmed -> done; else `list_crops`
+  are read and the best reading of each row is taken; still not confirmed -> `COMPARE`. Pure Python, about a second.
+- Only the part with the list is looked at once it is measured (faster, and nothing is invented for the drawing).
+- `without_counting`, `keeps_counting`: numbers along an axis are left out, and the model is stopped when it counts on.
+- Known: the check needs both axes in the picture and the same scale on both; inequalities, sliders (a, b) and domains {0<x<2} go to the model.
+
 ## Testing with the real model in a cloud session
 
 Fake models missed all of the above. The laptop's exact model is on Docker Hub (allowed there):
@@ -1006,7 +1027,7 @@ app/
   terminal_text.py     a reply in the terminal
   agents/              supervisor and specialist subgraphs
   tools/               document, file_requests, letters, pdf_fonts, sheet_edits, web, clock, fuzzy, pictures, ocr,
-                       text_table, plain_math, picture_look, picture_code
+                       text_table, plain_math, picture_look, picture_code, graph_program, graph_check
                        (pure Python, validated; ocr calls the program tesseract with fixed arguments)
   security/            permissions.py, approvals.py, audit.py
   memory/              checkpointer.py, memory_requests.py, memory_store.py, promises.py,
@@ -1052,6 +1073,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Structured answers: layout rules, KaTeX, whole formulas, longer answers | built 30 Dec 2026 (1311 tests), checked with the real models in the cloud; laptop check next |
 | + | Saving an answer: word for word, in several formats at once | built 30 Dec 2026 (1351 tests), checked with the real models in the cloud; laptop check next |
 | + | Code from a picture: enlarged parts, measured colours, qwen writes the program | built 30 Dec 2026 (1392 tests), checked with the real models in the cloud; laptop check next |
+| + | Programs for graphs written by code (Python, C, C++), formulas checked against the drawing | built 30 Dec 2026 (1503 tests), both laptop pictures right with the real models in the cloud, C program compiled and run; laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

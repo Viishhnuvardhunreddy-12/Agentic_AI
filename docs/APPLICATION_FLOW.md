@@ -659,6 +659,8 @@ Agentic_AI/
 │   │   ├── file_requests.py   which formats a message asks for; whether it only wants the answer above saved
 │   │   ├── picture_look.py    enlarged parts of a picture; the colours of a list, measured by code
 │   │   ├── picture_code.py    is code wanted, what was read, is it all in the program (never run)
+│   │   ├── graph_program.py   reads formulas and writes the Python, C or C++ program for a graph (no model)
+│   │   ├── graph_check.py     does each formula pass through the curve of its colour?
 │   │   ├── pictures.py        PictureStore: checks and keeps pictures; finds one by name
 │   │   ├── ocr.py             TextReader: the text in a picture (Tesseract)
 │   │   ├── text_table.py      the table in that text, for Excel, Word and PDF
@@ -698,7 +700,7 @@ Agentic_AI/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
 │   ├── router_eval.py         real router on 31 prompts + 22 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     1392 unit tests, fake models, no Ollama needed
+├── tests/                     1503 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -758,6 +760,8 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_ocr.py`, `test_pictures.py`, `test_text_table.py` | The text of a picture row by row (tilted and dark ones too, with the real Tesseract when installed); only pixels are kept; other files refused; found by name only in the allowed folders |
 | `test_save_as_files.py` | "Put this in a document and a pdf": the answer above word for word, a file for each format; no document with only a title; an old picture stays out of it |
 | `test_picture_code.py` | "Give me the python code to draw this": enlarged parts, measured colours, no invented formulas, checks on the program, later changes |
+| `test_graph_program.py` | Formulas are understood; the C and C++ programs are compiled and run, and what they draw is compared with the formulas |
+| `test_graph_check.py` | The drawing confirms a formula or picks the right one of several readings |
 | `test_structured.py` | A formula over several lines arrives whole; code and tables keep their lines; what the terminal, the voice and documents make of it; the conversation is cut to what fits |
 | `test_plain_math.py` | Formulas become readable, money and code stay; a page of maths is recognised, a bill or a program isn't; wrong signs |
 | `test_picture_agent.py`, `test_web_pictures.py` | Numbers that aren't in the text are left out; follow-up questions; files and letters from a picture; what happens without Gemma or Tesseract; sending, showing and deleting pictures on the web page |

@@ -110,6 +110,7 @@ Type these at the `you>` prompt.
 | `Put that into a PDF` | Saves the assistant's previous answer as a new PDF in `generated_documents/pdfs/`. |
 | `Write a letter in Hindi to Rahul as a PDF` | A Hindi PDF in `generated_documents/pdfs/`, letters joined correctly (Noto fonts). Word files work too. Hindi is usable but worth checking before you send it. |
 | `Write a letter to my friend in Telugu` / `translate it to Telugu` | Written by the second model, Gemma 4 (it takes a few seconds to load; the page says so). Without that model the default one tries, and the reply says how to install it. |
+| Attach a picture: `give me the c code to draw this` | The same in C or C++. The program writes the drawing into `graph.svg`, which opens in the browser. Then `now in python` gives the other version. |
 | Attach a picture: `give me the python code to draw this` | Writes a program that draws the graph in the picture. Also `write the HTML for this login page`. Then, for example, `make the lines thicker`. The assistant never runs the program; you do. |
 | `Put this in a document and a PDF` / `save it as Word and PDF` | Saves the answer above word for word, once in each format you name. |
 | `Translate this to English and save it as a PDF` | Writes the new text and saves it. |

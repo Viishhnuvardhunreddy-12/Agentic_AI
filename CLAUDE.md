@@ -644,8 +644,7 @@ design:
   chat, multi_step -> document ("convert 74 F to C and put it in a PDF" still makes the PDF).
 - Chat prompt: do maths and conversions without the web, use the number already in the
   conversation, one sentence with the short working, at most two decimals, units as words
-  (spoken). The model does the arithmetic (no converter in code; add one if the laptop shows
-  wrong sums, like the spreadsheet totals).
+  (spoken). Since 30 Dec 2026 code does the arithmetic ("Exact arithmetic" below).
 - Checked in the cloud: tests, and the real terminal chat against a fake Ollama whose router
   ALWAYS says research: conversions and sums went to chat (0.0 s, no router call), "please look up
   ..." to research by code, "the temperature in tirumala" to the router. Laptop next: the router
@@ -1023,7 +1022,22 @@ Cause: keyword rules, and in doubt the picture. On 111 requests in 11 situations
 - **Test like this, not with single sentences**: `python -m benchmarks.real_world` (requests in 11 situations -> who gets them, with the real model). Write new
   cases before a fix, and let someone who hasn't seen the rules write a second set.
 - Graph programs: also Java and JavaScript/HTML by code (a pixel is coloured where a formula changes its sign); Go, C#, Rust ... are translated by
-  qwen from the short Java program.
+  qwen from the short Java program, with the note that it can't be checked (the real model's Go didn't compile).
+- `program_note`: next to a request for a program stands its language (chosen by code: named, or the last program's) and "one block that runs as it is". In the
+  long system prompt it was overlooked (function and example in two blocks), and a note that listed languages turned Python into C++.
+- `_about_the_picture`: the picture agent sees only its own turns. `surely_changes`: "who is the ceo of ..." is searched without asking.
+- Answers checked by running them (real qwen, 30 Dec 2026): Python, Java, C, Rust, Go, JavaScript, PHP, Bash for everyday tasks all ran.
+
+### Exact arithmetic (30 Dec 2026)
+
+Found by reading whole answers: "emi for 5 lakh loan at 9% for 3 years" had the right formula and a wrong result (16,054.50 for 15,899.87).
+
+- `app/tools/calculator.py`: `calculate` reads an expression with the formula reader of graph_program (no eval). The model only writes the calculation
+  (`make_calculation`: 0 of 16 texts with numbers became one by mistake), code works it out, and the result stands next to the request (`result_note`). A result that is
+  missing in the answer is added ("**Exact result:** ...").
+- `known_calculation`: a loan's monthly payment and temperatures are written by code (the model wrote 7 years as 72 months). `comes_from`: a whole number
+  that is neither in the message nor a constant -> no calculation, the model answers as before. `with_plain_numbers`: 40 lakh -> 4000000.
+- Known: the model can still set up a calculation wrongly ("9 lakh per year, 20% deducted, monthly" without / 12); the answer shows the formula and the numbers.
 
 ## Testing with the real model in a cloud session
 
@@ -1045,7 +1059,7 @@ app/
   terminal_text.py     a reply in the terminal
   agents/              supervisor and specialist subgraphs
   tools/               document, file_requests, letters, pdf_fonts, sheet_edits, web, clock, fuzzy, pictures, ocr,
-                       text_table, plain_math, picture_look, picture_code, graph_program, graph_check
+                       text_table, plain_math, picture_look, picture_code, graph_program, graph_check, calculator
                        (pure Python, validated; ocr calls the program tesseract with fixed arguments)
   security/            permissions.py, approvals.py, audit.py
   memory/              checkpointer.py, memory_requests.py, memory_store.py, promises.py,

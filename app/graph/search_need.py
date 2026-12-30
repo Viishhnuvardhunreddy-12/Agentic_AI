@@ -104,6 +104,23 @@ def is_rewording(text: str) -> bool:
     return bool(_REWORK_EARLIER.search(text))
 
 
+_POST = (r"(?:ceo|cto|cfo|chairman|chairperson|president|vice\s+president|prime\s+minister|pm|cm|chief\s+minister|minister|governor|mayor|(?:king|queen)(?=\s+of)|pope|captain|coach|"
+         r"owner|mp|mla)")
+_RELEASE = r"(?:versions?|releases?|updates?|models?|lts|prices?|rates?|news|scores?|rankings?|salary|population|status)"
+_SURELY_NOW = re.compile(
+    r"\bwho(?:['’]?s|\s+is|\s+are)?\s+(?:now\s+)?(?:the\s+)?(?:(?:current|new|present)\s+)?(?:\w+\s+){0,2}?" + _POST + r"\b|\bwho\s+(?:owns|runs|leads|heads)\b|"
+    r"\b(?:latest|current|newest|most\s+recent)\s+(?:\S+\s+){0,4}?" + _RELEASE + r"\b|"
+    r"\b" + _RELEASE + r"\s+(?:\S+\s+){0,3}?(?:latest|newest|now|today|right\s+now)\b|"
+    r"\b(?:today|tomorrow|tonight|yesterday)['’]?s?\b.*\b(?:news|weather|match|score|price|rate|holiday)\b|"
+    r"\b(?:news|weather|match|score|price|rate|holiday|traffic)\b.*\b(?:today|tomorrow|tonight|yesterday|now|on\s+\w+day|this\s+(?:week|weekend|month|year))\b", re.I)
+
+
+def surely_changes(text: str) -> bool:
+    """Certain without asking a model: "who is the ceo of google", "latest java version", "is there a holiday on monday". An old answer from
+    the model's memory would be worse than one search too many."""
+    return bool(_SURELY_NOW.search(text))
+
+
 def may_change(text: str) -> bool:
     """Words of today ("current", "latest", "version", "price"): worth asking whether the web is needed."""
     return bool(_LIVE.search(text) or re.search(r"\b(?:latest|newest|now|nowadays|recent(?:ly)?|new|aaj|abhi|20[2-9]\d)\b", text, re.I))

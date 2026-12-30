@@ -110,7 +110,10 @@ Type these at the `you>` prompt.
 | `Put that into a PDF` | Saves the assistant's previous answer as a new PDF in `generated_documents/pdfs/`. |
 | `Write a letter in Hindi to Rahul as a PDF` | A Hindi PDF in `generated_documents/pdfs/`, letters joined correctly (Noto fonts). Word files work too. Hindi is usable but worth checking before you send it. |
 | `Write a letter to my friend in Telugu` / `translate it to Telugu` | Written by the second model, Gemma 4 (it takes a few seconds to load; the page says so). Without that model the default one tries, and the reply says how to install it. |
-| Attach a picture: `give me the c code to draw this` | The same in C or C++. The program writes the drawing into `graph.svg`, which opens in the browser. Then `now in python` gives the other version. |
+| `emi for 5 lakh loan at 9% for 3 years` / `1250 split by 3` / `2499 with 30% off` | Calculated exactly by the app; the answer shows the formula and the numbers. |
+| `java code for bubble sort` / `now the same in c` / `make it faster` | Programs in any language, written in the chat. "The same" means the last program, whatever was discussed before it. |
+| `fix this code: ...` / paste an error message | Says what is wrong and gives the corrected code. |
+| Attach a picture: `give me the c code to draw this` | The same in C, C++, Java or for the browser (HTML). The program writes the drawing into `graph.svg`, which opens in the browser. Then `now in python` gives the other version. |
 | Attach a picture: `give me the python code to draw this` | Writes a program that draws the graph in the picture. Also `write the HTML for this login page`. Then, for example, `make the lines thicker`. The assistant never runs the program; you do. |
 | `Put this in a document and a PDF` / `save it as Word and PDF` | Saves the answer above word for word, once in each format you name. |
 | `Translate this to English and save it as a PDF` | Writes the new text and saves it. |
@@ -235,6 +238,7 @@ Unit tests use fake models: no Ollama or internet needed. Evaluations use the re
 | `pytest tests/test_pdf_indic.py` | Checks Hindi and Telugu documents: the right fonts, joined letters, every word reads back. An `s` (skipped) means the Noto fonts are missing. |
 | `pytest tests/test_memory_requests.py tests/test_memory_store.py tests/test_memory_agent.py tests/test_conversations.py` | Checks the memory: what counts as "remember ...", that facts never reach a web search, and that a deleted conversation is really gone from the file. |
 | `pytest tests/test_app_lines.py tests/test_letters.py tests/test_loops.py` | Checks that the model can't make up a "Saved ..." line, that letters saved as files look like letters, and that a text that repeats itself is stopped. |
+| `python -m benchmarks.real_world` | Sends 299 real requests in 12 situations (after a graph picture, a bill, an email, a saved PDF ...) through the supervisor and lists the ones that go to the wrong part. A few minutes; add a situation, e.g. `bill`, for only that one. |
 | `python -m benchmarks.router_eval` | Checks that the router sends 31 sample messages to the right agent (chat, research, document, multi_step; conversions and simple questions must NOT be searched, an email without a file is chat), and 22 messages that code decides (file requests get the fixed reply, "look up ..." is searched, conversions and "email likho" go to chat, "remember ..." goes to the memory). |
 | `python -m benchmarks.document_agent_eval` | Checks document reading and writing, incl. hidden-instruction files. |
 | `python -m benchmarks.doc_parse_probe` | Shows the raw JSON the model writes for document requests (diagnosis). |

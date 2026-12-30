@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Does every kind of request reach the right part of the app? Real requests in 11 situations (after a graph picture, a bill, an
+"""Does every kind of request reach the right part of the app? Real requests in 12 situations (after a graph picture, a bill, an
 email, a saved PDF ...), decided by the app's own supervisor step with the real model.
 
 Why: on 30 Dec 2026 "give me the java code for the printing fibonacci series" was answered as if it were about the graph
@@ -53,6 +53,10 @@ def situations() -> dict[str, list[AnyMessage]]:
         "graph_other_code": graph + [HumanMessage("write a python program to check if a number is prime"),
             AIMessage("This program checks whether a number is prime.\n\n```python\ndef is_prime(n):\n    if n < 2:\n        return False\n    for i in range(2, int(n**0.5) + 1):\n        if n % i == 0:\n            return False\n    return True\n\nprint(is_prime(29))\n```\n\nRun it with `python3 prime.py`.")],
         "bill": about("what is the total", NAME, BILL, "The total is Rs 957.00."),
+        "bill_other_code": about("what is the total", NAME, BILL, "The total is Rs 957.00.") + [
+            HumanMessage("write a python program to calculate the total of a list with gst"),
+            AIMessage("This program adds the prices and the GST.\n\n```python\nprices = [100, 250, 40]\nrate = 18\ntotal = sum(prices) * (1 + rate / 100)\n"
+                      "print(f\"Total with GST: {total:.2f}\")\n```\n\nRun it with `python3 total.py`.")],
         "maths_page": about("explain this", NAME, MATHS, "This page finds the eigenvalues and eigenvectors of a 2x2 matrix.\n\n## Step 1: Write the characteristic equation\n\n$$\\det(A - \\lambda I) = (6 - \\lambda)^2 - 4 = 0$$\n\n## Step 2: Solve it\n\n$6 - \\lambda = \\pm 2$, so $\\lambda = 4$ or $\\lambda = 8$.\n\n## Step 3: Find the eigenvectors\n\nFor $\\lambda = 8$ we get $x = y$, for $\\lambda = 4$ we get $x = -y$.\n\n**Answer:** the eigenvalues are 8 and 4, with eigenvectors (1, 1) and (1, -1).", True),
         "photo": about("what is in this picture", NAME, "", "A brown dog is standing on green grass next to a red ball."),
         "email": [HumanMessage("write a leave email to my manager for 2 days fever"),

@@ -36,7 +36,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from app.graph.focus import CURRENT, GENERAL, Judge
 from app.graph.nodes import Router, build_nodes
 from app.graph.routing import code_route, file_management_reply, route_after_supervisor, upgrade_route
-from app.graph.search_need import may_change, previous_turn_saved_a_document, rewrites, skip_needless_research, stands_alone
+from app.graph.search_need import may_change, previous_turn_saved_a_document, rewrites, skip_needless_research, stands_alone, surely_changes
 from app.graph.state import INTENTS, AssistantState
 from app.timing import timed
 
@@ -69,6 +69,7 @@ def build_graph(
     history_tokens: int = 4500,
     telugu: "SecondModel | None" = None,
     need_judge: Judge | None = None,
+    work_out: Judge | None = None,
 ) -> CompiledStateGraph:
     nodes = build_nodes(
         chat_model,
@@ -81,6 +82,7 @@ def build_graph(
         facts=memory_agent.store.prompt if memory_agent is not None else None,
         fill=memory_agent.store.fill if memory_agent is not None else None,
         telugu=telugu,  # writes the answer when Telugu is wanted
+        work_out=work_out,  # the calculation in a message; code does the arithmetic
     )  # the chat node reads the laptop clock itself (app.tools.clock.now_line)
 
     model_router = nodes["supervisor"]
@@ -107,7 +109,10 @@ def build_graph(
                 decided = upgrade_route(decided, state, after_doc)
             # the model said research for a sum, a conversion or a follow-up on an earlier answer
             decided = skip_needless_research(decided, text, earlier, after_doc)
-            if decided["intent"] == "research" and need_judge is not None and (not earlier or stands_alone(text)) and need_judge(text) == GENERAL:
+            if surely_changes(text) and decided["intent"] == "chat" and stands_alone(text):
+                decided = {"intent": "research", "route_reason": "code: the answer changes with time"}
+            elif (decided["intent"] == "research" and need_judge is not None and (not earlier or stands_alone(text)) and not surely_changes(text)
+                  and need_judge(text) == GENERAL):
                 decided = {"intent": "chat", "route_reason": f"{decided.get('route_reason', '')} (asked again: general knowledge)"}
             elif decided["intent"] == "chat" and need_judge is not None and may_change(text) and stands_alone(text) and need_judge(text) == CURRENT:
                 decided = {"intent": "research", "route_reason": f"{decided.get('route_reason', '')} (asked again: it changes with time)"}

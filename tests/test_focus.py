@@ -9,8 +9,11 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.graph.focus import CURRENT, GENERAL, LAST_ANSWER, NEW_TOPIC, PICTURE, focus_question, make_judge
+from app.graph.nodes import program_note
 from app.graph.routing import RouteDecision
+from app.graph.search_need import surely_changes
 from app.graph.workflow import build_graph
+from app.tools.picture_code import wants_a_program
 from app.tools.pictures import picture_message
 from tests.test_picture_agent import BILL, SEEN, Eyes, Kit, Reader, png
 
@@ -107,7 +110,7 @@ def test_general_knowledge_is_not_searched(router):
 
 
 @pytest.mark.parametrize("message, needs, before, intent, asks", [
-    ("who is the ceo of nvidia", CURRENT, (), "research", 1), ("search who wrote hamlet", GENERAL, (), "research", 0), ("how old is he", GENERAL, EARLIER, "research", 0),
+    ("who is the ceo of nvidia", GENERAL, (), "research", 0), ("best phones under 20000", CURRENT, (), "research", 1), ("search who wrote hamlet", GENERAL, (), "research", 0), ("how old is he", GENERAL, EARLIER, "research", 0),
     ("is sunflower oil good for health", GENERAL, EARLIER, "chat", 1), ("who wrote romeo and juliet", "", (), "research", 1)])
 def test_when_the_web_is_asked(router, message, needs, before, intent, asks):
     decided, asked = router(message, "research", needs, before)
@@ -127,8 +130,53 @@ def test_after_a_document_was_made(router, message, intent):
 
 
 @pytest.mark.parametrize("message, needs, intent, asks", [
-    ("current lts version of node js?", CURRENT, "research", 1), ("what is the price of an iphone", CURRENT, "research", 1), ("explain the new syntax of match in python", GENERAL, "chat", 1),
+    ("current lts version of node js?", GENERAL, "research", 0), ("who is the ceo of google", GENERAL, "research", 0), ("which python version is latest", "", "research", 0), ("what is the price of an iphone", CURRENT, "research", 1), ("explain the new syntax of match in python", GENERAL, "chat", 1),
     ("explain recursion with an example", CURRENT, "chat", 0)])
 def test_what_changes_with_time_is_searched(router, message, needs, intent, asks):
     decided, asked = router(message, "chat", needs)
     assert (decided, len(asked)) == (intent, asks)
+
+
+@pytest.mark.parametrize("message, steps", [("what does the green curve show", False), ("which one is the ellipse", False), ("explain this in detail", True), ("solve it", True)])
+def test_a_simple_question_gets_a_short_answer(chat, message, steps):
+    k = chat(PICTURE)
+    k.ask(message)
+    assert k.state["intent"] == "picture" and ("Step 1" in str(SEEN[-1][0].content)) is steps
+
+
+@pytest.mark.parametrize("message, before, whole", [
+    ("java code for bubble sort", "", True), ("python function to reverse a string", "", True), ("now in java", "```python\nx\n```", True), ("make it faster", "```python\nx\n```", True),
+    ("make it faster", "Run every day.", False), ("explain the code", "```python\nx\n```", False), ("what is a python decorator", "", False), ("how do i cook toor dal", "```python\nx\n```", False),
+    ("put this code in a pdf", "```python\nx\n```", False), ("my python code gives IndexError what to do", "", False), ("java vs python which is better", "", False)])
+def test_when_a_whole_program_is_wanted(message, before, whole):
+    assert wants_a_program(message, before) is whole
+
+
+def test_the_note_is_next_to_the_request_and_not_kept(chat):
+    k = chat(NEW_TOPIC)
+    k.ask("java code for bubble sort")
+    assert SEEN[-1][-1].content.startswith("java code for bubble sort") and "ONE ``` code block" in SEEN[-1][-1].content
+    assert k.state["messages"][-2].content == "java code for bubble sort"
+
+
+@pytest.mark.parametrize("text, before, language, complete", [
+    ("java code for bubble sort", "", "Java", "public class"), ("make it faster", "Here:\n```python\nx\n```", "Python", ""), ("same in c", "```java\nx\n```", "C", "includes and main"), ("isko c me likho", "```java\nx\n```", "C", "main"),
+    ("can you give me the same code in c", "```java\nx\n```", "C", "includes and main"), ("write a program to sort a list", "", "Python", ""), ("make it faster", "```c\nx\n```", "C", "includes")])
+def test_the_note_names_the_right_language_only(text, before, language, complete):
+    note = program_note(text, before)
+    assert f"Write it in {language}." in note and complete in note
+    assert not any(other in note for other in ("Java", "C++", "Python", "Rust") if other != language)
+
+
+@pytest.mark.parametrize("message", ["who was the first president of india", "who is the king in chess", "what does a ceo do", "write a news article about a school", "who is my manager",
+                                     "make a new version of this email", "the price is wrong in my code", "how to update node version"])
+def test_words_that_only_sound_current(message):
+    assert not surely_changes(message)
+
+
+def test_the_picture_part_sees_only_its_own_turns(chat):
+    k = chat(NEW_TOPIC, PICTURE, text=BILL, answer="The total is 957.00.", asked="what is the total")
+    k.ask("write a python program for gst")
+    k.ask("and how much was the milk?")
+    seen = str(k.eyes.seen[-1])
+    assert k.state["intent"] == "picture" and "what is the total" in seen and "gst" not in seen and "chat answer" not in seen

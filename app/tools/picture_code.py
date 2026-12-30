@@ -19,7 +19,7 @@ _CODE = r"(?:" + _LANGUAGE + r"|(?<!bar )(?<!pin )(?<!zip )(?<!qr )(?<!area )(?<
 _WANTED = re.compile(
     r"\b(?:give|write|make|create|generate|build|convert|turn|translate|draw|plot|render|reproduce|recreate|need|want|provide|send|show\s+me|get)\b.*?"
     r"\b" + _CODE + r"(?!\w)|"
-    r"^\W*(?:the\s+)?" + _LANGUAGE + r"\s+(?:code|script|program)\b|"
+    r"^\W*(?:the\s+)?" + _LANGUAGE + r"\s+(?:code|script|program|function|query|class|command|method|page)\b|"
     r"\b(?:write|code|program)\s+(?:it|this|that|the\s+\w+)?\s*in\s+c\b|"
     r"\b" + _CODE + r"\s+(?:likho|likh\s*do|bana\s*do|banao|do|dedo|rayi|ivvu)\b", re.I | re.S)
 _ABOUT_CODE = re.compile(r"^\W*(?:what|which|why|who|where|when|how\s+(?!can\s+i\s+draw)|does|do|is|are|explain|describe|summari[sz]e)\b|"
@@ -49,6 +49,14 @@ def wanted_language(text: str) -> str:
     return next((name for pattern, name in _NAMES if re.search(pattern, text, re.I)), "")
 
 
+_IN_C = re.compile(r"\b(?:in|into|to)\s+c\b(?!\s*(?:\+|#|\d))|\bc\s+(?:me|mein|mai|lo)\b", re.I)
+
+
+def language_for(text: str, last_answer: str) -> str:
+    """The language a message names; right after a program "now in c" is the language, not Celsius."""
+    return wanted_language(text) or ("C" if "```" in last_answer and _IN_C.search(text) and not re.search(r"\d", text) else "")
+
+
 def program_language(reply: str) -> str:
     """The language of the program in an answer."""
     m = _BLOCK.search(reply)
@@ -60,13 +68,14 @@ _ORDINARY = frozenset(
     "equation equations exact exactly existing figure following for formula formulas from full functions generate get give given graph graphs have here how i image images "
     "in into is it its language lines make matplotlib me my need now numpy of on our photo pic picture please plot plots plotted plotting pls points program provide "
     "python recreate render reproduce same script see send share show shown so that the their then there these this to turn us use used using want what which "
-    "will with work working would write you your likho do dedo bana banao".split())
+    "will with work working would write you your thing version again also instead language should go x y me mein lo likho do dedo bana banao".split())
 
 
 def only_the_drawing(question: str) -> bool:
     """True when the program should just draw what is in the picture: no other wish ("dashed lines", "with a title")."""
     words = re.findall(r"[^\W\d_]+", question.lower())
     known = [w for w in _ORDINARY if len(w) >= 4]
+
     def misspelt(word: str) -> bool:  # "pyhton"; but "pointers" isn't "points", and "compile" isn't "complete"
         near = best_match(word, known, cutoff=0.83)
         return near is not None and abs(len(near) - len(word)) <= 1
@@ -91,6 +100,14 @@ def wished_look(question: str, now: Look) -> Look | None:
     if limit is not None and (m := re.search(r"\bzoom\s+(in|out)\b", rest, re.I)):
         limit, rest = limit * (2 if m[1].lower() == "out" else 0.5), rest[:m.start()] + rest[m.end():]
     return Look(limit, width) if only_the_drawing(_LOOK_WORDS.sub(" ", rest)) else None
+
+
+def wants_a_program(text: str, last_answer: str) -> bool:
+    """Is a whole program the answer: a new one, or the last one changed ("now in java", "make it faster")?"""
+    if is_about_code(text) or _DOCUMENT.search(text):
+        return False
+    names_one = bool(language_for(text, last_answer)) and not re.search(r"\b(?:what|why|how|which|error|exception|difference|vs|versus|learn|better)\b|\?", text, re.I)
+    return asks_for_code(text) or names_one or "```" in last_answer and changes_code(text)
 
 
 _CHANGE = re.compile(r"^\W*(?:(?:please|pls|now|ok(?:ay)?|then|and|also|can|could|you)\s+)*(?:make|change|add|remove|delete|use|fix|correct|repair|draw|put|"

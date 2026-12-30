@@ -342,6 +342,16 @@ class AssistantState(TypedDict, total=False):
 
 ## A6. The router (supervisor) in detail
 
+Who gets a message is decided in this order (the first that fits):
+
+1. **Code:** a picture is attached; "remember ...", "what is my name"; time and date.
+2. **There is a picture in the conversation:** the model that is loaded answers one short question (`focus.py`): is the message about the picture, about the
+   last answer, or a new topic? Only what is certainly about the picture goes to the picture agent. In doubt the chat answers: it has the
+   conversation, the last program and the picture's text.
+3. **Code:** file management, "search ...", an email or letter to write, sums and conversions.
+4. **The router model** (below). Then code and one more short question correct it: "document" without a word for a file is chat; a search nobody asked
+   for only happens when the answer needs today's internet, and a changing fact ("current LTS version") is searched although the router said chat.
+
 ```mermaid
 flowchart TD
     A["state.messages<br/>(entire conversation)"] --> B["filter: Human + AI only"]
@@ -657,6 +667,7 @@ Agentic_AI/
 │   │   │                      writers, type folders, find_document()
 │   │   ├── pdf_fonts.py       fonts per script (DejaVu, Noto Devanagari/Telugu), HarfBuzz shaping
 │   │   ├── file_requests.py   which formats a message asks for; whether it only wants the answer above saved
+│   │   ├── calculator.py      exact arithmetic for the chat; the model only writes down the calculation
 │   │   ├── picture_look.py    enlarged parts of a picture; the colours of a list, measured by code
 │   │   ├── picture_code.py    is code wanted, what was read, is it all in the program (never run)
 │   │   ├── graph_program.py   reads formulas and writes the Python, C or C++ program for a graph (no model)
@@ -682,6 +693,7 @@ Agentic_AI/
 │   │   ├── layout.py          LAYOUT: how answers look, in all prompts; TidyMath, open_formula()
 │   │   ├── history.py         fit_history(): the conversation that fits into the context
 │   │   ├── telugu.py          the second model: when Telugu is wanted, and calling it
+│   │   ├── focus.py           two short questions to the loaded model: what is a message about; does it need today's internet
 │   │   ├── search_need.py     needs_no_web(), skip_needless_research(): sums and conversions need no web
 │   │   ├── nodes.py           make_llm_router(), build_nodes(): supervisor, chat, stubs
 │   │   ├── live_reply.py      LiveReply (sentence by sentence), ReplyStream (pieces + progress notes)
@@ -698,9 +710,10 @@ Agentic_AI/
 │       └── conversations.py   list, search and delete saved conversations
 ├── benchmarks/
 │   ├── model_benchmark.py     Stage 2: compare models (tools, JSON, speed, VRAM)
+│   ├── real_world.py          299 real requests in 12 situations, with the real model
 │   ├── router_eval.py         real router on 31 prompts + 22 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     1503 unit tests, fake models, no Ollama needed
+├── tests/                     @@N@@ unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -759,6 +772,8 @@ Run with `pytest`. They use **fake models**, so they need no Ollama, no GPU and 
 | `test_weekdays.py` | "Friday, 30 December 2026" becomes the coming Friday when you said Friday; a right date is never changed |
 | `test_ocr.py`, `test_pictures.py`, `test_text_table.py` | The text of a picture row by row (tilted and dark ones too, with the real Tesseract when installed); only pixels are kept; other files refused; found by name only in the allowed folders |
 | `test_save_as_files.py` | "Put this in a document and a pdf": the answer above word for word, a file for each format; no document with only a title; an old picture stays out of it |
+| `test_calculator.py` | Exact results (loans, percentages, units), numbers must come from the message, nothing but arithmetic is accepted |
+| `test_focus.py` | Picture, last answer or new topic; in doubt the chat; general knowledge isn't searched, changing facts are |
 | `test_picture_code.py` | "Give me the python code to draw this": enlarged parts, measured colours, no invented formulas, checks on the program, later changes |
 | `test_graph_program.py` | Formulas are understood; the C and C++ programs are compiled and run, and what they draw is compared with the formulas |
 | `test_graph_check.py` | The drawing confirms a formula or picks the right one of several readings |

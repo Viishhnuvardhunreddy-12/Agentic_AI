@@ -35,7 +35,7 @@ from app.agents.multi_step_agent import MultiStepAgent
 from app.agents.picture_agent import PictureAgent
 from app.agents.research_agent import ResearchAgent, make_llm_answerer, make_llm_query_maker
 from app.config import Settings, get_settings
-from app.graph.focus import make_judge, make_need_judge
+from app.graph.focus import make_calculation, make_judge, make_need_judge
 from app.graph.live_reply import ReplyStream
 from app.graph.nodes import make_llm_router
 from app.graph.telugu import SecondModel, by_language
@@ -218,13 +218,13 @@ def build_research_agent(settings: Settings, audit: AuditLog, memory: MemoryStor
     )
 
 
-def loaded_model(settings: Settings):
+def loaded_model(settings: Settings, max_tokens: int = 20):
     """The model for a short question with one word as the answer: whichever is in memory, because a switch takes seconds."""
     try:
         name = settings.picture_model if settings.picture_model in loaded_models(settings) else None
     except OSError:
         name = None
-    return make_chat_model(settings, model=name, temperature=0.0, max_tokens=20)
+    return make_chat_model(settings, model=name, temperature=0.0, max_tokens=max_tokens)
 
 
 def build_picture_agent(settings: Settings, guard: PathGuard, audit: AuditLog, store: PictureStore) -> PictureAgent:
@@ -285,6 +285,7 @@ class Assistant:
             history_tokens=max(1000, s.num_ctx - s.chat_writing_max_tokens - 2000),
             telugu=self.telugu,
             need_judge=make_need_judge(lambda: loaded_model(s)),
+            work_out=make_calculation(lambda: loaded_model(s, max_tokens=150)),
         )
 
 

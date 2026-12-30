@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from PIL import Image, ImageDraw
 
 from app.tools.graph_program import Look, look_of
-from app.tools.picture_code import asks_for_code, code_notes, merge_copies, only_the_drawing, refuses, wanted_language, whole_numbers, wished_look, without_counting
+from app.tools.picture_code import asks_for_code, code_notes, language_for, merge_copies, only_the_drawing, refuses, wanted_language, whole_numbers, wished_look, without_counting
 from app.tools.picture_look import close_parts, colour_name, swatches
 from app.tools.pictures import picture_of, text_of
 from tests.test_graph_check import CIRCLE, ELLIPSE, drawing
@@ -220,7 +220,7 @@ def test_what_the_drawing_does_not_confirm_is_said(kit):
 def test_the_same_graph_in_another_language(kit):
     k = kit(PANEL)
     ask(k, "give me the python code to draw this", graph())
-    assert "```cpp" in ask(k, "now in c++") and "```c\n" in ask(k, "I need the c code") and len(k.eyes.seen) == 1
+    assert "```c\n" in ask(k, "now in c") and "```java" in ask(k, "same thing in java") and "```cpp" in ask(k, "now in c++") and "```c\n" in ask(k, "I need the c code") and len(k.eyes.seen) == 1
 
 
 def test_a_wish_goes_to_the_model_with_a_correct_program(kit):
@@ -232,7 +232,8 @@ def test_a_wish_goes_to_the_model_with_a_correct_program(kit):
 
 def test_other_languages_get_a_correct_program_to_translate(kit):
     k = kit(PANEL, code="```go\npackage main\n```")
-    assert ask(k, "give me the golang code to draw this", graph()).startswith("```go")
+    reply = ask(k, "give me the golang code to draw this", graph())
+    assert reply.startswith("```go") and "I can't check a program in Go" in reply and "now in java" in reply  # the real model's didn't compile
     prompt = SEEN[-1][-1].content
     assert "public class Graph" in prompt and "3.0*x*x + 2.0*x*y + 3.0*y*y - 4.0" in prompt and prompt.endswith("Write the program in Go.")
 
@@ -316,3 +317,8 @@ def test_without_the_picture_model_code_is_written_from_the_text(kit):
     k.teacher.responses = ["```html\n<form></form>\n```"]
     reply = ask(k, "write html for this login page", graph())
     assert "<form>" in reply and "Email" in SEEN[-1][-1].content and "ollama pull" in reply
+
+
+@pytest.mark.parametrize("text, last, language", [("now in c", "```python\nx\n```", "C"), ("now in c", "It is 74 F.", ""), ("what is 100 f in c", "```python\nx\n```", ""), ("in c++", "```c\nx\n```", "C++")])
+def test_c_right_after_a_program(text, last, language):
+    assert language_for(text, last) == language

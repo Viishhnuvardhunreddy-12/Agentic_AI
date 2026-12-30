@@ -105,11 +105,15 @@ def build_graph(
             decided = code_route(text, earlier, after_doc)
         if decided is None:
             decided = model_router(state)
-            if multi_step_agent is not None or decided["intent"] == "document":
-                decided = upgrade_route(decided, state, after_doc)
+            corrected = upgrade_route(decided, state, after_doc)
+            if multi_step_agent is not None or corrected["intent"] != "multi_step":
+                decided = corrected
             # the model said research for a sum, a conversion or a follow-up on an earlier answer
             decided = skip_needless_research(decided, text, earlier, after_doc)
-            if surely_changes(text) and decided["intent"] == "chat" and stands_alone(text):
+            settled = "(code:" in str(decided.get("route_reason"))  # "now write one for my client" isn't about today
+            if settled:
+                pass
+            elif surely_changes(text) and decided["intent"] == "chat" and stands_alone(text):
                 decided = {"intent": "research", "route_reason": "code: the answer changes with time"}
             elif (decided["intent"] == "research" and need_judge is not None and (not earlier or stands_alone(text)) and not surely_changes(text)
                   and need_judge(text) == GENERAL):

@@ -12,7 +12,7 @@ import re
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
-from app.graph.search_need import needs_no_web
+from app.graph.search_need import needs_no_web, surely_changes
 from app.graph.state import INTENTS, AssistantState, Intent
 
 ROUTER_PROMPT = """You route requests for a personal assistant that searches the web and makes
@@ -245,7 +245,11 @@ def code_route(text: str, has_earlier_answer: bool = False, after_document: bool
 
 
 # something new is to be written; "read ..." and "summarise my resume" stay with the document agent, which looks for the file
-_NEW_TEXT = re.compile(r"\b(?:write|make|create|generate|prepare|give|build|design|plan|draft|develop|need|want)\b", re.I)
+_NEW_TEXT = re.compile(r"\b(?:write|make|create|generate|prepare|give|build|design|plan|draft|develop|need|want)\b|\b(?:letter|e-?mail|application|message|speech|essay|poem)\b", re.I)
+
+
+# "now write one for my client about the delay" after an email
+_WRITES = re.compile(r"^\W*(?:(?:now|then|ok(?:ay)?|and|also|please|pls|can|could|you)\s+)*(?:write|draft|compose|rewrite|reply)\b|" + _WRITE_VERB_HINGLISH, re.I)
 
 
 def upgrade_route(decision: dict, state: AssistantState, after_document: bool = False) -> dict:
@@ -257,6 +261,9 @@ def upgrade_route(decision: dict, state: AssistantState, after_document: bool = 
     if (decision.get("intent") == "document" and not after_document and _NEW_TEXT.search(text) and not asks_for_file(text)
             and not wants_a_file(text)):
         return {**decision, "intent": "chat", "route_reason": f"{decision.get('route_reason', '')} (code: no file is asked for)".strip()}
+    if (decision.get("intent") == "research" and _WRITES.search(text) and not asks_for_file(text)
+            and not (surely_changes(text) or _ASKS_RESEARCH.search(text))):
+        return {**decision, "intent": "chat", "route_reason": f"{decision.get('route_reason', '')} (code: a text to write)".strip()}
     if decision.get("intent") == "research" and _DOCUMENT_WORDS.search(text):
         reason = f"{decision.get('route_reason', '')} (code: it also asks for a document, so multi_step)"
         return {**decision, "intent": "multi_step", "route_reason": reason.strip()}

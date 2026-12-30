@@ -37,7 +37,7 @@ from app.graph.layout import MATHS_LAYOUT, TidyMath
 from app.graph.live_reply import Listener, LiveReply, tell
 from app.graph.loops import WentInCircles, stream_text
 from app.graph.nodes import with_output_cap
-from app.graph.routing import asks_to_search, is_file_management, is_writing_request, wants_a_file
+from app.graph.routing import asks_for_file, asks_to_search, is_file_management, is_writing_request, wants_a_file
 from app.graph.search_need import is_rewording
 from app.graph.telugu import in_telugu, wants_telugu
 from app.security.audit import AuditLog
@@ -242,6 +242,8 @@ class PictureAgent:
         if at is None or is_file_management(text) or asks_to_search(text):
             return None
         about, just_before = self.about(messages), is_picture_answer(messages[-2])
+        if about == LAST_ANSWER and not just_before and "```" in str(messages[-2].content) and not wants_a_file(text) and not asks_for_file(text):
+            return {"intent": "chat", "route_reason": "the last program"}  # "ask the user for the prices"
         if about == NEW_TOPIC or about == LAST_ANSWER and not just_before:
             return None
         read = text_of(messages[at]) or ""

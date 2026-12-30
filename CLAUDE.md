@@ -1005,7 +1005,7 @@ count, so the measured list was thrown away; the picture model goes on counting 
 - `without_counting`, `keeps_counting`: numbers along an axis are left out, and the model is stopped when it counts on.
 - Known: the check needs both axes in the picture and the same scale on both; inequalities, sliders (a, b) and domains {0<x<2} go to the model.
 
-## Any request, any time: what is a message about? (30 Dec 2026, @@N@@ tests)
+## Any request, any time: what is a message about? (30 Dec 2026, 1661 tests)
 
 Laptop: after a graph picture, "give me the java code for the printing fibonacci series" got "I cannot provide a Java code ... unrelated to the picture",
 Python and the graph's notes; "can you give me the same code in c" got the graph's C program. The user: "it has to work for all the real world tasks".
@@ -1106,7 +1106,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Saving an answer: word for word, in several formats at once | built 30 Dec 2026 (1351 tests), checked with the real models in the cloud; laptop check next |
 | + | Code from a picture: enlarged parts, measured colours, qwen writes the program | built 30 Dec 2026 (1392 tests), checked with the real models in the cloud; laptop check next |
 | + | Programs for graphs written by code (Python, C, C++), formulas checked against the drawing | built 30 Dec 2026 (1503 tests), both laptop pictures right with the real models in the cloud, C program compiled and run; laptop check next |
-| + | Any request: the model says what a message is about, in doubt the chat; real-world test set | built 30 Dec 2026 (@@N@@ tests); own set 76 -> @@D@@ of 111, hidden set @@H@@ of 170, with the real models in the cloud; laptop check next |
+| + | Any request: the model says what a message is about, in doubt the chat; real-world test set | built 30 Dec 2026 (1661 tests); 299 requests: 295 right with the real models in the cloud (first 111: 76 before; 169 hidden ones: 167); laptop check next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

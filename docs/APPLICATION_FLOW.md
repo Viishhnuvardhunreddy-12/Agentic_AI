@@ -713,7 +713,7 @@ Agentic_AI/
 │   ├── real_world.py          299 real requests in 12 situations, with the real model
 │   ├── router_eval.py         real router on 31 prompts + 22 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     @@N@@ unit tests, fake models, no Ollama needed
+├── tests/                     1661 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo

@@ -117,7 +117,7 @@ def test_when_the_web_is_asked(router, message, needs, before, intent, asks):
     assert (decided, len(asked)) == (intent, asks)
 
 
-@pytest.mark.parametrize("message, intent", [("make a html page with a login form", "chat"), ("write unit tests for a function", "chat"), ("make a study plan for 7 days", "chat"),
+@pytest.mark.parametrize("message, intent", [("make a html page with a login form", "chat"), ("write unit tests for a function", "chat"), ("make a study plan for 7 days", "chat"), ("leave letter to class teacher for my brother", "chat"),
                                              ("make a report about solar energy", "document"), ("read /etc/passwd", "document"), ("summarise my resume", "document"), ("save it as a word file", "document")])
 def test_a_file_only_when_one_is_asked_for(router, message, intent):
     assert router(message, "document")[0] == intent
@@ -180,3 +180,19 @@ def test_the_picture_part_sees_only_its_own_turns(chat):
     k.ask("and how much was the milk?")
     seen = str(k.eyes.seen[-1])
     assert k.state["intent"] == "picture" and "what is the total" in seen and "gst" not in seen and "chat answer" not in seen
+
+
+@pytest.mark.parametrize("message, intent", [("now write one for my client about the delay", "chat"), ("write a short article about the latest ai news", "research"),
+                                             ("who won the match yesterday", "research"), ("draft a reply to him", "chat")])
+def test_a_text_to_write_is_not_searched(router, message, intent):
+    email = (HumanMessage("write a leave email to my manager"), AIMessage("Subject: Leave"))
+    assert router(message, "research", CURRENT, email)[0] == intent
+
+
+def test_a_change_to_a_program_after_the_picture_goes_to_the_chat(chat):
+    k = chat(NEW_TOPIC, LAST_ANSWER, text=BILL, answer="The total is 957.00.", asked="what is the total")
+    k.chat.responses = ["```python\nprices = [1]\n```"] * 3
+    k.ask("write a python program for gst")
+    k.intent = "research"  # what the real router said
+    k.ask("ask the user for the prices")
+    assert k.state["intent"] == "chat"

@@ -87,7 +87,9 @@ def main() -> int:
     right: Counter = Counter()
     total: Counter = Counter()
     started = time.perf_counter()
-    for case in cases:
+    for number, case in enumerate(cases, start=1):
+        if number % 25 == 0:
+            print(f"... {number} of {len(cases)}", flush=True)
         got = supervisor.invoke({"messages": [*before[case["context"]], HumanMessage(case["message"])]})["intent"]
         good = got in case["ok"]
         for key in (case["context"], case["set"]):

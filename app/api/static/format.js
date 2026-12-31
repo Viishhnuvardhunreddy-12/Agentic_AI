@@ -242,7 +242,7 @@ function parseBlocks(text) {
       continue;
     }
     const answer = ANSWER.exec(said);
-    const worked = blocks.some((b) => ["h", "math", "ol"].includes(b.type));  // one fact needs no box
+    const worked = blocks.some((b) => ["h", "math", "ol", "table"].includes(b.type));  // one fact needs no box
     if (answer && worked && (answer[2] || /:\s*\*\*/.test(answer[0]))) {
       const label = answer[1].charAt(0).toUpperCase() + answer[1].slice(1).toLowerCase();
       const block = { type: "answer", label, text: said.slice(answer[0].length), blocks: [] };
@@ -381,9 +381,12 @@ export function dateWords(iso, now = undefined) {
 // ---------------------------------------------------------------- the activity list
 const fileName = (e) => String(e.path ?? "").split("/").at(-1);
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** "update ~/assistant_workspace/generated_documents/docs/report.docx" -> "report.docx" */
+const planned = (title) => (/^update .*\//.test(title ?? "") ? title.split("/").at(-1) : title);
+
 const EVENTS = {
-  approved: ["You approved a change", (e) => e.title, "approval"],
-  rejected: ["You declined a change", (e) => e.title ?? (e.tool === "memory_forget_all" ? "Forget everything" : ""), "approval"],
+  approved: ["You approved a change", (e) => planned(e.title), "approval"],
+  rejected: ["You declined a change", (e) => planned(e.title) ?? (e.tool === "memory_forget_all" ? "Forget everything" : ""), "approval"],
   denied: ["Refused by the safety rules", (e) => e.reason, "safety"],
   injection_removed: ["Removed text aimed at an AI", (e) => `${count(e.count ?? 1, "sentence")} from ${fileName(e) || "a web page"}`, "safety"],
   unsupported_removed: ["Left out unsupported statements", (e) => `${count(e.count ?? 1, "date or number", "dates or numbers")} found in no source`, "safety"],
@@ -418,4 +421,66 @@ export function describeEvent(e) {
   const rest = Object.entries(e).filter(([k]) => !["ts", "event", "thread_id"].includes(k))
     .map(([k, v]) => `${k.replaceAll("_", " ")}: ${typeof v === "object" ? JSON.stringify(v) : v}`);
   return { title: words.charAt(0).toUpperCase() + words.slice(1), detail: rest.join(", "), kind: "other", known: false };
+}
+
+// ---------------------------------------------------------------- code in colours
+const C_WORDS = `abstract as async await auto bool boolean break byte case catch chan char class const constexpr continue debugger default defer
+  delete do double else enum export extends extern false final finally float fn for foreach from func function go goto if impl implements import in
+  inline instanceof int interface internal is let long loop make map match mod module mut namespace new nil null nullptr object of operator
+  out override package private protected pub public range readonly ref register return select self short signed sizeof static struct super
+  switch synchronized template this throw throws trait transient true try type typedef typeof undefined union unsafe unsigned use using val var
+  virtual void volatile when where while yield`;
+const PYTHON_WORDS = `and as assert async await break case class continue def del elif else except False finally for from global if import in is
+  lambda match None nonlocal not or pass raise return self True try while with yield`;
+const SHELL_WORDS = `if then else elif fi for while until do done case esac function in return exit export local readonly sudo echo cd source set unset`;
+const SQL_WORDS = `select from where and or not in is null as on join left right inner outer full cross group by order having limit offset insert into
+  values update set delete create table view index drop alter add primary key foreign references unique default distinct union all case when
+  then else end exists between like asc desc with count sum avg min max int integer varchar text date`;
+const listOf = (words) => new Set(words.split(/\s+/));
+
+const END = "(?![^])";  // the end of the whole text: a comment or a string that is still being written
+const HASH = /(?<=^|[\s;)])#.*/.source;
+const TEXT = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/.source;
+const BLOCK = `/\\*[^]*?(?:\\*/|${END})`;
+const FAMILIES = {
+  c: { comment: `//.*|${BLOCK}`, string: `${TEXT}|${/`(?:\\.|[^`\\])*`/.source}`, words: listOf(C_WORDS), first: /^[ \t]*#[ \t]*[a-z]+/.source },
+  python: { comment: HASH, string: `"""[^]*?(?:"""|${END})|'''[^]*?(?:'''|${END})|${TEXT}`, words: listOf(PYTHON_WORDS), first: /^[ \t]*@[\w.]+/.source },
+  shell: { comment: HASH, string: TEXT, words: listOf(SHELL_WORDS), first: /\$\{?\w+\}?/.source },
+  sql: { comment: `--.*|${BLOCK}`, string: TEXT, words: listOf(SQL_WORDS), anyCase: true },
+  html: { comment: `<!--[^]*?(?:-->|${END})`, string: TEXT, words: new Set(), first: /<\/?[A-Za-z][\w:-]*|\/?>/.source },
+};
+const A_NUMBER = /\b(?:0[xX][\da-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)[uUlLfFn]*\b/.source;
+for (const f of Object.values(FAMILIES)) {
+  f.pattern = new RegExp([`(?<comment>${f.comment})`, `(?<string>${f.string})`, f.first && `(?<first>${f.first})`, `(?<number>${A_NUMBER})`,
+    /(?<word>[A-Za-z_$][\w$]*)/.source].filter(Boolean).join("|"), "gm");
+}
+const FAMILY_OF = { python: "python", py: "python", bash: "shell", sh: "shell", shell: "shell", zsh: "shell", console: "shell", yaml: "shell", yml: "shell",
+  toml: "shell", ini: "shell", dockerfile: "shell", ruby: "shell", r: "shell", perl: "shell", sql: "sql", html: "html", xml: "html", svg: "html" };
+const LONGEST = 40_000;  // longer code stays in one colour: it must not slow the page down
+
+/** Code -> [{type, text}] with the types comment, string, number, keyword, name, type and "" (the rest). Together the parts are
+ *  the code, character by character. */
+export function highlight(code, lang = "") {
+  const known = lang.trim().toLowerCase();
+  const family = FAMILIES[FAMILY_OF[known] ?? (known || /[{;]\s*$/m.test(code) ? "c" : "python")];
+  if (code.length > LONGEST || ["text", "txt", "plaintext", "output"].includes(known)) return code ? [{ type: "", text: code }] : [];
+  const parts = [];
+  const add = (type, text) => {
+    if (!text) return;
+    if (parts.at(-1)?.type === type) parts.at(-1).text += text;
+    else parts.push({ type, text });
+  };
+  let at = 0;
+  for (const m of code.matchAll(family.pattern)) {
+    add("", code.slice(at, m.index));
+    at = m.index + m[0].length;
+    const { word, first } = m.groups;
+    if (word === undefined) add(first ? "keyword" : ["comment", "string", "number"].find((t) => m.groups[t] !== undefined), m[0]);
+    else if (family.words.has(family.anyCase ? word.toLowerCase() : word)) add("keyword", word);
+    else if (/^\s*\(/.test(code.slice(at, at + 3)) || (family === FAMILIES.html && code[at] === "=")) add("name", word);
+    else if (/^[A-Z]\w*[a-z]/.test(word) && family !== FAMILIES.html) add("type", word);
+    else add("", word);
+  }
+  add("", code.slice(at));
+  return parts;
 }

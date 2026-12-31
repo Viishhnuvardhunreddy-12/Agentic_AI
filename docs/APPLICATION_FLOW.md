@@ -699,7 +699,7 @@ Agentic_AI/
 │   │   ├── live_reply.py      LiveReply (sentence by sentence), ReplyStream (pieces + progress notes)
 │   │   └── workflow.py        build_graph(): wires nodes + edges, compiles with checkpointer
 │   ├── api/                   web UI: server.py (FastAPI, security checks), turns.py (TurnRunner, SSE),
-│   │                          static/ (index.html, app.js, render.js, format.js, style.css, fonts/, katex/)
+│   │                          static/ (index.html, theme.js, app.js, render.js, format.js, bloom.js, style.css, fonts/, katex/)
 │   ├── voice/                 speech_to_text.py, text_to_speech.py, audio_io.py, vad.py,
 │   │                          voice_interface.py, download.py
 │   └── memory/
@@ -713,7 +713,7 @@ Agentic_AI/
 │   ├── real_world.py          299 real requests in 12 situations, with the real model
 │   ├── router_eval.py         real router on 31 prompts + 22 messages decided by code
 │   └── document_agent_eval.py Stage 5: real request understanding + reads/writes in a sandbox
-├── tests/                     1661 unit tests, fake models, no Ollama needed
+├── tests/                     1680 unit tests, fake models, no Ollama needed
 ├── Dockerfile, deploy/        Stage 9: image for the web UI; compose.yaml (+ SearXNG)
 ├── docs/APPLICATION_FLOW.md   this document
 ├── CLAUDE.md                  rules and context for AI assistants working on the repo
@@ -1091,7 +1091,7 @@ cookie), Host and Origin checks (DNS rebinding, other websites), a strict Conten
 reach it with the keyboard) with a confirmation. A delete is refused (409) while a turn runs,
 because that turn would write the conversation back.
 
-**How a reply becomes the page (redesigned 29 December 2026):**
+**How a reply becomes the page (new look on 31 December 2026):**
 
 ```mermaid
 flowchart LR
@@ -1106,13 +1106,20 @@ flowchart LR
 
 | Part of the page | What it does |
 |---|---|
+| Start | a greeting with your saved name, the message box in the middle and six things to start with; the box glides down with your first message |
+| The marigold | the assistant's sign: beside each answer, and it opens petal by petal while the assistant thinks |
 | Steps | while it works, each step appears with the time; afterwards they fold into one line |
+| Code | comments, texts, numbers and keywords in colours (`highlight` in `format.js`); Copy gives the plain code |
+| Sources | cards; pointing at a number in the text lights up its card |
+| Save as PDF, Save as Word | below a long answer; they send "Save this as a PDF" for you |
 | Letter | [placeholders] are fields; the same one fills in everywhere; nothing typed there is saved |
 | Documents | everything the assistant made, by type; "Change it" starts a request for you |
 | Approval | takes the place of the message box; shows old and new lines; no button is pre-selected |
-| Activity | the audit log in plain sentences, and the app log |
+| Activity | the audit log in plain sentences, by kind, and the app log |
+| Light, dark or like the laptop | the switch at the bottom left; `theme.js` applies it before the page is drawn |
+| Sidebar | can be folded away on a wide window; on a narrow one it opens over the page |
 
-The font (Anek, for English, Hindi and Telugu) comes from the project folder, so the page loads
+The fonts (Anek for English, Hindi and Telugu, JetBrains Mono for code) come from the project folder, so the page loads
 nothing from the internet. Stop ends a live chat answer at its next sentence, and a research or document turn
 at its next step.
 

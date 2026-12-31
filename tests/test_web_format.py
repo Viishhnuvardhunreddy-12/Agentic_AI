@@ -392,3 +392,57 @@ def test_numbered_headings_and_advice_below_a_letter():
     assert js("parseReply", "### 1. **Speed**\nTCP is slower.")[0] == {"type": "h", "level": 3, "number": 1, "text": "Speed"}
     got = js("parseReply", EMAIL + "\n\n*Note: Replace [Your Name] with yours.*")
     assert got[0]["type"] == "letter" and "Note" not in got[0]["text"] and got[1]["type"] == "p"
+
+
+# ---------------------------------------------------------------- code in colours (31 Dec 2026)
+JAVA = '''// a kite
+public class Kite {
+    public static void main(String[] args) {
+        int n = 42;  /* rows
+        of stars */
+        System.out.println("    *  // no comment");
+    }
+}'''
+PYTHON = '''import math  # numbers
+def area(r):
+    """Two lines
+    of text"""
+    return math.pi * r ** 2 + 1.5e3
+print(f'it\\'s {area(3)}')'''
+
+
+def kinds(text: str, lang: str) -> list[tuple[str, str]]:
+    return [(p["type"], p["text"]) for p in js("highlight", text, lang)]
+
+
+@pytest.mark.parametrize(("text", "lang"), [
+    (JAVA, "java"), (PYTHON, "python"), (PYTHON, ""), ("SELECT * FROM t WHERE a = 'x' -- why", "sql"), ("<p class=\"a\">3 < 4</p>", "html"),
+    ("#!/bin/bash\nfor f in *.txt; do echo \"$f\"; done", "bash"), ("a 'broken string\nnext", "js"), ("", "c"), ("/* never closed", "c"), ("नमस्ते 123", "")])
+def test_coloured_code_keeps_every_character(text, lang):
+    assert "".join(t for _k, t in kinds(text, lang)) == text
+
+
+def test_what_gets_a_colour():
+    java, python = kinds(JAVA, "java"), kinds(PYTHON, "python")
+    assert java[0] == ("comment", "// a kite")
+    assert ("comment", "/* rows\n        of stars */") in java and ("string", '"    *  // no comment"') in java
+    assert ("keyword", "public") in java and ("number", "42") in java and ("name", "println") in java
+    assert ("comment", "# numbers") in python and ("string", '"""Two lines\n    of text"""') in python
+    assert ("keyword", "def") in python and ("name", "area") in python and ("number", "1.5e3") in python
+    assert ("comment", "-- why") in kinds("SELECT 1 -- why", "sql") and ("keyword", "SELECT") in kinds("SELECT 1 -- why", "sql")
+    # signs that mean something else in the other language
+    assert not [k for k in kinds("a = 7 // 2", "python") if k[0] == "comment"]
+    assert not [k for k in kinds("#include <stdio.h>\nx--;", "c") if k[0] == "comment"]
+
+
+def test_an_approval_in_the_activity_list_names_the_file():
+    for event in ("approved", "rejected"):
+        got = js("describeEvent", {"event": event, "title": "update ~/assistant_workspace/generated_documents/docs/report.docx"})
+        assert got["detail"] == "report.docx"
+    assert js("describeEvent", {"event": "approved", "title": "Forget everything"})["detail"] == "Forget everything"
+
+
+def test_the_answer_after_a_comparison_stands_out():
+    """Real model, 31 Dec 2026: a table, then "**Answer:** Choose a laptop ..." came without its box."""
+    text = "| Feature | Laptop | Tablet |\n|---|---|---|\n| Typing | good | poor |\n\n**Answer:** Choose a laptop."
+    assert js("parseReply", text)[1] == {"type": "answer", "label": "Answer", "text": "Choose a laptop.", "blocks": []}

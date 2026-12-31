@@ -1,13 +1,14 @@
 // Local assistant web UI: conversations, turns, approvals, documents and activity.
 // Replies are inserted as text, never as HTML (render.js): they can quote web pages and
 // documents, which must not run code here.
+import { bloom } from "./bloom.js";
 import { dateWords, dayGroup, describeEvent } from "./format.js";
 import { announce, copyButton, documentIcon, h, icon, KIND_WORDS, openDocument, picture, pictureText, renderReply,
   renderSummary } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
 const state = { thread: localStorage.getItem("thread") || "", threads: [], busy: false, turn: null,
-  view: "chat", kind: "", deleting: "", picture: null };
+  view: "chat", kind: "", events: "", deleting: "", picture: null, name: "" };
 const VIEWS = ["chat", "documents", "activity"];
 
 class Unreachable extends Error {}
@@ -29,6 +30,7 @@ async function api(path, options = {}) {
   return res;
 }
 
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const getJson = async (path) => (await api(path)).json();
 const chatUrl = (id, rest = "") => `/api/threads/${encodeURIComponent(id)}${rest}`;
 
@@ -52,7 +54,7 @@ new IntersectionObserver(([end]) => {
 }, { root: scroller, rootMargin: "0px 0px 96px 0px" }).observe($("end"));
 
 function append(el) {
-  $("messages").querySelector(".welcome")?.remove();
+  leaveWelcome();
   $("messages").append(el);
   follow();
   return el;
@@ -94,7 +96,12 @@ function fillReply(reply, text, live) {
   reply.article.querySelector(".foot-row")?.remove();
   // letters have their own Copy button, and a file card or a found chat isn't text to copy
   const own = blocks.some((b) => ["letter", "document", "chat"].includes(b.type));
-  if (!live) reply.article.append(h("div", { class: "foot-row" }, !own && copyButton(() => reply.plain || reply.text, { formatted: true })));
+  if (live) return;
+  // words the assistant already understands: they save this answer word for word
+  const long = text.length > 500 || blocks.some((b) => ["h", "table", "answer", "sources"].includes(b.type));
+  const save = !own && long && !blocks.some((b) => b.type === "code") && [["PDF", "a PDF"], ["Word", "a Word document"]].map(([kind, words]) =>
+    h("button", { type: "button", class: "quiet save", onclick: () => state.busy || sendText(`Save this as ${words}`) }, icon("file"), `Save as ${kind}`));
+  reply.article.append(h("div", { class: "foot-row" }, !own && copyButton(() => reply.plain || reply.text, { formatted: true }), save));
 }
 
 function addNotice(text, kind = "") {
@@ -104,25 +111,44 @@ function addNotice(text, kind = "") {
 
 // ---------------------------------------------------------------- an empty conversation
 const STARTERS = [
-  { icon: "mail", title: "Write an email", text: "Write a leave email to my manager for [3 days]" },
-  { icon: "web", title: "Research and save", text: "Research [topic] and save it as a PDF" },
-  { icon: "table", title: "Make a spreadsheet", text: "Make an Excel sheet with [what it should list]" },
-  { icon: "file", title: "Read a document", text: "Summarise [file name] from Downloads" },
-  { icon: "image", title: "Ask about a picture", text: "Attach a photo or a screenshot, for example a bill or a table",
+  { icon: "mail", kind: "mail", title: "Write an email", text: "Write a leave email to my manager for [3 days]" },
+  { icon: "web", kind: "web", title: "Research and save", text: "Research [topic] and save it as a PDF" },
+  { icon: "table", kind: "document", title: "Make a spreadsheet", text: "Make an Excel sheet with [what it should list]" },
+  { icon: "file", kind: "file", title: "Read a document", text: "Summarise [file name] from Downloads" },
+  { icon: "image", kind: "picture", title: "Ask about a picture", text: "Attach a bill, a table or a screenshot",
     action: () => $("file").click() },
+  { icon: "code", kind: "code", title: "Write a program", text: "Write a Python program that [does what]" },
 ];
 
 function greeting() {
   const hour = new Date().getHours();
-  return hour >= 5 && hour < 12 ? "Good morning." : hour >= 12 && hour < 17 ? "Good afternoon." : "Good evening.";
+  const words = hour >= 5 && hour < 12 ? "Good morning" : hour >= 12 && hour < 17 ? "Good afternoon" : "Good evening";
+  return state.name ? `${words}, ${state.name}.` : `${words}.`;
 }
 
+/** An empty conversation: the message box stands in the middle, below the greeting. */
 function showWelcome() {
-  $("messages").replaceChildren(h("section", { class: "welcome" },
-    h("h2", {}, greeting(), h("br"), "What do you need?"),
-    h("div", { class: "starters" }, STARTERS.map((s) => h("button", { type: "button", onclick: s.action ?? (() => fillInput(s.text)) },
-      icon(s.icon), h("strong", {}, s.title), h("span", {}, ...withMarks(s.text))))),
+  $("chat-view").classList.add("empty");
+  $("flower").replaceChildren(bloom("big"));
+  $("messages").replaceChildren(h("section", { class: "welcome" }, h("h2", {}, greeting(), " ", h("span", {}, "What do you need?")),
     h("p", { class: "muted" }, "Everything runs on this laptop. Only web searches go online.")));
+  $("starters").replaceChildren(...STARTERS.map((s, i) => {
+    const button = h("button", { type: "button", "data-kind": s.kind, onclick: s.action ?? (() => fillInput(s.text)) },
+      h("span", { class: "sign" }, icon(s.icon)), h("strong", {}, s.title), h("span", { class: "words" }, ...withMarks(s.text)));
+    button.style.setProperty("--i", i);
+    return button;
+  }));
+}
+
+/** The first message: the box glides to its place at the bottom. */
+function leaveWelcome() {
+  const view = $("chat-view");
+  if (!view.classList.contains("empty")) return;
+  const before = $("composer").getBoundingClientRect().top;
+  view.classList.remove("empty");
+  $("messages").querySelector(".welcome")?.remove();
+  const by = before - $("composer").getBoundingClientRect().top;
+  if (!calm() && by) $("composer").animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], { duration: 420, easing: "cubic-bezier(0.2, 0, 0, 1)" });
 }
 
 function withMarks(text) {
@@ -209,6 +235,7 @@ async function openThread(id) {
   localStorage.setItem("thread", id);
   showView("chat", () => {
     $("messages").replaceChildren();
+    $("chat-view").classList.remove("empty");
     if (!data.messages.length) showWelcome();
     for (const m of data.messages) {
       if (m.role === "user") addUserMessage(m.text, m.picture && pictureUrl(m.picture));
@@ -219,6 +246,7 @@ async function openThread(id) {
     follow();
   });
   await loadThreads();
+  $("threads").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
   if (data.pending === null) $("input").focus();
 }
 
@@ -294,7 +322,7 @@ function startTrail(words = "Thinking") {
   const now = h("span", { class: "now" }, h("mark", {}, words));
   const time = h("time", {});
   const list = h("ol");
-  const el = append(h("details", { class: "trail working", open: true }, h("summary", {}, icon("chevron"), now, time), list));
+  const el = append(h("details", { class: "trail working", open: true }, h("summary", {}, bloom(), icon("chevron"), now, time), list));
   // the summary can't be folded while the steps are still coming in
   el.querySelector("summary").addEventListener("click", (e) => el.classList.contains("working") && e.preventDefault());
   const started = performance.now();
@@ -325,6 +353,7 @@ function settleTrail() {
   }
   trail.list.lastElementChild.classList.remove("current");
   trail.el.classList.remove("working");
+  trail.el.querySelector(".bloom").remove();  // the answer below has its own
   trail.el.open = false;
   state.turn.folded = trail.now;
   trail.time.textContent = "";
@@ -642,52 +671,70 @@ async function answerApproval(approved) {
 // ---------------------------------------------------------------- documents
 async function loadDocuments() {
   const [docs, info] = await Promise.all([getJson("/api/documents"), getJson("/api/info")]);
-  $("documents-place").textContent = `Saved in ${info.documents}`;
+  // a long path may break after a slash
+  $("documents-place").replaceChildren("Saved in ", ...info.documents.split("/").flatMap((part, i) => (i ? ["/", h("wbr"), part] : [part])));
   const others = info.folders.filter((f) => !info.documents.startsWith(f));
   $("reads").textContent = others.length
     ? `I can also read documents in ${others.join(" and ")}. I never change those.` : "";
-  const counts = new Map();
-  for (const d of docs) counts.set(d.type, (counts.get(d.type) ?? 0) + 1);
+  const counts = countOf(docs, (d) => d.type);
   if (!counts.has(state.kind)) state.kind = "";
-  const choose = (kind, words, n) => h("button", { type: "button", "aria-pressed": String(state.kind === kind),
-    onclick: async () => {
-      state.kind = kind;
-      await loadDocuments();
-      $("kinds").querySelector('[aria-pressed="true"]').focus();
-    } }, words, h("small", {}, String(n)));
-  $("kinds").hidden = counts.size < 2;
-  $("kinds").replaceChildren(choose("", "All", docs.length),
-    ...[...counts].sort().map(([kind, n]) => choose(kind, KIND_WORDS[kind] ?? kind, n)));
+  drawKinds($("kinds"), counts, state.kind, KIND_WORDS, async (kind) => {
+    state.kind = kind;
+    await loadDocuments();
+  });
   const shown = docs.filter((d) => !state.kind || d.type === state.kind);
-  $("documents").replaceChildren(...shown.map((d) => h("li", {}, documentIcon(d.type),
-    h("div", { class: "doc-words" }, h("strong", {}, d.name),
+  $("documents").replaceChildren(...shown.map((d) => h("li", {}, h("div", { class: "desk" }, documentIcon(d.type)),
+    h("div", { class: "doc-words" }, h("strong", { title: d.name }, d.name),
       h("small", {}, `${KIND_WORDS[d.type] ?? d.type}, ${d.size}, ${dateWords(d.modified)}`)),
     h("div", { class: "row" }, openDocument(d.type, d.path, d.name),
       h("button", { type: "button", class: "quiet", "aria-label": `Change it: ${d.name}`, onclick: () => askForChange(d.name) },
         icon("pen"), "Change it")))));
   if (!docs.length) {
-    $("documents").replaceChildren(h("li", { class: "nothing" }, h("p", {}, "Documents you ask for are kept here."),
+    $("documents").replaceChildren(h("li", { class: "nothing" }, h("div", { class: "fan" }, ["docx", "pdf", "xlsx"].map(documentIcon)),
+      h("p", {}, "Documents you ask for are kept here."),
       h("button", { type: "button", class: "solid", onclick: () => fillInput(STARTERS[1].text) }, "Make the first one")));
   }
 }
 
 // ---------------------------------------------------------------- activity
 const EVENT_ICONS = { document: "file", picture: "image", web: "web", memory: "bookmark", approval: "check", safety: "shield", other: "clock" };
+const EVENT_WORDS = { document: "Documents", web: "Web", picture: "Pictures", memory: "Memory", approval: "Approvals", safety: "Safety", other: "Other" };
+
+/** Pills to show one kind only. `counts`: kind -> how many. */
+function drawKinds(el, counts, chosen, words, onChoose) {
+  const pill = (kind, label, n) => h("button", { type: "button", "aria-pressed": String(chosen === kind), onclick: async () => {
+    await onChoose(kind);
+    el.querySelector('[aria-pressed="true"]').focus();
+  } }, label, h("small", {}, String(n)));
+  el.hidden = counts.size < 2;
+  el.replaceChildren(pill("", "All", [...counts.values()].reduce((a, b) => a + b, 0)),
+    ...[...counts].sort().map(([kind, n]) => pill(kind, words[kind] ?? kind, n)));
+}
+
+function countOf(list, kindOf) {
+  const counts = new Map();
+  for (const x of list) counts.set(kindOf(x), (counts.get(kindOf(x)) ?? 0) + 1);
+  return counts;
+}
 
 async function loadActivity() {
-  const [events, log] = await Promise.all([getJson("/api/audit?limit=100"), getJson("/api/log?lines=150")]);
+  const [entries, log] = await Promise.all([getJson("/api/audit?limit=100"), getJson("/api/log?lines=150")]);
+  const events = entries.reverse().map((e) => ({ ...describeEvent(e), ts: e.ts, declined: e.event === "rejected" }));
+  const counts = countOf(events, (e) => e.kind);
+  if (!counts.has(state.events)) state.events = "";
+  drawKinds($("events"), counts, state.events, EVENT_WORDS, async (kind) => {
+    state.events = kind;
+    await loadActivity();
+  });
   const groups = new Map();
-  for (const e of events.reverse()) {
+  for (const e of events.filter((x) => !state.events || x.kind === state.events)) {
     const day = dayGroup(e.ts);
     groups.set(day, [...(groups.get(day) ?? []), e]);
   }
   $("audit").replaceChildren(...[...groups].map(([day, list]) => h("section", {}, h("h2", {}, day),
-    h("ol", {}, list.map((e) => {
-      const { title, detail, kind } = describeEvent(e);
-      return h("li", { "data-kind": kind }, icon(EVENT_ICONS[kind]),
-        h("p", {}, h("strong", {}, title), detail && h("span", {}, detail)),
-        h("time", { datetime: e.ts, title: dateWords(e.ts) }, dateWords(e.ts).split(", ").at(-1)));
-    })))));
+    h("ol", {}, list.map(({ title, detail, kind, ts, declined }) => h("li", {}, h("span", { class: "sign", "data-kind": kind }, icon(declined ? "close" : EVENT_ICONS[kind])),
+      h("p", {}, h("strong", {}, title), detail && h("span", {}, detail)),
+      h("time", { datetime: ts, title: dateWords(ts) }, dateWords(ts).split(", ").at(-1))))))));
   if (!events.length) $("audit").replaceChildren(h("p", { class: "nothing" }, "Nothing yet. Searches, documents and approvals will be listed here."));
   $("log").textContent = log.lines.join("\n") || "The log is empty.";
 }
@@ -738,7 +785,7 @@ function listen() {
   $("refresh").addEventListener("click", loadActivity);
   $("latest").addEventListener("click", () => {
     scroller.scrollTo({ top: scroller.scrollHeight,
-      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+      behavior: calm() ? "instant" : "smooth" });
   });
   for (const b of document.querySelectorAll("[data-view]")) b.addEventListener("click", () => showView(b.dataset.view));
   $("find").addEventListener("input", drawThreads);
@@ -755,9 +802,40 @@ function listen() {
   });
 }
 
+// ---------------------------------------------------------------- colours and the sidebar (theme.js applies them)
+function listenForLooks() {
+  const remember = (name, value) => {
+    if (value) localStorage.setItem(name, value);
+    else localStorage.removeItem(name);
+    dispatchEvent(new Event("look"));
+  };
+  const saved = localStorage.getItem("theme") ?? "";
+  for (const input of $("theme").querySelectorAll("input")) {
+    input.checked = input.value === saved;
+    input.addEventListener("change", () => remember("theme", input.value));
+  }
+  const fold = $("fold");
+  const tell = () => {
+    const words = localStorage.getItem("cover") === "folded" ? "Keep the sidebar open" : "Hide the sidebar";
+    fold.title = words;
+    fold.setAttribute("aria-label", words);
+  };
+  fold.addEventListener("click", () => {
+    if ($("sidebar").matches(":popover-open")) $("sidebar").hidePopover();
+    remember("cover", localStorage.getItem("cover") === "folded" ? "" : "folded");
+    tell();
+    if (document.documentElement.dataset.cover === "beside") fold.focus();
+    else document.querySelector(`#${state.view}-view .menu`).focus();  // it opens the sidebar again
+  });
+  tell();
+  matchMedia("(max-width: 56rem)").addEventListener("change", () => $("sidebar").matches(":popover-open") && $("sidebar").hidePopover());
+}
+
 async function start() {
   listen();
+  listenForLooks();
   const info = await getJson("/api/info");
+  state.name = info.name;
   $("model").textContent = info.model;
   $("model").title = info.model;
   const threads = await loadThreads();

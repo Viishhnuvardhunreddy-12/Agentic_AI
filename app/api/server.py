@@ -23,7 +23,7 @@ import binascii
 import hmac
 import logging
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -64,6 +64,12 @@ LOCKED_PAGE = """<!doctype html><meta charset="utf-8"><title>Local assistant</ti
 (it ends with <code>?token=...</code>).</p>"""
 
 
+def first_name(facts: Iterable[tuple[str, str]]) -> str:
+    """What to call the user in the greeting: the first word of the name they asked to remember, "" without one."""
+    saved = {label.lower(): value for label, value in facts}
+    return (saved.get("name") or saved.get("full name") or "").split(" ")[0][:40]
+
+
 class Message(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
     picture: str = Field("", max_length=MAX_BYTES * 4 // 3 + 1000)  # a file in base64; checked by PictureStore
@@ -76,7 +82,8 @@ class Approval(BaseModel):
 def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpoint_db: Path,
                audit: Any, info: dict[str, Any], log_file: Path,
                new_thread_id: Callable[[], str], documents: DocumentTools | None = None,
-               pictures: PictureStore | None = None) -> FastAPI:
+               pictures: PictureStore | None = None,
+               facts: Callable[[], Iterable[Any]] = tuple) -> FastAPI:
     app = FastAPI(title="Local assistant", docs_url=None, redoc_url=None, openapi_url=None)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     origins = {f"http://{h}" for h in hosts}
@@ -143,7 +150,7 @@ def create_app(graph: Any, runner: TurnRunner, *, token: str, port: int, checkpo
 
     @app.get("/api/info")
     def get_info():
-        return {**info, "busy": runner.busy}
+        return {**info, "busy": runner.busy, "name": first_name((f.label, f.value) for f in facts())}
 
     @app.get("/api/threads")
     def threads():

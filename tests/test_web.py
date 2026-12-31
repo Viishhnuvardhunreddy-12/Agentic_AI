@@ -270,7 +270,7 @@ def test_fonts_come_from_this_laptop(tmp_path):
     assert "font-src 'self'" in client.get("/").headers["content-security-policy"]
     css = (STATIC / "style.css").read_text()
     fonts = re.findall(r'url\("(/static/fonts/[^"]+)"\)', css)
-    assert len(fonts) == 3 and "http" not in css  # Latin, Devanagari, Telugu
+    assert len(fonts) == 4 and "http" not in css  # Latin, Devanagari, Telugu, code
     for url in fonts:
         r = client.get(url)
         assert r.status_code == 200 and r.headers["content-type"] == "font/woff2"
@@ -280,9 +280,9 @@ def test_fonts_come_from_this_laptop(tmp_path):
 
 def test_only_the_page_files_are_served(tmp_path):
     client, *_ = make_client(tmp_path)
-    for name in ("app.js", "format.js", "render.js", "style.css", "icon.svg"):
+    for name in ("app.js", "format.js", "render.js", "bloom.js", "theme.js", "style.css", "icon.svg", "bloom.svg", "fonts/jetbrains-mono.woff2"):
         assert client.get(f"/static/{name}").status_code == 200, name
-    for name in ("index.html", "fonts/OFL.txt", "../server.py", "..%2Fserver.py", "fonts/../../server.py"):
+    for name in ("index.html", "fonts/OFL.txt", "fonts/OFL-JetBrainsMono.txt", "../server.py", "..%2Fserver.py", "fonts/../../server.py"):
         assert client.get(f"/static/{name}").status_code == 404, name
 
 
@@ -359,6 +359,22 @@ def test_conversations_have_a_date_for_the_list(tmp_path):
     assert chat["title"] == "hi" and chat["messages"] == 2
     assert abs(datetime.now().astimezone() - datetime.fromisoformat(chat["updated"])).seconds < 60
     manager.__exit__(None, None, None)
+
+
+def test_the_greeting_knows_the_saved_name(tmp_path):
+    from app.api.server import first_name
+
+    client, *_ = make_client(tmp_path)
+    assert client.get("/api/info").json()["name"] == ""  # nothing saved
+    assert first_name([("manager", "Sujeeth"), ("Name", "Viishhnu Vardhan")]) == "Viishhnu"
+    assert first_name([("full name", "Priya Rao")]) == "Priya" and first_name([("manager", "Ravi")]) == ""
+
+
+def test_the_theme_is_known_before_the_page_is_drawn():
+    """Its own small script in the head: the page must not flash in the other colours, and inline script is forbidden."""
+    html = (STATIC / "index.html").read_text()
+    head = html[:html.index("</head>")]
+    assert '<script src="/static/theme.js"></script>' in head and head.index("theme.js") < head.index("style.css")
 
 
 def test_the_page_and_katex_share_no_style_names():

@@ -460,9 +460,8 @@ Design: `docs/superpowers/specs/2026-12-29-web-ui-design.md`. Plain HTML, CSS an
 no framework, no build step, no new Python package. (A bundled React page needs inline script, which
 the CSP refuses on purpose.)
 
-- Idea: a notebook; the sidebar is its ink-dark cover. One accent, marigold (`--mark`), and it
-  always means "look here": current conversation or view, the running step, blanks, approvals. Don't
-  use it for anything else. Light and dark follow the laptop (`light-dark()`), no switch.
+- The look of this version (a notebook with an ink-dark cover) was replaced on 31 Dec 2026, see "Marigold"
+  below. What stayed: one accent, marigold (`--mark`), that always means "look here".
 - Files in `app/api/static/`: `format.js` (pure functions: reply text -> blocks, no DOM), `render.js`
   (blocks -> DOM nodes, never `innerHTML`), `app.js` (state, turns, views), `style.css`,
   `icon.svg`, `fonts/` (Anek by Ek Type for Latin, Devanagari and Telugu, OFL, about 500 KB, from
@@ -486,6 +485,27 @@ the CSP refuses on purpose.)
   and dark, axe-core (WCAG 2.2 AA) without findings in 22 states, keyboard only, 400 px wide, reduced
   motion, a stopped server, a PDF in Chromium's viewer. Laptop next: the real model's emails (does the
   letter sheet recognise them?) and Firefox.
+
+### Marigold: the page's look (31 Dec 2026, 1680 tests)
+
+The user: "use this skill and make the UI/UX amazing ... exceptional styling" (nextlevelbuilder/ui-ux-pro-max-skill, MIT; only its rules
+were used, nothing of it is in the project). Design: `docs/superpowers/specs/2026-12-31-marigold-ui-design.md`.
+
+- **The flower is the assistant's sign** (`bloom.js`, drawn from numbers): logo, large behind the greeting, beside each answer, and it opens
+  petal by petal while the assistant thinks. `icon.svg` and `bloom.svg` are the same small drawing. Marigold (`--mark`) means "look here": what
+  runs, blanks, the result, an approval, Send when there is something to send. Surfaces are leaf and earth; each kind of thing has one
+  tone (`--tone`, set by `data-kind`). Nothing moves for decoration: the graphics card belongs to the model.
+- Empty conversation: class `empty` on `#chat-view`; the message box stands in the middle and glides down with the first message (`leaveWelcome`).
+  The greeting has the saved name (`/api/info` -> `name`, from the memory; only to this page).
+- `highlight` (format.js) colours code without a package; the parts together are always the code, character by character (tested).
+- "Save as PDF / Word" below a long answer send "Save this as a PDF": words `saves_previous_answer` knows. Not below letters (their filled-in
+  blanks are only on the page) and code.
+- `theme.js` runs before the first paint: light, dark or like the laptop, and whether the sidebar stands beside the page or opens over it
+  (`data-cover`). Inline script stays forbidden.
+- Sizes measured, not guessed: no text touches the flower in 16 window sizes from 320 to 1920 px. After a change of the greeting or the flower
+  measure again. Helper texts (`.visually-hidden`) need a positioned parent, else the whole page scrolls a little.
+- **Spaces in code** (`live_reply._clean`): several spaces became one also inside code, so the laptop's kite of stars came out as one column. Code
+  is now passed on exactly as written.
 
 ## Docker (Stage 9, as built)
 
@@ -1065,8 +1085,8 @@ app/
   memory/              checkpointer.py, memory_requests.py, memory_store.py, promises.py,
                        conversations.py
   voice/               speech_to_text.py, text_to_speech.py, voice_interface.py
-  api/                 web UI (Stage 8): server.py, turns.py, static/ (index.html, app.js, render.js,
-                       format.js, style.css, icon.svg, fonts/, katex/)
+  api/                 web UI (Stage 8): server.py, turns.py, static/ (index.html, theme.js, app.js, render.js,
+                       format.js, bloom.js, style.css, icon.svg, bloom.svg, fonts/, katex/)
   web.py               starts the web UI: python -m app.web
   sort_documents.py    one-time: old documents into the type folders (asks y/n)
 benchmarks/            model benchmark (stdlib only)
@@ -1107,6 +1127,7 @@ Work one stage at a time. **Don't start a stage until the previous one is valida
 | + | Code from a picture: enlarged parts, measured colours, qwen writes the program | built 30 Dec 2026 (1392 tests), checked with the real models in the cloud; laptop check next |
 | + | Programs for graphs written by code (Python, C, C++), formulas checked against the drawing | built 30 Dec 2026 (1503 tests), both laptop pictures right with the real models in the cloud, C program compiled and run; laptop check next |
 | + | Any request: the model says what a message is about, in doubt the chat; real-world test set | built 30 Dec 2026 (1661 tests); 299 requests: 295 right with the real models in the cloud (first 111: 76 before; 169 hidden ones: 167); laptop check next |
+| + | Web page "Marigold": new look, start page, coloured code, theme switch | built 31 Dec 2026 (1680 tests), checked in Chromium (light, dark, 16 sizes, keyboard, axe) and with the real model; laptop and Firefox next |
 | 10 | Evaluate OpenShell/NemoClaw sandboxing | |
 
 ## Working conventions

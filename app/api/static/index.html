@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Local assistant</title>
+  <script src="/static/theme.js"></script>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="preload" href="/static/fonts/anek-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/katex/katex.min.css">
@@ -38,6 +39,11 @@
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.5l3.5 2"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16v.5"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7.5-5 4.5 5 4.5M16 7.5l5 4.5-5 4.5M13.5 5l-3 14"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M5.6 18.4l1.1-1.1M17.3 6.7l1.1-1.1"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
+    <symbol id="i-laptop" viewBox="0 0 24 24"><path d="M5 5.5h14v10H5zM2.5 18.5h19"/></symbol>
+    <symbol id="i-cover" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM9.5 5v14"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
   </svg>
 
@@ -45,7 +51,10 @@
 
   <!-- always visible on a wide window; opens over the page on a narrow one -->
   <aside id="sidebar" class="sidebar" popover aria-label="Conversations and views">
-    <p class="brand"><img src="/static/icon.svg" alt="" width="28" height="28"> Local assistant</p>
+    <div class="brand">
+      <img src="/static/icon.svg" alt="" width="32" height="32"><p>Local assistant</p>
+      <button id="fold" type="button" class="icon-button" aria-label="Hide the sidebar" title="Hide the sidebar"><svg><use href="#i-cover"/></svg></button>
+    </div>
 
     <button id="new-thread" type="button" class="new"><svg><use href="#i-plus"/></svg> New conversation</button>
 
@@ -63,11 +72,20 @@
 
     <div id="threads" class="threads"></div>
 
-    <p id="place" class="place"><span class="dot"></span><span><b>On this laptop</b><span id="model"></span></span></p>
+    <div class="place-row">
+      <p id="place" class="place"><span class="dot"></span><span><b>On this laptop</b><span id="model"></span></span></p>
+      <fieldset id="theme" class="theme">
+        <legend class="visually-hidden">Colours</legend>
+        <label title="Light"><input type="radio" name="theme" value="light"><svg><use href="#i-sun"/></svg><span class="visually-hidden">Light</span></label>
+        <label title="Dark"><input type="radio" name="theme" value="dark"><svg><use href="#i-moon"/></svg><span class="visually-hidden">Dark</span></label>
+        <label title="Like the laptop"><input type="radio" name="theme" value="" checked><svg><use href="#i-laptop"/></svg><span class="visually-hidden">Like the laptop</span></label>
+      </fieldset>
+    </div>
   </aside>
 
   <main id="main">
     <section id="chat-view" class="view chat" aria-labelledby="chat-title">
+      <div id="flower" class="flower" aria-hidden="true"></div>
       <header class="bar">
         <button type="button" class="icon-button menu" popovertarget="sidebar" aria-label="Conversations"><svg><use href="#i-menu"/></svg></button>
         <h1 id="chat-title" tabindex="-1">New conversation</h1>
@@ -86,7 +104,7 @@
           <h2 id="approval-title"><mark>Needs your approval</mark></h2>
           <div id="approval-summary" class="approval-summary"></div>
           <div class="row">
-            <button id="approve" type="button" class="solid"><svg><use href="#i-check"/></svg> Approve</button>
+            <button id="approve" type="button" class="go"><svg><use href="#i-check"/></svg> Approve</button>
             <button id="decline" type="button">Decline</button>
             <p class="muted">Nothing changes until you choose.</p>
           </div>
@@ -106,10 +124,12 @@
             <button id="attach" type="button" class="quiet" title="You can also paste one or drop it here"><svg><use href="#i-image"/></svg> <span>Picture</span></button>
             <p id="hint" class="hint"><kbd>Enter</kbd> sends, <kbd>Shift</kbd> <kbd>Enter</kbd> starts a new line</p>
             <button id="stop" type="button" hidden><svg><use href="#i-stop"/></svg> <span>Stop</span></button>
-            <button id="send" type="submit" class="solid"><svg><use href="#i-up"/></svg> Send</button>
+            <button id="send" type="submit" class="go round" aria-label="Send" title="Send"><svg><use href="#i-up"/></svg></button>
           </div>
         </form>
       </div>
+
+      <div id="starters" class="starters" role="group" aria-label="Things to start with"></div>
     </section>
 
     <section id="documents-view" class="view page" aria-labelledby="documents-title" hidden>
@@ -134,6 +154,7 @@
         </div>
         <button id="refresh" type="button">Refresh</button>
       </header>
+      <div id="events" class="kinds" role="group" aria-label="Show"></div>
       <div id="audit" class="audit"></div>
       <details class="log">
         <summary><svg><use href="#i-chevron"/></svg> App log, last 150 lines</summary>

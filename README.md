@@ -37,7 +37,7 @@ says so in one sentence instead.
 | + | Writing in the chat: emails and letters written in full (also from Hinglish), files only when asked, "clear" | ✅ built (17 Dec 2026); laptop: an email written in the chat |
 | + | Hindi and Telugu in PDFs and Word files (Noto fonts, letters joined correctly) | ✅ built (17 Dec 2026); laptop: Hindi PDF readable |
 | + | Memory: facts you ask it to remember, search in old chats, delete a chat | 🧪 built (29 Dec 2026); laptop check next |
-| + | Web page redesign: emails with fill-in blanks, a documents view, live steps, light and dark | 🧪 built (29 Dec 2026); laptop check next |
+| + | Web page "Marigold": emails with fill-in blanks, documents, live steps, coloured code, light and dark | 🧪 built (31 Dec 2026); laptop check next |
 | + | Telugu by a second local model (Gemma 4 E2B) | ✅ done: laptop 3/3, about 40 tokens/s, 95% on the graphics card |
 | + | Structured answers: steps, tables, typeset formulas | 🧪 built (30 Dec 2026); laptop check next |
 | + | Questions about pictures (Tesseract reads the text, Gemma 4 looks) | ✅ built (29 Dec 2026); laptop check 4/4, about 1 s per answer |
@@ -99,8 +99,9 @@ python -m app.web --open
 
 The same assistant in your browser, on this laptop only: chat, your conversations by day, the
 documents it made (open or download them), approvals and an activity list. An email comes as a letter
-with the open details highlighted: fill them in and press Copy. The page's font is
-[Anek](https://github.com/EkType/Anek) (SIL Open Font License), included in the project.
+with the open details highlighted: fill them in and press Copy. The page's fonts are
+[Anek](https://github.com/EkType/Anek) and, for code, [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)
+(both SIL Open Font License), included in the project.
 
 ## Telugu (optional second model)
 

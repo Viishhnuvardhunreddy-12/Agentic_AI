@@ -1,6 +1,6 @@
 // Builds the page from a reply's blocks (format.js). Everything is inserted as text, never as
 // HTML: replies can quote web pages and documents, which must not run code here.
-import { fillBlanks, parseInline, parseReply, parseSummary, withoutMarks } from "./format.js";
+import { fillBlanks, highlight, parseInline, parseReply, parseSummary, withoutMarks } from "./format.js";
 
 export const KIND_WORDS = { pdf: "PDF", docx: "Word", xlsx: "Excel", md: "Markdown", txt: "Text", csv: "CSV" };
 
@@ -126,8 +126,11 @@ function inline(text, ctx) {
       case "blank": return ctx.blank(part.label);
       case "cite": {
         const source = ctx.sources?.find((s) => s.n === part.n);
-        return source ? newTabLink(source.url, { class: "cite", title: `${source.title}, ${source.site}`,
-          "aria-label": `Source ${part.n}: ${source.title}` }, String(part.n)) : `[${part.n}]`;
+        if (!source) return `[${part.n}]`;
+        // pointing at the number lights up the source's card below the answer
+        const point = (on) => (e) => e.currentTarget.closest(".prose")?.querySelector(`.sources li[data-n="${part.n}"]`)?.classList.toggle("pointed", on);
+        return newTabLink(source.url, { class: "cite", title: `${source.title}, ${source.site}`, "aria-label": `Source ${part.n}: ${source.title}`,
+          onpointerenter: point(true), onpointerleave: point(false), onfocus: point(true), onblur: point(false) }, String(part.n));
       }
       default: return part.text;
     }
@@ -149,8 +152,10 @@ function heading({ level, step, number, text }, ctx) {
 }
 
 function code({ lang, text }, ctx) {
-  const pre = h("pre", { tabindex: "0", "aria-label": lang ? `Code, ${lang}` : "Code" }, h("code", {}, text));
-  return ctx.live || ctx.copying ? pre : h("div", { class: "code" }, h("div", { class: "code-head" }, h("span", {}, lang || "Code"), copyButton(() => text)), pre);
+  const inside = ctx.copying ? [text] : highlight(text, lang).map(({ type, text: part }) => (type ? h("span", { class: `tok-${type}` }, part) : part));
+  const pre = h("pre", { tabindex: "0", "aria-label": lang ? `Code, ${lang}` : "Code" }, h("code", {}, inside));
+  if (ctx.copying) return pre;
+  return h("div", { class: "code" }, h("div", { class: "code-head" }, h("span", {}, lang || "Code"), !ctx.live && copyButton(() => text)), pre);
 }
 
 function answer({ label, text, blocks }, ctx) {
@@ -159,21 +164,25 @@ function answer({ label, text, blocks }, ctx) {
     blocks.map((b) => block(b, ctx)));
 }
 
+const NUMBER = /^[-+−]?\s?[₹$€£]?\s?\d[\d.,\s]*\s?(%|°?[A-Za-z]{0,4})$/;
+
 function table({ head, rows }, ctx) {
-  const row = (cells, tag) => h("tr", {}, cells.map((c) => h(tag, {}, inline(c, ctx))));
+  // columns of numbers stand on the right, so that their digits line up
+  const isNumber = head.map((_, i) => rows.some((r) => r[i]) && rows.every((r) => !r[i] || NUMBER.test(withoutMarks(r[i]).trim())));
+  const row = (cells, tag) => h("tr", {}, cells.map((c, i) => h(c ? tag : "td", { class: isNumber[i] && "number" }, inline(c, ctx))));
   return h("div", { class: "table-wrap", tabindex: "0", role: "region", "aria-label": "Table" },
     h("table", {}, h("thead", {}, row(head, "th")), h("tbody", {}, rows.map((r) => row(r, "td")))));
 }
 
 function sources({ items }) {
   return h("section", { class: "sources" }, h("h2", {}, "Sources"),
-    h("ol", {}, items.map((s) => h("li", {}, h("span", { class: "cite", "aria-hidden": "true" }, String(s.n)),
+    h("ol", {}, items.map((s) => h("li", { "data-n": s.n }, h("span", { class: "cite", "aria-hidden": "true" }, String(s.n)),
       h("span", {}, newTabLink(s.url, {}, s.title || s.site),
         h("small", {}, [s.site, s.when].filter(Boolean).join(", ")))))));
 }
 
 export function documentIcon(kind) {
-  return h("span", { class: "doc-icon", "data-kind": kind, "aria-hidden": "true" }, kind);
+  return h("span", { class: "doc-icon", "data-kind": kind, "aria-hidden": "true" }, h("b", {}, kind));
 }
 
 export function documentUrl(path) {

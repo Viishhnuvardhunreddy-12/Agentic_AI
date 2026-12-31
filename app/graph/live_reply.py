@@ -62,11 +62,17 @@ def tell(progress: Listener | None, note: str) -> None:
         log.warning("Progress listener failed", exc_info=True)
 
 
-def _clean(piece: str) -> str:
-    piece = _EMOJI.sub("", piece)
-    piece = re.sub(r"(?<=\S) {2,}(?=\S)", " ", piece)  # not at the start of a line: code and lists need it
-    piece = re.sub(r"[ \t]+\n", "\n", piece)
-    return re.sub(r"\n{3,}", "\n\n", piece)
+def _clean(piece: str, in_code: bool = False) -> str:
+    """Without emojis and extra spaces. Code stays exactly as it was written: a kite of stars came out as one column (31 Dec 2026)."""
+    parts = piece.split("```")  # one piece can hold the end of the code and the sentence after it
+    return "```".join(part if in_code ^ (i % 2 == 1) else _clean_text(part) for i, part in enumerate(parts))
+
+
+def _clean_text(text: str) -> str:
+    text = _EMOJI.sub("", text)
+    text = re.sub(r"(?<=\S) {2,}(?=\S)", " ", text)  # not at the start of a line: lists need it
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    return re.sub(r"\n{3,}", "\n\n", text)
 
 
 # a formula, a table row or a list item may come twice; only a repeated sentence is a loop
@@ -99,7 +105,7 @@ class LiveReply:
         return self._code
 
     def _pass_on(self, piece: str) -> None:
-        piece = _clean(piece)
+        piece = _clean(piece, self._code)
         if self._edit is not None:
             piece = self._edit(piece)
         if not self.pieces:
@@ -140,7 +146,7 @@ class LiveReply:
         """Pass on what is left and return the whole reply. A reply cut off at the output cap
         ends with " ..." after its last complete sentence (or after all of it, when the
         complete sentences are less than 30% of the text)."""
-        rest = _clean(self._buffer)
+        rest = _clean(self._buffer, self._code)
         self._buffer = ""
         if not cut_off:
             if rest.strip():

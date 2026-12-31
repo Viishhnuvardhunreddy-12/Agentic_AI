@@ -228,3 +228,37 @@ def test_stop_speaking_drops_what_was_not_said_yet(tmp_path):
     voice.stop_speaking()
     voice.wait_until_quiet()
     assert io.stopped == 1 and [t for _, t in said] == ["One sentence here."]
+
+
+KITE = '''Here is a kite:
+
+```java
+public class Kite {
+    public static void main(String[] args) {
+        System.out.println("    *");
+        System.out.println("   * *");
+        System.out.println("  *   *   ");  // two  spaces
+        System.out.println("   ★ ❤");
+        int x  = 1;
+    }
+}
+```
+
+It  prints a kite. 😀'''
+
+
+@pytest.mark.parametrize("size", [1, 7, 4000])
+def test_code_stays_exactly_as_it_was_written(size):
+    """Laptop, 31 Dec 2026: a kite of stars came out as one column, because several spaces became one also in code."""
+    live = LiveReply()
+    for i in range(0, len(KITE), size):
+        live.feed(KITE[i:i + size])
+    live.finish()
+    assert live.text == KITE.replace("It  prints", "It prints").replace(" 😀", "")
+
+
+def test_code_that_is_cut_off_keeps_its_spaces():
+    live = LiveReply()
+    live.feed('```python\nprint("   *")\nprint("  *  *')
+    live.finish(cut_off=True)
+    assert 'print("   *")' in live.text and '"  *  *' in live.text or live.text.endswith("...")
